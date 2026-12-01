@@ -24,7 +24,7 @@ button.th-pill{cursor:pointer}
 .th-tile.locked .th-art img{filter:grayscale(85%);opacity:.55}
 .th-tile .th-lock{position:absolute;top:6px;right:8px;font-size:1.15rem;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
 .th-tile .th-stamp{position:absolute;top:8px;left:-4px;background:#12a866;color:#fff;font-size:.66rem;font-weight:800;padding:2px 9px;border-radius:4px;transform:rotate(-10deg);box-shadow:0 2px 6px rgba(0,0,0,.25)}
-.th-tile.deco{align-items:center;justify-content:center;background:#fffdf4;font-size:2rem;min-height:100%}
+.th-tile.deco{align-items:center;justify-content:center;background:#fffdf4;font-size:clamp(3rem,9vw,4.5rem);min-height:100%}
 .th-tile.start{align-items:center;justify-content:center;background:#fdf3d8;font-size:1.7rem}
 .th-tile.start .th-start-label{font-size:.68rem;font-weight:800;color:#7a4a00;letter-spacing:.06em}
 .th-badge{display:inline-block;font-size:.66rem;font-weight:700;border-radius:999px;padding:2px 9px;margin-top:4px}
@@ -32,12 +32,12 @@ button.th-pill{cursor:pointer}
 .th-badge.now{background:#fde68a;color:#7a4a00}
 .th-badge.lock{background:#eee;color:#777}
 .th-center{grid-row:2/4;grid-column:2/4;background:linear-gradient(150deg,#fff8e1,#fdeed0);border:2px dashed #d9b23c;border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:10px;gap:4px}
-.th-center .th-chest-img{width:46%;max-width:190px;border-radius:12px}
+.th-center .th-chest-img{width:72%;max-width:220px;border-radius:12px}
 .th-center.locked-chest .th-chest-img{filter:grayscale(70%);opacity:.75}
 .th-center .th-center-title{font-weight:800;color:#7a4a00;font-size:.95rem}
-.th-center .th-center-clues{font-size:1.25rem;letter-spacing:3px;font-weight:800}
+.th-center .th-center-clues{font-size:2rem;letter-spacing:3px;font-weight:800}
 .th-mini-shelf{display:flex;gap:5px;justify-content:center;flex-wrap:wrap}
-.th-mini-shelf img{width:34px;height:34px;object-fit:cover;border-radius:8px;border:2px solid #12a866;background:#fff}
+.th-mini-shelf img{width:44px;height:44px;object-fit:cover;border-radius:8px;border:2px solid #12a866;background:#fff}
 .th-mini-item{position:relative;display:inline-flex}
 .th-mini-lock{position:absolute;right:-4px;bottom:-4px;width:16px;height:16px;border-radius:50%;background:#7a4a00;color:#fff;font-size:.62rem;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px rgba(0,0,0,.35)}
 .th-token{position:absolute;width:52px;height:52px;border-radius:50%;border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.35);object-fit:cover;background:#2e7d32;z-index:5;transition:left .9s ease-in-out,top .9s ease-in-out;pointer-events:none}
@@ -94,17 +94,17 @@ body.th-modal-open{overflow:hidden}
 .th-chest .th-chest-big{width:170px;max-width:60%;border-radius:14px}
 .th-progress{height:10px;background:#eee5c8;border-radius:99px;overflow:hidden;margin:8px 0}
 .th-progress-bar{height:100%;background:#d97706;transition:width .3s}
-@media (max-width:700px){.th-choices{grid-template-columns:1fr}.th-tile .th-name{font-size:.95rem}.th-tile .th-phon{display:none}.th-token{width:42px;height:42px}.th-center .th-center-clues{font-size:1rem}}
+@media (max-width:700px){.th-choices{grid-template-columns:1fr}.th-tile .th-name{font-size:.95rem}.th-tile .th-phon{display:none}.th-token{width:42px;height:42px}.th-center .th-center-clues{font-size:1.35rem}}
 .th-howto{max-width:860px;margin:0 auto 18px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);border-radius:16px;padding:16px 22px 10px;text-align:left}.th-howto h3{font-size:1.05rem;margin:0 0 8px;color:#ffe9a8}.th-howto ol{margin:0;padding-left:22px}.th-howto li{margin-bottom:7px;line-height:1.5;color:#f3f4f6}.th-howto strong{color:#fff}</style>
 <main class="main"><section class="section" style="padding-top:110px"><div class="container th-wrap">
-<div class="text-center mb-4"><h1>🗺️ Treasure Hunt Adventure</h1><p>Travel to six famous places, solve Chinese challenges, collect cultural treasures and clues — and open the Panda Treasure Chest!</p></div>
+<div class="text-center mb-4"><h1><img src="{% static 'student/treasure_hunt/title-map.jpg' %}" alt="Treasure map" style="width:76px;height:76px;border-radius:14px;vertical-align:middle"> Treasure Hunt Adventure</h1><p>Travel to six famous places, solve Chinese challenges, collect cultural treasures and clues — and open the Panda Treasure Chest!</p></div>
 <div class="th-howto"><h3>🎮 How to Play</h3><ol>
 <li><strong>Pick your level</strong> — Level I, II or III — then start at the first stop on the board. The panda travels with you!</li>
 <li><strong>Solve 4 challenges at each stop:</strong> find the right word in the Vocabulary Hunt, pick the correct pronunciation and tone, choose the best reply in the Conversation Challenge, and crack the Idiom Mystery.</li>
 <li><strong>Score points</strong> — 100 points for a correct answer on your first try, 40 points if you need another try.</li>
 <li><strong>Collect your reward:</strong> finish a stop to win its cultural treasure — read its story in your collection — and earn one clue character.</li>
 <li><strong>Open the Treasure Chest:</strong> complete all six stops to collect every clue, reveal the secret phrase, and open the Panda Treasure Chest for a 500-point bonus!</li>
-</ol><p style="margin:4px 0 8px;color:#d8e3ec;font-size:.92rem">Your treasures, clues and score are saved automatically, so you can leave and continue your hunt any time.</p></div>
+</ol><p style="margin:4px 0 8px;color:#d8e3ec;font-size:.92rem">Your treasures, clues and score are saved automatically, so you can leave and continue your hunt any time. Restart a hunt and you will get fresh questions — and the treasures will be hiding at different stops!</p></div>
 <div class="th-card">
   <div class="text-center mb-3">
     <div class="d-flex flex-wrap justify-content-center gap-2">
