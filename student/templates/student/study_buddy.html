@@ -1,0 +1,212 @@
+{% extends 'account/base.html' %}
+{% load static %}
+{% block content %}
+<style>
+.sb-wrap{max-width:980px;margin:0 auto}
+.sb-card{background:#f4fbf5;border:1px solid #bbe7c6;border-radius:18px;padding:22px;color:#22301f;box-shadow:0 10px 30px rgba(0,0,0,.25);margin-bottom:18px}
+.sb-card h3{color:#166534;margin-top:0}
+.sb-card h4{color:#166534}
+.sb-muted{color:#5c6b58}
+.sb-person{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:#fff;border:1px solid #d7ecd9;border-radius:12px;padding:10px 14px;margin-bottom:8px}
+.sb-person .sb-name{font-weight:800;font-size:1.02rem}
+.sb-badge{display:inline-block;font-size:.7rem;font-weight:700;border-radius:999px;padding:3px 10px;background:#dcfce7;color:#166534}
+.sb-badge.grey{background:#eef2ee;color:#5c6b58}
+.sb-table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}
+.sb-table th,.sb-table td{padding:9px 12px;border-bottom:1px solid #e3f0e4;text-align:left}
+.sb-table th{background:#e9f7ec;color:#166534}
+.sb-goal{height:16px;background:#e2eee3;border-radius:999px;overflow:hidden;margin:8px 0}
+.sb-goal-bar{height:100%;background:linear-gradient(90deg,#22c55e,#16a34a);border-radius:999px;transition:width .35s}
+.sb-thread{background:#fff;border:1px solid #d7ecd9;border-radius:14px;padding:14px;max-height:420px;overflow-y:auto}
+.sb-msg{max-width:78%;padding:9px 13px;border-radius:14px;margin-bottom:9px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.sb-msg.mine{background:#dcfce7;margin-left:auto;border-bottom-right-radius:4px}
+.sb-msg.theirs{background:#f1f5f0;margin-right:auto;border-bottom-left-radius:4px}
+.sb-msg .sb-meta{display:block;font-size:.7rem;color:#7a8a76;margin-top:4px}
+.sb-rank-mine{background:#dcfce7!important;font-weight:700}
+.sb-inline-form{display:inline}
+.sb-danger-zone{border-top:1px dashed #cbdcc9;margin-top:16px;padding-top:12px}
+.sb-report summary{cursor:pointer;color:#5c6b58;font-size:.88rem}
+</style>
+<main class="main"><section class="section" style="padding-top:110px"><div class="container sb-wrap">
+<div class="text-center mb-4">
+  <h1>🤝 Study Buddy</h1>
+  <p>Find a classmate at your level, practice Chinese together — 練習中文 (ㄌㄧㄢˋ ㄒㄧˊ ㄓㄨㄥ ㄨㄣˊ · liànxí Zhōngwén) — and team up in the Treasure Hunt!</p>
+</div>
+
+<div class="sb-card">
+  <h3>🌟 Join Study Buddy</h3>
+  {% if profile.opted_in %}
+    <p>You are <strong>discoverable</strong>: classmates at <strong>{{ my_level_label }}</strong> can find and invite you. Your current level is what buddies are matched on.</p>
+    <form method="post" action="{% url 'study_buddy_opt_in' %}">{% csrf_token %}
+      <input type="hidden" name="opted_in" value="0">
+      <button type="submit" class="btn btn-outline-secondary rounded-pill">Opt out — hide me</button>
+    </form>
+  {% else %}
+    <p>Study Buddy is <strong>opt-in</strong>. Opt in to appear in the buddy finder, invite a classmate at your level ({{ my_level_label }}), and start learning together. Only students who opt in are ever listed.</p>
+    <form method="post" action="{% url 'study_buddy_opt_in' %}">{% csrf_token %}
+      <input type="hidden" name="opted_in" value="1">
+      <button type="submit" class="btn btn-success rounded-pill">✋ Count me in!</button>
+    </form>
+  {% endif %}
+</div>
+
+{% if pair %}
+<div class="sb-card">
+  <h3>🐼 Your Study Buddy: {{ buddy_name }}</h3>
+  <p class="sb-muted">You paired up for <strong>{{ pair.get_level_display }}</strong>. Everything below is shared between the two of you.</p>
+
+  <h4 class="mt-4">🗺️ Solo Treasure Hunt — side by side</h4>
+  <table class="sb-table">
+    <tr><th>Level</th><th>You</th><th>{{ buddy_name }}</th></tr>
+    {% for row in progress_rows %}
+    <tr><td>{{ row.label }}</td>
+        <td>{{ row.mine_stops }} / 6 stops · ⭐ {{ row.mine_score }}</td>
+        <td>{{ row.buddy_stops }} / 6 stops · ⭐ {{ row.buddy_score }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h4 class="mt-4">🎯 This week's shared goal</h4>
+  <p class="mb-1">Together you earned <strong>{{ weekly.combined }}</strong> of <strong>{{ weekly.goal }} points</strong> this week
+     (you: {{ weekly.mine }} · {{ buddy_name }}: {{ weekly.buddy }} · team hunts: {{ weekly.team }}).</p>
+  <div class="sb-goal"><div class="sb-goal-bar" style="width:{{ weekly.pct }}%"></div></div>
+  {% if weekly.reached %}<p>🎉 <strong>Goal reached — great teamwork!</strong> 恭喜 (ㄍㄨㄥ ㄒㄧˇ · gōngxǐ · congratulations)!</p>
+  {% else %}<p class="sb-muted">Keep hunting together — every Treasure Hunt point either of you earns counts!</p>{% endif %}
+
+  <div class="d-flex flex-wrap gap-2 mt-3">
+    <a href="{% url 'treasure_hunt' %}?mode=team" class="btn btn-success rounded-pill">👥 Play Team Treasure Hunt</a>
+    <a href="#sb-messages" class="btn btn-outline-success rounded-pill">💬 Message {{ buddy_name }}</a>
+  </div>
+
+  <div class="sb-danger-zone">
+    <form method="post" action="{% url 'study_buddy_end' %}" class="sb-inline-form" onsubmit="return confirm('End your study buddy pairing with {{ buddy_name|escapejs }}? You can invite a new buddy afterwards.');">{% csrf_token %}
+      <button type="submit" class="btn btn-outline-secondary rounded-pill btn-sm">End buddy pairing</button>
+    </form>
+    <form method="post" action="{% url 'study_buddy_block' buddy.pk %}" class="sb-inline-form" onsubmit="return confirm('Block {{ buddy_name|escapejs }}? This ends your pairing and stops future invitations between you.');">{% csrf_token %}
+      <button type="submit" class="btn btn-outline-danger rounded-pill btn-sm">Block</button>
+    </form>
+    <details class="sb-report mt-2">
+      <summary>Report {{ buddy_name }}</summary>
+      <form method="post" action="{% url 'study_buddy_report' buddy.pk %}" class="mt-2">{% csrf_token %}
+        <div class="input-group">
+          <input type="text" name="reason" maxlength="300" class="form-control" placeholder="What happened? (optional)">
+          <button type="submit" class="btn btn-outline-danger">Send report</button>
+        </div>
+      </form>
+    </details>
+  </div>
+</div>
+
+<div class="sb-card" id="sb-messages">
+  <h3>💬 Practice messages</h3>
+  <p class="sb-muted">This space is for Chinese practice — try writing in Chinese! 你好 (ㄋㄧˇ ㄏㄠˇ · nǐ hǎo · hello) is a great start. Be kind, and keep it about learning.</p>
+  <div class="sb-thread">
+    {% for msg in thread %}
+      <div class="sb-msg {% if msg.sender == user %}mine{% else %}theirs{% endif %}">{{ msg.body }}<span class="sb-meta">{% if msg.sender == user %}You{% else %}{{ buddy_name }}{% endif %} · {{ msg.created_at|date:"M j, g:i a" }}</span></div>
+    {% empty %}
+      <p class="sb-muted text-center mb-0">No messages yet — send the first one! 👋</p>
+    {% endfor %}
+  </div>
+  <form method="post" action="{% url 'study_buddy_message' %}" class="mt-3">{% csrf_token %}
+    <div class="input-group">
+      <input type="text" name="body" maxlength="{{ max_message_chars }}" class="form-control" placeholder="Write a message… 練習中文吧！ (Practice Chinese!)" required>
+      <button type="submit" class="btn btn-success">Send</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+{% if received_invitations or sent_invitations %}
+<div class="sb-card">
+  <h3>💌 Buddy invitations</h3>
+  {% for inv in received_invitations %}
+    <div class="sb-person">
+      <span class="sb-name">{{ inv.sender.get_full_name|default:inv.sender.email }}</span>
+      <span class="sb-badge">{{ inv.sender.get_learning_level_display }}</span>
+      <span class="sb-muted">invited you {{ inv.created_at|date:"M j" }}</span>
+      <span class="ms-auto d-flex gap-2">
+        <form method="post" action="{% url 'study_buddy_invite_respond' inv.pk %}" class="sb-inline-form">{% csrf_token %}
+          <input type="hidden" name="action" value="accept">
+          <button type="submit" class="btn btn-success rounded-pill btn-sm">Accept</button>
+        </form>
+        <form method="post" action="{% url 'study_buddy_invite_respond' inv.pk %}" class="sb-inline-form">{% csrf_token %}
+          <input type="hidden" name="action" value="decline">
+          <button type="submit" class="btn btn-outline-secondary rounded-pill btn-sm">Decline</button>
+        </form>
+      </span>
+    </div>
+  {% endfor %}
+  {% for inv in sent_invitations %}
+    <div class="sb-person">
+      <span class="sb-name">{{ inv.receiver.get_full_name|default:inv.receiver.email }}</span>
+      <span class="sb-badge grey">Invitation sent {{ inv.created_at|date:"M j" }}</span>
+      <span class="ms-auto">
+        <form method="post" action="{% url 'study_buddy_invite_cancel' inv.pk %}" class="sb-inline-form">{% csrf_token %}
+          <button type="submit" class="btn btn-outline-secondary rounded-pill btn-sm">Cancel</button>
+        </form>
+      </span>
+    </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if profile.opted_in and not pair %}
+<div class="sb-card">
+  <h3>🔎 Find a study buddy</h3>
+  <p class="sb-muted">Classmates who opted in. Buddies must be at the same level as you ({{ my_level_label }}) — you can have <strong>one</strong> primary buddy at a time.</p>
+  {% for cand in discover %}
+    <div class="sb-person">
+      <span class="sb-name">{{ cand.name }}</span>
+      <span class="sb-badge">{{ cand.level_label }}</span>
+      {% if cand.has_buddy %}<span class="sb-badge grey">Already has a buddy</span>{% endif %}
+      <span class="ms-auto d-flex gap-2 align-items-center">
+        {% if cand.pending_incoming %}
+          <span class="sb-muted">They invited you — accept above! 💌</span>
+        {% elif cand.pending %}
+          <span class="sb-muted">Invitation pending…</span>
+        {% elif cand.same_level and not cand.has_buddy %}
+          <form method="post" action="{% url 'study_buddy_invite' cand.user.pk %}" class="sb-inline-form">{% csrf_token %}
+            <button type="submit" class="btn btn-success rounded-pill btn-sm">Invite 🤝</button>
+          </form>
+        {% elif not cand.same_level %}
+          <span class="sb-muted">Different level</span>
+        {% endif %}
+        <details class="sb-report">
+          <summary>Report</summary>
+          <form method="post" action="{% url 'study_buddy_report' cand.user.pk %}" class="mt-2">{% csrf_token %}
+            <div class="input-group input-group-sm">
+              <input type="text" name="reason" maxlength="300" class="form-control" placeholder="Reason (optional)">
+              <button type="submit" class="btn btn-outline-danger btn-sm">Report</button>
+            </div>
+          </form>
+        </details>
+        <form method="post" action="{% url 'study_buddy_block' cand.user.pk %}" class="sb-inline-form" onsubmit="return confirm('Block {{ cand.name|escapejs }}? They will no longer be able to invite you.');">{% csrf_token %}
+          <button type="submit" class="btn btn-outline-danger rounded-pill btn-sm">Block</button>
+        </form>
+      </span>
+    </div>
+  {% empty %}
+    <p class="sb-muted mb-0">No classmates have opted in yet — check back soon, or tell a friend from class to join! 🐼</p>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="sb-card">
+  <h3>🏆 Team Treasure Hunt — this week's rankings</h3>
+  <p class="sb-muted">Buddy pairs ranked by the points they earned together in Team Treasure Hunts this week.</p>
+  {% if rankings %}
+  <table class="sb-table">
+    <tr><th>#</th><th>Team</th><th>Points</th></tr>
+    {% for row in rankings %}
+    <tr class="{% if row.is_mine %}sb-rank-mine{% endif %}"><td>{{ forloop.counter }}</td><td>{{ row.names }}{% if row.is_mine %} (you!){% endif %}</td><td>⭐ {{ row.points }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}
+    <p class="sb-muted mb-0">No team points yet this week — be the first team on the board!</p>
+  {% endif %}
+  <div class="text-center mt-3">
+    <a href="{% url 'treasure_hunt' %}" class="btn btn-outline-success rounded-pill">🗺️ Go to Treasure Hunt</a>
+    <a href="{% url 'student_dashboard' %}" class="btn btn-outline-secondary rounded-pill">Back to Dashboard</a>
+  </div>
+</div>
+
+</div></section></main>
+{% endblock %}

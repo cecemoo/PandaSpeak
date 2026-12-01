@@ -226,17 +226,22 @@ class LearnedItem(models.Model):
     def __str__(self): return f"{self.student} - Learned Item"
 
 class TreasureHuntProgress(models.Model):
-    """Per-student Treasure Hunt Adventure progress, one row per level.
+    """Treasure Hunt Adventure progress, one row per student and level.
 
-    The hunt is a solo journey today; ``mode`` and the JSON state keep the
-    door open for the planned Study Buddy team layer, where a future team
-    model can point two students' hunts at a shared run without changing
-    this table's shape.
+    Solo hunts (``mode='solo'``) belong to one student. Team hunts
+    (``mode='team'``) are a single shared row for a Study Buddy pair:
+    ``student`` holds the pair's first member (the row's anchor) and
+    ``team_pair`` points at the BuddyPair, so both buddies play — and
+    score — in the same hunt.
     """
     LEVEL_CHOICES = [('level1', 'Level I'), ('level2', 'Level II'), ('level3', 'Level III')]
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='treasure_hunts')
     level = models.CharField(max_length=10, choices=LEVEL_CHOICES)
     mode = models.CharField(max_length=10, default='solo')
+    team_pair = models.ForeignKey(
+        'BuddyPair', on_delete=models.CASCADE, null=True, blank=True,
+        related_name='team_hunts',
+        help_text='Set on team hunts: the Study Buddy pair sharing this run.')
     completed_stops = models.JSONField(default=list, blank=True)
     treasures = models.JSONField(default=list, blank=True)
     # stop slug -> challenge types whose points have already been paid,
@@ -259,11 +264,164 @@ class TreasureHuntProgress(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['student', 'level'], name='unique_student_treasure_hunt_level')]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['student', 'level'], condition=models.Q(mode='solo'),
+                name='unique_solo_treasure_hunt_level'),
+            models.UniqueConstraint(
+                fields=['team_pair', 'level'], condition=models.Q(mode='team'),
+                name='unique_team_treasure_hunt_level'),
+        ]
         ordering = ['level']
 
     def __str__(self):
         return f'{self.student} - Treasure Hunt {self.get_level_display()} ({self.total_score} pts)'
+
+
+# ---------------------------------------------------------------------------
+# Study Buddy — opt-in buddy matching, invitations, practice messages,
+# safety tools, and the weekly point aggregates that feed the buddy
+# dashboard goal and the Team Treasure Hunt rankings.
+# ---------------------------------------------------------------------------
+
+class StudyBuddyProfile(models.Model):
+    """A student's Study Buddy settings. Only opted-in students are
+    discoverable as potential buddies."""
+    student = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='study_buddy_profile')
+    opted_in = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.student} - Study Buddy ({"in" if self.opted_in else "out"})'
+
+
+class BuddyPair(models.Model):
+    """An active primary study-buddy relationship between two students.
+
+    ``user_a`` is always the member with the smaller user id so a pair
+    has one canonical row. A student appears in at most one pair — the
+    views enforce that when invitations are accepted. The pair's
+    ``level`` is the learning level the two students shared when they
+    paired up; it is the level their Team Treasure Hunt is played at.
+    """
+    LEVEL_CHOICES = [('level1', 'Level I'), ('level2', 'Level II'), ('level3', 'Level III')]
+    user_a = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_pair_as_a')
+    user_b = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_pair_as_b')
+    level = models.CharField(max_length=10, choices=LEVEL_CHOICES)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user_a', 'user_b'], name='unique_buddy_pair'),
+            models.CheckConstraint(condition=~models.Q(user_a=models.F('user_b')), name='buddy_pair_not_self'),
+        ]
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.user_a} & {self.user_b} ({self.get_level_display()})'
+
+    def other(self, user):
+        return self.user_b if user == self.user_a else self.user_a
+
+    def includes(self, user):
+        return user in (self.user_a, self.user_b)
+
+
+class BuddyInvitation(models.Model):
+    STATUS_CHOICES = [('pending', 'Pending'), ('accepted', 'Accepted'),
+                      ('declined', 'Declined'), ('cancelled', 'Cancelled')]
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_invitations_sent')
+    receiver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_invitations_received')
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.sender} -> {self.receiver} ({self.status})'
+
+
+class BuddyMessage(models.Model):
+    """A plain-text practice message between the two members of a pair."""
+    pair = models.ForeignKey(BuddyPair, on_delete=models.CASCADE, related_name='messages')
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_messages_sent')
+    body = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f'{self.sender} to buddy at {self.created_at:%Y-%m-%d %H:%M}'
+
+
+class BuddyBlock(models.Model):
+    """One student blocking another: ends any pair/invitations between
+    them and prevents future invitations in either direction."""
+    blocker = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_blocks_made')
+    blocked = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_blocks_received')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['blocker', 'blocked'], name='unique_buddy_block')]
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.blocker} blocked {self.blocked}'
+
+
+class BuddyReport(models.Model):
+    """A moderation report about another student, reviewed in admin."""
+    reporter = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_reports_made')
+    reported = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_reports_received')
+    reason = models.CharField(max_length=300, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.reporter} reported {self.reported}'
+
+
+class WeeklyStudentPoints(models.Model):
+    """Treasure Hunt points a student personally earned in solo hunts in
+    one ISO week — feeds the buddy dashboard's shared weekly goal."""
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='weekly_hunt_points')
+    iso_year = models.PositiveIntegerField()
+    iso_week = models.PositiveIntegerField()
+    points = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['student', 'iso_year', 'iso_week'], name='unique_weekly_student_points')]
+        ordering = ['-iso_year', '-iso_week']
+
+    def __str__(self):
+        return f'{self.student} - {self.iso_year}-W{self.iso_week}: {self.points} pts'
+
+
+class WeeklyTeamPoints(models.Model):
+    """Treasure Hunt points a buddy pair earned together in team hunts
+    in one ISO week — feeds the weekly team rankings and the shared
+    weekly goal."""
+    pair = models.ForeignKey(BuddyPair, on_delete=models.CASCADE, related_name='weekly_points')
+    iso_year = models.PositiveIntegerField()
+    iso_week = models.PositiveIntegerField()
+    points = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=['pair', 'iso_year', 'iso_week'], name='unique_weekly_team_points')]
+        ordering = ['-iso_year', '-iso_week', '-points']
+
+    def __str__(self):
+        return f'{self.pair} - {self.iso_year}-W{self.iso_week}: {self.points} pts'
 
 
 class PersonalFlashcard(models.Model):

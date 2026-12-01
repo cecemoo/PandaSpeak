@@ -8,6 +8,7 @@ from . import tone_views
 from . import challenge_views
 from . import word_drop_views
 from . import treasure_hunt_views
+from . import study_buddy_views
 from . import dialogue_views
 from . import places_views
 from . import ai_conversation_views
@@ -60,6 +61,15 @@ urlpatterns = [
     path('treasure-hunt/challenges/', treasure_hunt_views.treasure_hunt_challenges, name='treasure_hunt_challenges'),
     path('treasure-hunt/answer/', treasure_hunt_views.treasure_hunt_answer, name='treasure_hunt_answer'),
     path('treasure-hunt/reset/', treasure_hunt_views.treasure_hunt_reset, name='treasure_hunt_reset'),
+    path('study-buddy/', study_buddy_views.study_buddy_home, name='study_buddy'),
+    path('study-buddy/opt-in/', study_buddy_views.study_buddy_opt_in, name='study_buddy_opt_in'),
+    path('study-buddy/invite/<int:user_id>/', study_buddy_views.study_buddy_invite, name='study_buddy_invite'),
+    path('study-buddy/invitations/<int:invite_id>/respond/', study_buddy_views.study_buddy_invite_respond, name='study_buddy_invite_respond'),
+    path('study-buddy/invitations/<int:invite_id>/cancel/', study_buddy_views.study_buddy_invite_cancel, name='study_buddy_invite_cancel'),
+    path('study-buddy/end/', study_buddy_views.study_buddy_end, name='study_buddy_end'),
+    path('study-buddy/message/', study_buddy_views.study_buddy_message, name='study_buddy_message'),
+    path('study-buddy/block/<int:user_id>/', study_buddy_views.study_buddy_block, name='study_buddy_block'),
+    path('study-buddy/report/<int:user_id>/', study_buddy_views.study_buddy_report, name='study_buddy_report'),
     path('word-drop/', subscription_required(word_drop_views.word_drop), name='word_drop'),
     path('word-drop/items/', subscription_required(word_drop_views.word_drop_items), name='word_drop_items'),
     path('dialogues/', subscription_required(dialogue_views.dialogue_categories), name='dialogue_categories'),

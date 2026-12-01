@@ -1,9 +1,11 @@
 from django.contrib import admin
 
 from .models import (
-    AssessmentRequest, CulturalInsight, CulturalInsightUnlock, LanguageTest,
+    AssessmentRequest, BuddyBlock, BuddyInvitation, BuddyMessage, BuddyPair,
+    BuddyReport, CulturalInsight, CulturalInsightUnlock, LanguageTest,
     StudentSpeakingAnswer, StudentTestSubmission, StudentListeningAnswer,
-    TreasureHuntProgress,
+    StudyBuddyProfile, TreasureHuntProgress, WeeklyStudentPoints,
+    WeeklyTeamPoints,
 )
 
 
@@ -26,10 +28,70 @@ class CulturalInsightUnlockAdmin(admin.ModelAdmin):
 
 @admin.register(TreasureHuntProgress)
 class TreasureHuntProgressAdmin(admin.ModelAdmin):
-    list_display = ('student', 'level', 'total_score', 'chest_unlocked', 'updated_at')
-    list_filter = ('level', 'chest_unlocked')
+    list_display = ('student', 'level', 'mode', 'total_score', 'chest_unlocked', 'updated_at')
+    list_filter = ('level', 'mode', 'chest_unlocked')
     search_fields = ('student__email',)
     readonly_fields = ('created_at', 'updated_at')
+
+
+@admin.register(StudyBuddyProfile)
+class StudyBuddyProfileAdmin(admin.ModelAdmin):
+    list_display = ('student', 'opted_in', 'updated_at')
+    list_filter = ('opted_in',)
+    search_fields = ('student__email', 'student__first_name', 'student__last_name')
+    readonly_fields = ('created_at', 'updated_at')
+
+
+@admin.register(BuddyPair)
+class BuddyPairAdmin(admin.ModelAdmin):
+    list_display = ('user_a', 'user_b', 'level', 'created_at')
+    list_filter = ('level',)
+    search_fields = ('user_a__email', 'user_b__email')
+    readonly_fields = ('created_at',)
+
+
+@admin.register(BuddyInvitation)
+class BuddyInvitationAdmin(admin.ModelAdmin):
+    list_display = ('sender', 'receiver', 'status', 'created_at', 'responded_at')
+    list_filter = ('status',)
+    search_fields = ('sender__email', 'receiver__email')
+    readonly_fields = ('created_at', 'responded_at')
+
+
+@admin.register(BuddyMessage)
+class BuddyMessageAdmin(admin.ModelAdmin):
+    list_display = ('sender', 'pair', 'created_at')
+    search_fields = ('sender__email', 'body')
+    readonly_fields = ('pair', 'sender', 'body', 'created_at')
+
+
+@admin.register(BuddyBlock)
+class BuddyBlockAdmin(admin.ModelAdmin):
+    list_display = ('blocker', 'blocked', 'created_at')
+    search_fields = ('blocker__email', 'blocked__email')
+    readonly_fields = ('created_at',)
+
+
+@admin.register(BuddyReport)
+class BuddyReportAdmin(admin.ModelAdmin):
+    list_display = ('reporter', 'reported', 'reason', 'created_at')
+    search_fields = ('reporter__email', 'reported__email', 'reason')
+    readonly_fields = ('reporter', 'reported', 'reason', 'created_at')
+    ordering = ('-created_at',)
+
+
+@admin.register(WeeklyStudentPoints)
+class WeeklyStudentPointsAdmin(admin.ModelAdmin):
+    list_display = ('student', 'iso_year', 'iso_week', 'points')
+    list_filter = ('iso_year', 'iso_week')
+    search_fields = ('student__email',)
+
+
+@admin.register(WeeklyTeamPoints)
+class WeeklyTeamPointsAdmin(admin.ModelAdmin):
+    list_display = ('pair', 'iso_year', 'iso_week', 'points')
+    list_filter = ('iso_year', 'iso_week')
+    search_fields = ('pair__user_a__email', 'pair__user_b__email')
 
 
 admin.site.register(LanguageTest)
