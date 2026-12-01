@@ -25,7 +25,7 @@ from teacher.models import Idiom, Vocabulary
 from .bopomofo import pinyin_to_zhuyin, shift_tone
 from .models import TreasureHuntProgress
 from .study_buddy import (
-    add_student_points, add_team_points, current_pair, display_name,
+    add_student_points, add_team_points, current_pair, public_name,
 )
 from .treasure_hunt_data import (
     CHEST_BONUS, CONVERSATIONS, FALLBACK_IDIOMS, FALLBACK_VOCAB, FINAL_PHRASE,
@@ -353,7 +353,7 @@ def treasure_hunt(request):
     }
     pair = pair or current_pair(request.user)
     if pair is not None:
-        context['buddy_name'] = display_name(pair.other(request.user))
+        context['buddy_name'] = public_name(pair.other(request.user))
         context['pair_level'] = pair.level
         context['pair_level_label'] = LEVELS[pair.level]
     if mode == 'team' and pair is not None:
@@ -388,7 +388,7 @@ def _state_payload(user, level, mode='solo', pair=None):
         'chest_bonus': CHEST_BONUS,
     }
     if mode == 'team' and pair is not None:
-        payload['buddy_name'] = display_name(pair.other(user))
+        payload['buddy_name'] = public_name(pair.other(user))
     return payload
 
 

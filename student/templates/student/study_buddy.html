@@ -22,6 +22,15 @@
 .sb-msg.theirs{background:#f1f5f0;margin-right:auto;border-bottom-left-radius:4px}
 .sb-msg .sb-meta{display:block;font-size:.7rem;color:#7a8a76;margin-top:4px}
 .sb-rank-mine{background:#dcfce7!important;font-weight:700}
+.sb-medallion{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;width:var(--sbsize,40px);height:var(--sbsize,40px);font-size:calc(var(--sbsize,40px)*.58);line-height:1;flex:none;vertical-align:middle}
+.sb-avatar-img{width:var(--sbsize,40px);height:var(--sbsize,40px);border-radius:50%;object-fit:cover;flex:none;vertical-align:middle}
+.sb-pick-grid{display:flex;flex-wrap:wrap;gap:8px}
+.sb-pick{position:relative;cursor:pointer;display:inline-flex}
+.sb-pick input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.sb-pick .sb-medallion{border:3px solid transparent;transition:transform .1s}
+.sb-pick:hover .sb-medallion{transform:scale(1.07)}
+.sb-pick input:checked + .sb-medallion{border-color:#16a34a;box-shadow:0 0 0 3px #bbf7d0}
+.sb-pick input:focus-visible + .sb-medallion{outline:2px solid #16a34a;outline-offset:2px}
 .sb-inline-form{display:inline}
 .sb-danger-zone{border-top:1px dashed #cbdcc9;margin-top:16px;padding-top:12px}
 .sb-report summary{cursor:pointer;color:#5c6b58;font-size:.88rem}
@@ -49,9 +58,49 @@
   {% endif %}
 </div>
 
+{% if profile.opted_in %}
+<div class="sb-card">
+  <h3>🎭 Your Study Buddy identity</h3>
+  <p class="sb-muted">Pick a nickname for Study Buddy — and if you like, show <strong>only</strong> your nickname to other students instead of your name.</p>
+  <p class="d-flex align-items-center gap-2">Other students see you as: {% include 'student/_sb_identity_image.html' with img=my_image size=40 %} <strong>{{ my_public_name }}</strong></p>
+  <form method="post" action="{% url 'study_buddy_identity' %}" enctype="multipart/form-data">{% csrf_token %}
+    <div class="input-group mb-2" style="max-width:420px">
+      <span class="input-group-text">Nickname</span>
+      <input type="text" name="nickname" value="{{ profile.nickname }}" maxlength="30" class="form-control" placeholder="e.g. PandaPal">
+    </div>
+    <div class="form-check mb-3">
+      <input type="checkbox" name="nickname_only" value="1" class="form-check-input" id="sb-nickname-only" {% if profile.nickname_only %}checked{% endif %}>
+      <label class="form-check-label" for="sb-nickname-only">Show only my nickname to other students</label>
+    </div>
+    <hr>
+    <h4>🖼️ Your picture</h4>
+    <p class="sb-muted">Shown next to your name wherever classmates see you in Study Buddy. Upload your own picture, or pick an avatar or an animal.</p>
+    <p class="sb-muted mb-1"><strong>Upload a picture</strong> (JPG or PNG, under 5 MB — it is cropped square)</p>
+    <input type="file" name="image_file" accept="image/*" class="form-control mb-3" style="max-width:420px">
+    <p class="sb-muted mb-1"><strong>Choose an avatar</strong></p>
+    <div class="sb-pick-grid mb-3">
+      {% for c in avatar_choices %}
+      <label class="sb-pick" title="Avatar"><input type="radio" name="image_choice" value="avatar:{{ c.key }}" {% if c.selected %}checked{% endif %}><span class="sb-medallion" style="--sbsize:56px;background:{{ c.gradient }}">{{ c.emoji }}</span></label>
+      {% endfor %}
+    </div>
+    <p class="sb-muted mb-1"><strong>Choose an animal</strong></p>
+    <div class="sb-pick-grid mb-3">
+      {% for c in animal_choices %}
+      <label class="sb-pick" title="Animal"><input type="radio" name="image_choice" value="animal:{{ c.key }}" {% if c.selected %}checked{% endif %}><span class="sb-medallion" style="--sbsize:56px;background:{{ c.gradient }}">{{ c.emoji }}</span></label>
+      {% endfor %}
+    </div>
+    <div class="form-check mb-3">
+      <input type="radio" name="image_choice" value="default" class="form-check-input" id="sb-image-default">
+      <label class="form-check-label" for="sb-image-default">Use the default panda 🐼 (removes an uploaded picture)</label>
+    </div>
+    <button type="submit" class="btn btn-success rounded-pill">Save</button>
+  </form>
+</div>
+{% endif %}
+
 {% if pair %}
 <div class="sb-card">
-  <h3>🐼 Your Study Buddy: {{ buddy_name }}</h3>
+  <h3>🐼 Your Study Buddy: {% include 'student/_sb_identity_image.html' with img=buddy_image size=64 %} {{ buddy_name }}</h3>
   <p class="sb-muted">You paired up for <strong>{{ pair.get_level_display }}</strong>. Everything below is shared between the two of you.</p>
 
   <h4 class="mt-4">🗺️ Solo Treasure Hunt — side by side</h4>
@@ -100,7 +149,7 @@
   <p class="sb-muted">This space is for Chinese practice — try writing in Chinese! 你好 (ㄋㄧˇ ㄏㄠˇ · nǐ hǎo · hello) is a great start. Be kind, and keep it about learning.</p>
   <div class="sb-thread">
     {% for msg in thread %}
-      <div class="sb-msg {% if msg.sender == user %}mine{% else %}theirs{% endif %}">{{ msg.body }}<span class="sb-meta">{% if msg.sender == user %}You{% else %}{{ buddy_name }}{% endif %} · {{ msg.created_at|date:"M j, g:i a" }}</span></div>
+      <div class="sb-msg {% if msg.sender == user %}mine{% else %}theirs{% endif %}">{% if msg.sender != user %}{% include 'student/_sb_identity_image.html' with img=buddy_image size=28 %} {% endif %}{{ msg.body }}<span class="sb-meta">{% if msg.sender == user %}You{% else %}{{ buddy_name }}{% endif %} · {{ msg.created_at|date:"M j, g:i a" }}</span></div>
     {% empty %}
       <p class="sb-muted text-center mb-0">No messages yet — send the first one! 👋</p>
     {% endfor %}
@@ -119,7 +168,8 @@
   <h3>💌 Buddy invitations</h3>
   {% for inv in received_invitations %}
     <div class="sb-person">
-      <span class="sb-name">{{ inv.sender.get_full_name|default:inv.sender.email }}</span>
+      {% include 'student/_sb_identity_image.html' with img=inv.other_image size=40 %}
+      <span class="sb-name">{{ inv.other_name }}</span>
       <span class="sb-badge">{{ inv.sender.get_learning_level_display }}</span>
       <span class="sb-muted">invited you {{ inv.created_at|date:"M j" }}</span>
       <span class="ms-auto d-flex gap-2">
@@ -136,7 +186,8 @@
   {% endfor %}
   {% for inv in sent_invitations %}
     <div class="sb-person">
-      <span class="sb-name">{{ inv.receiver.get_full_name|default:inv.receiver.email }}</span>
+      {% include 'student/_sb_identity_image.html' with img=inv.other_image size=40 %}
+      <span class="sb-name">{{ inv.other_name }}</span>
       <span class="sb-badge grey">Invitation sent {{ inv.created_at|date:"M j" }}</span>
       <span class="ms-auto">
         <form method="post" action="{% url 'study_buddy_invite_cancel' inv.pk %}" class="sb-inline-form">{% csrf_token %}
@@ -154,6 +205,7 @@
   <p class="sb-muted">Classmates who opted in. Buddies must be at the same level as you ({{ my_level_label }}) — you can have <strong>one</strong> primary buddy at a time.</p>
   {% for cand in discover %}
     <div class="sb-person">
+      {% include 'student/_sb_identity_image.html' with img=cand.image size=40 %}
       <span class="sb-name">{{ cand.name }}</span>
       <span class="sb-badge">{{ cand.level_label }}</span>
       {% if cand.has_buddy %}<span class="sb-badge grey">Already has a buddy</span>{% endif %}
@@ -196,7 +248,7 @@
   <table class="sb-table">
     <tr><th>#</th><th>Team</th><th>Points</th></tr>
     {% for row in rankings %}
-    <tr class="{% if row.is_mine %}sb-rank-mine{% endif %}"><td>{{ forloop.counter }}</td><td>{{ row.names }}{% if row.is_mine %} (you!){% endif %}</td><td>⭐ {{ row.points }}</td></tr>
+    <tr class="{% if row.is_mine %}sb-rank-mine{% endif %}"><td>{{ forloop.counter }}</td><td>{% for member in row.members %}{% if not forloop.first %} &amp; {% endif %}{% include 'student/_sb_identity_image.html' with img=member.image size=40 %} {{ member.name }}{% endfor %}{% if row.is_mine %} (you!){% endif %}</td><td>⭐ {{ row.points }}</td></tr>
     {% endfor %}
   </table>
   {% else %}

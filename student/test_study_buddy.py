@@ -3,15 +3,16 @@ weekly rankings, block and report."""
 import json
 from decimal import Decimal
 
-from django.test import Client, TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from account.models import CustomUser
 from student.models import (
     BuddyBlock, BuddyInvitation, BuddyMessage, BuddyPair, BuddyReport,
-    TreasureHuntProgress, WeeklyTeamPoints,
+    StudyBuddyProfile, TreasureHuntProgress, WeeklyTeamPoints,
 )
-from student.study_buddy import current_pair
+from student.study_buddy import add_team_points, current_pair, identity_image
 from subscription.models import Subscription
 from teacher.models import Idiom, Vocabulary
 
@@ -325,3 +326,231 @@ class TeamTreasureHuntTests(TestCase):
         # No buddy -> silently solo.
         self.assertEqual(state['mode'], 'solo')
         self.assertEqual(state['score'], 0)
+
+
+class StudyBuddyNicknameTests(TestCase):
+    def setUp(self):
+        self.alice = _subscriber('alice@example.com', first='Alice')
+        self.bob = _subscriber('bob@example.com', first='Bob')
+        self.client.force_login(self.alice)
+        _opt_in(self.client)
+        self.bob_client = Client()
+        self.bob_client.force_login(self.bob)
+        _opt_in(self.bob_client)
+
+    def _set_identity(self, client, **data):
+        return client.post(reverse('study_buddy_identity'), data)
+
+    def _bob_profile(self):
+        return StudyBuddyProfile.objects.get(student=self.bob)
+
+    def test_saving_a_nickname(self):
+        self._set_identity(self.bob_client, nickname='PandaPal')
+        profile = self._bob_profile()
+        self.assertEqual(profile.nickname, 'PandaPal')
+        self.assertFalse(profile.nickname_only)
+        # Bob's own page shows the identity section with it pre-filled.
+        response = self.bob_client.get(reverse('study_buddy'))
+        self.assertContains(response, 'Your Study Buddy identity')
+        self.assertContains(response, 'value="PandaPal"')
+
+    def test_nickname_only_without_nickname_is_rejected(self):
+        self._set_identity(self.bob_client, nickname='', nickname_only='1')
+        profile = self._bob_profile()
+        self.assertFalse(profile.nickname_only)
+        self.assertEqual(profile.nickname, '')
+        # Whitespace-only nicknames count as empty too.
+        self._set_identity(self.bob_client, nickname='   ', nickname_only='1')
+        profile = self._bob_profile()
+        self.assertFalse(profile.nickname_only)
+
+    def test_identity_section_only_for_opted_in_students(self):
+        carol = _subscriber('carol@example.com', first='Carol')
+        carol_client = Client()
+        carol_client.force_login(carol)
+        response = carol_client.get(reverse('study_buddy'))
+        self.assertNotContains(response, 'Your Study Buddy identity')
+        _opt_in(carol_client)
+        response = carol_client.get(reverse('study_buddy'))
+        self.assertContains(response, 'Your Study Buddy identity')
+        self.assertContains(response, 'Other students see you as')
+        self.assertContains(response, 'Carol Student')
+
+    def test_nickname_only_student_appears_by_nickname_in_finder(self):
+        self._set_identity(self.bob_client, nickname='PandaPal',
+                           nickname_only='1')
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, 'PandaPal')
+        self.assertNotContains(response, 'Bob Student')
+
+    def test_nickname_set_but_not_only_shows_real_name(self):
+        self._set_identity(self.bob_client, nickname='PandaPal')
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, 'Bob Student')
+
+    def test_nickname_appears_in_invitations(self):
+        self._set_identity(self.bob_client, nickname='PandaPal',
+                           nickname_only='1')
+        # Bob invites Alice: her received list shows the nickname only.
+        self.bob_client.post(reverse('study_buddy_invite', args=[self.alice.pk]))
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, 'PandaPal')
+        self.assertNotContains(response, 'Bob Student')
+        invite = BuddyInvitation.objects.get(sender=self.bob, receiver=self.alice)
+        self.client.post(reverse('study_buddy_invite_respond', args=[invite.pk]),
+                         {'action': 'decline'})
+        # Alice invites Bob: her sent list also shows the nickname only.
+        self.client.post(reverse('study_buddy_invite', args=[self.bob.pk]))
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, 'PandaPal')
+        self.assertNotContains(response, 'Bob Student')
+
+    def test_nickname_on_buddy_dashboard_and_message_labels(self):
+        self._set_identity(self.bob_client, nickname='PandaPal',
+                           nickname_only='1')
+        _pair_up(self.client, self.bob_client, self.alice, self.bob)
+        self.bob_client.post(reverse('study_buddy_message'),
+                             {'body': '你好！一起練習吧！'})
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, 'Your Study Buddy:')
+        self.assertContains(response, 'PandaPal')
+        self.assertContains(response, '你好！一起練習吧！')
+        self.assertNotContains(response, 'Bob Student')
+
+    def test_rankings_use_public_names(self):
+        self._set_identity(self.bob_client, nickname='PandaPal',
+                           nickname_only='1')
+        pair = _pair_up(self.client, self.bob_client, self.alice, self.bob)
+        add_team_points(pair, 400)
+        # Alice sees her own real name and Bob's nickname.
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, 'Alice Student')
+        self.assertContains(response, 'PandaPal')
+        self.assertNotContains(response, 'Bob Student')
+        # Bob sees his own real name and Alice's real name.
+        response = self.bob_client.get(reverse('study_buddy'))
+        self.assertContains(response, 'Alice Student')
+        self.assertContains(response, 'Bob Student')
+
+    def test_own_identity_section_shows_current_preference(self):
+        self._set_identity(self.bob_client, nickname='PandaPal',
+                           nickname_only='1')
+        response = self.bob_client.get(reverse('study_buddy'))
+        self.assertContains(response, 'value="PandaPal"')
+        self.assertContains(response, 'Other students see you as')
+        self.assertContains(response, 'PandaPal')
+        self.assertContains(response, 'sb-nickname-only" checked')
+
+
+class StudyBuddyIdentityImageTests(TestCase):
+    def setUp(self):
+        self.alice = _subscriber('alice@example.com', first='Alice')
+        self.bob = _subscriber('bob@example.com', first='Bob')
+        self.client.force_login(self.alice)
+        _opt_in(self.client)
+        self.bob_client = Client()
+        self.bob_client.force_login(self.bob)
+        _opt_in(self.bob_client)
+
+    def _bob_profile(self):
+        return StudyBuddyProfile.objects.get(student=self.bob)
+
+    def _medallion_fragment(self, profile, size):
+        img = identity_image(profile)
+        return (f'--sbsize:{size}px;background:{img["gradient"]}" '
+                f'aria-hidden="true">{img["emoji"]}')
+
+    def test_picker_renders_for_opted_in_students(self):
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, 'Upload a picture')
+        self.assertContains(response, 'Choose an avatar')
+        self.assertContains(response, 'Choose an animal')
+        self.assertContains(response, 'value="avatar:cool"')
+        self.assertContains(response, 'value="animal:fox"')
+        self.assertContains(response, 'name="image_file"')
+        # A student who has not opted in gets no picker.
+        carol = _subscriber('carol@example.com', first='Carol')
+        carol_client = Client()
+        carol_client.force_login(carol)
+        response = carol_client.get(reverse('study_buddy'))
+        self.assertNotContains(response, 'Choose an avatar')
+
+    def test_default_medallion_shows_when_nothing_chosen(self):
+        response = self.client.get(reverse('study_buddy'))
+        # Bob appears in Alice's finder with the default panda medallion.
+        self.assertContains(response, self._medallion_fragment(
+            self._bob_profile(), 40))
+        self.assertContains(response, '🐼')
+
+    def test_avatar_choice_persists_and_renders_for_others(self):
+        self.bob_client.post(reverse('study_buddy_identity'),
+                             {'image_choice': 'avatar:cool'})
+        profile = self._bob_profile()
+        self.assertEqual(profile.image_type, 'avatar')
+        self.assertEqual(profile.image_key, 'cool')
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, self._medallion_fragment(profile, 40))
+
+    def test_animal_choice_persists_and_renders_for_others(self):
+        self.bob_client.post(reverse('study_buddy_identity'),
+                             {'image_choice': 'animal:fox'})
+        profile = self._bob_profile()
+        self.assertEqual(profile.image_type, 'animal')
+        self.assertEqual(profile.image_key, 'fox')
+        response = self.client.get(reverse('study_buddy'))
+        self.assertContains(response, self._medallion_fragment(profile, 40))
+
+    def test_switch_back_to_default(self):
+        self.bob_client.post(reverse('study_buddy_identity'),
+                             {'image_choice': 'avatar:cool'})
+        self.bob_client.post(reverse('study_buddy_identity'),
+                             {'image_choice': 'default'})
+        profile = self._bob_profile()
+        self.assertEqual(profile.image_type, 'animal')
+        self.assertEqual(profile.image_key, 'panda')
+
+    def test_uploaded_image_is_stored_and_resized(self):
+        import io
+        import os
+        import tempfile
+
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        Image.new('RGB', (600, 300), (200, 30, 30)).save(buffer, 'PNG')
+        upload = SimpleUploadedFile('me.png', buffer.getvalue(),
+                                    content_type='image/png')
+        media_root = tempfile.mkdtemp()
+        with override_settings(MEDIA_ROOT=media_root):
+            self.bob_client.post(reverse('study_buddy_identity'),
+                                 {'image_file': upload})
+            profile = self._bob_profile()
+            self.assertEqual(profile.image_type, 'upload')
+            self.assertTrue(profile.image_upload)
+            stored_path = profile.image_upload.path
+            self.assertTrue(os.path.exists(stored_path))
+            with Image.open(stored_path) as stored:
+                # Center-cropped square, capped at 256x256.
+                self.assertEqual(stored.size, (256, 256))
+            # Alice sees the uploaded picture in her finder.
+            response = self.client.get(reverse('study_buddy'))
+            self.assertContains(response, 'sb-avatar-img')
+            self.assertContains(response, '/media/study_buddy/')
+
+    def test_non_image_upload_is_rejected(self):
+        upload = SimpleUploadedFile('notes.txt', b'just some text',
+                                    content_type='text/plain')
+        self.bob_client.post(reverse('study_buddy_identity'),
+                             {'image_file': upload})
+        profile = self._bob_profile()
+        self.assertEqual(profile.image_type, 'animal')
+        self.assertFalse(profile.image_upload)
+
+    def test_identity_image_shows_on_buddy_dashboard(self):
+        self.bob_client.post(reverse('study_buddy_identity'),
+                             {'image_choice': 'animal:owl'})
+        _pair_up(self.client, self.bob_client, self.alice, self.bob)
+        response = self.client.get(reverse('study_buddy'))
+        # The buddy dashboard header shows Bob's owl at the large size.
+        self.assertContains(response, self._medallion_fragment(
+            self._bob_profile(), 64))

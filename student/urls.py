@@ -63,6 +63,7 @@ urlpatterns = [
     path('treasure-hunt/reset/', treasure_hunt_views.treasure_hunt_reset, name='treasure_hunt_reset'),
     path('study-buddy/', study_buddy_views.study_buddy_home, name='study_buddy'),
     path('study-buddy/opt-in/', study_buddy_views.study_buddy_opt_in, name='study_buddy_opt_in'),
+    path('study-buddy/identity/', study_buddy_views.study_buddy_identity, name='study_buddy_identity'),
     path('study-buddy/invite/<int:user_id>/', study_buddy_views.study_buddy_invite, name='study_buddy_invite'),
     path('study-buddy/invitations/<int:invite_id>/respond/', study_buddy_views.study_buddy_invite_respond, name='study_buddy_invite_respond'),
     path('study-buddy/invitations/<int:invite_id>/cancel/', study_buddy_views.study_buddy_invite_cancel, name='study_buddy_invite_cancel'),

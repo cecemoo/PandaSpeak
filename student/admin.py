@@ -36,9 +36,10 @@ class TreasureHuntProgressAdmin(admin.ModelAdmin):
 
 @admin.register(StudyBuddyProfile)
 class StudyBuddyProfileAdmin(admin.ModelAdmin):
-    list_display = ('student', 'opted_in', 'updated_at')
-    list_filter = ('opted_in',)
-    search_fields = ('student__email', 'student__first_name', 'student__last_name')
+    list_display = ('student', 'opted_in', 'nickname', 'nickname_only',
+                    'image_type', 'image_key', 'updated_at')
+    list_filter = ('opted_in', 'nickname_only', 'image_type')
+    search_fields = ('student__email', 'student__first_name', 'student__last_name', 'nickname')
     readonly_fields = ('created_at', 'updated_at')
 
 

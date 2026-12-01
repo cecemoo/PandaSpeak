@@ -1,0 +1,1 @@
+{% if img.kind == 'upload' %}<img class="sb-avatar-img" style="--sbsize:{{ size|default:40 }}px" src="{{ img.url }}" alt="">{% else %}<span class="sb-medallion" style="--sbsize:{{ size|default:40 }}px;background:{{ img.gradient }}" aria-hidden="true">{{ img.emoji }}</span>{% endif %}

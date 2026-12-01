@@ -289,11 +289,30 @@ class StudyBuddyProfile(models.Model):
     discoverable as potential buddies."""
     student = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='study_buddy_profile')
     opted_in = models.BooleanField(default=False)
+    nickname = models.CharField(max_length=30, blank=True, default='')
+    nickname_only = models.BooleanField(default=False)
+    IMAGE_TYPE_CHOICES = [
+        ('upload', 'Uploaded picture'),
+        ('avatar', 'Avatar'),
+        ('animal', 'Animal'),
+    ]
+    image_type = models.CharField(max_length=10, choices=IMAGE_TYPE_CHOICES, default='animal')
+    image_key = models.CharField(max_length=30, blank=True, default='panda')
+    image_upload = models.ImageField(upload_to='study_buddy/', blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return f'{self.student} - Study Buddy ({"in" if self.opted_in else "out"})'
+
+    def public_name(self, fallback_name):
+        """The name other students see for this student: the nickname
+        when nickname-only display is on and a nickname is set,
+        otherwise the student's normal display name."""
+        nickname = (self.nickname or '').strip()
+        if self.nickname_only and nickname:
+            return nickname
+        return fallback_name
 
 
 class BuddyPair(models.Model):

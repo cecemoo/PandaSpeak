@@ -14,11 +14,80 @@ from .models import (
 
 WEEKLY_GOAL_POINTS = 1000
 
+# Built-in Study Buddy identity images, rendered as large emoji
+# medallions on soft gradient circles (no image files needed). Keys are
+# stored on StudyBuddyProfile.image_key; the (emoji, gradient) pairs
+# live here so the artwork can be swapped for real illustrations later.
+AVATAR_CHOICES = {
+    'smile': ('😀', 'linear-gradient(135deg,#fde68a,#fca5a5)'),
+    'cool': ('😎', 'linear-gradient(135deg,#a5f3fc,#93c5fd)'),
+    'nerd': ('🤓', 'linear-gradient(135deg,#fef9c3,#bef264)'),
+    'grad-student': ('🧑‍🎓', 'linear-gradient(135deg,#ddd6fe,#f0abfc)'),
+    'grad-woman': ('👩‍🎓', 'linear-gradient(135deg,#fbcfe8,#fda4af)'),
+    'ninja': ('🥷', 'linear-gradient(135deg,#d6d3d1,#a8a29e)'),
+    'hero': ('🦸', 'linear-gradient(135deg,#fecaca,#93c5fd)'),
+    'wizard': ('🧙', 'linear-gradient(135deg,#c7d2fe,#a5b4fc)'),
+}
+ANIMAL_CHOICES = {
+    'panda': ('🐼', 'linear-gradient(135deg,#dcfce7,#bbf7d0)'),
+    'bunny': ('🐰', 'linear-gradient(135deg,#fce7f3,#fbcfe8)'),
+    'fox': ('🦊', 'linear-gradient(135deg,#ffedd5,#fdba74)'),
+    'cat': ('🐱', 'linear-gradient(135deg,#fef9c3,#fde68a)'),
+    'tiger': ('🐯', 'linear-gradient(135deg,#fef3c7,#fcd34d)'),
+    'owl': ('🦉', 'linear-gradient(135deg,#e7e5e4,#d6d3d1)'),
+    'dog': ('🐶', 'linear-gradient(135deg,#ffedd5,#fed7aa)'),
+    'pig': ('🐷', 'linear-gradient(135deg,#fce7f3,#f9a8d4)'),
+}
+DEFAULT_IMAGE_TYPE = 'animal'
+DEFAULT_IMAGE_KEY = 'panda'
+
+
+def identity_image(profile):
+    """Render info for a Study Buddy profile's identity image:
+    {'kind': 'upload', 'url': ...} for an uploaded picture, otherwise
+    {'kind': 'medallion', 'emoji': ..., 'gradient': ...}. A profile
+    that chose nothing gets the default panda medallion."""
+    if profile is not None and profile.image_type == 'upload' and profile.image_upload:
+        try:
+            return {'kind': 'upload', 'url': profile.image_upload.url}
+        except ValueError:
+            pass
+    choices = AVATAR_CHOICES if (profile is not None
+                                 and profile.image_type == 'avatar') else ANIMAL_CHOICES
+    key = profile.image_key if profile is not None else DEFAULT_IMAGE_KEY
+    emoji, gradient = choices.get(key) or ANIMAL_CHOICES[DEFAULT_IMAGE_KEY]
+    return {'kind': 'medallion', 'emoji': emoji, 'gradient': gradient}
+
+
+def identity_image_for(user):
+    """identity_image() for a user (looks up their profile)."""
+    if user is None:
+        return identity_image(None)
+    return identity_image(getattr(user, 'study_buddy_profile', None))
+
 
 def display_name(user):
     """How the site refers to a student: full name, else their email."""
     name = (user.get_full_name() or '').strip()
     return name or user.email
+
+
+def public_name(user):
+    """The name OTHER students see for ``user`` in Study Buddy: their
+    nickname when they chose nickname-only display and set one,
+    otherwise their normal display name."""
+    profile = getattr(user, 'study_buddy_profile', None)
+    if profile is None:
+        return display_name(user)
+    return profile.public_name(display_name(user))
+
+
+def name_for(viewer, user):
+    """The name ``viewer`` sees for ``user``: students always see their
+    own real display name; everyone else sees the public name."""
+    if viewer is not None and user is not None and viewer.pk == user.pk:
+        return display_name(user)
+    return public_name(user)
 
 
 def is_opted_in(user):
