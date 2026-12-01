@@ -242,6 +242,16 @@ class TreasureHuntProgress(models.Model):
     # stop slug -> challenge types whose points have already been paid,
     # so replaying a stop's questions cannot farm points.
     solved_challenges = models.JSONField(default=dict, blank=True)
+    # challenge type -> identifiers of the items served in the current
+    # hunt, and in the previous hunt (last_served_items). On restart the
+    # current set becomes the last set, and challenge generation prefers
+    # pool items outside it, so a restarted hunt deals fresh questions.
+    served_items = models.JSONField(default=dict, blank=True)
+    last_served_items = models.JSONField(default=dict, blank=True)
+    # stop slug -> slug of the stop whose treasure this stop awards in the
+    # current hunt. Shuffled for each new hunt (the golden key always
+    # stays at the Temple of Heaven, the final stop).
+    treasure_assignment = models.JSONField(default=dict, blank=True)
     total_score = models.PositiveIntegerField(default=0)
     chest_unlocked = models.BooleanField(default=False)
     chest_unlocked_at = models.DateTimeField(null=True, blank=True)

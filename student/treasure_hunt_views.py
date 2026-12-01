@@ -50,10 +50,41 @@ def _visible(qs, user, level):
     ).distinct()
 
 
+def _new_treasure_assignment():
+    """Shuffle which treasure each stop awards in a new hunt.
+
+    The treasure culture notes describe the artifacts themselves, so the
+    first five treasures can guard any of the first five stops. The
+    golden key is the exception: its note and the Temple of Heaven intro
+    both frame it as the final treasure that opens the chest, so it
+    always stays at the last stop. Treasures are identified by the slug
+    of their home stop.
+    """
+    slugs = STOP_SLUGS[:-1]
+    treasures = slugs[:]
+    random.shuffle(treasures)
+    assignment = dict(zip(slugs, treasures))
+    assignment[STOP_SLUGS[-1]] = STOP_SLUGS[-1]
+    return assignment
+
+
 def _progress(user, level):
     progress, _created = TreasureHuntProgress.objects.get_or_create(
         student=user, level=level)
+    if not progress.treasure_assignment:
+        if progress.completed_stops or progress.treasures:
+            # A hunt already in flight keeps its original fixed treasures.
+            progress.treasure_assignment = {slug: slug for slug in STOP_SLUGS}
+        else:
+            progress.treasure_assignment = _new_treasure_assignment()
+        progress.save(update_fields=['treasure_assignment', 'updated_at'])
     return progress
+
+
+def _treasure_for(progress, slug):
+    """The treasure dict the given stop awards in this player's hunt."""
+    home = (progress.treasure_assignment or {}).get(slug, slug)
+    return STOPS[_stop_index(home)]['treasure']
 
 
 def _stop_index(slug):
@@ -72,24 +103,45 @@ def _stop_reachable(progress, slug):
 # Challenge builders. Each returns (public_payload, answer_index).
 # ---------------------------------------------------------------------------
 
+def _pick_target(pool, avoid):
+    """Pick a pool item, preferring one whose id is not in ``avoid``.
+
+    Falls back to the whole pool when every item was already served, so
+    a hunt is always fully playable even with a tiny pool.
+    """
+    fresh = [p for p in pool if p['id'] not in avoid]
+    return random.choice(fresh) if fresh else random.choice(pool)
+
+
+def _fresh_first(items, avoid):
+    """Shuffle items, keeping ones outside ``avoid`` ahead of the rest."""
+    fresh = [p for p in items if p['id'] not in avoid]
+    stale = [p for p in items if p['id'] in avoid]
+    random.shuffle(fresh)
+    random.shuffle(stale)
+    return fresh + stale
+
+
 def _vocab_pool(user, level):
     pool = []
     for v in _visible(Vocabulary.objects.exclude(word=''), user, level):
         meaning = (v.english_translation or v.meaning or '').strip()
         if meaning:
-            pool.append({'chars': v.word, 'bopomofo': pinyin_to_zhuyin(v.pinyin or ''),
+            pool.append({'id': f'vocab:{v.pk}', 'chars': v.word,
+                         'bopomofo': pinyin_to_zhuyin(v.pinyin or ''),
                          'pinyin': v.pinyin or '', 'english': meaning,
                          'audio_url': v.audio_file.url if v.audio_file else ''})
     if len({p['english'] for p in pool}) >= 4:
         return pool
-    return list(FALLBACK_VOCAB[level])
+    return [dict(item, id=f"vocab:fb:{item['chars']}")
+            for item in FALLBACK_VOCAB[level]]
 
 
-def _build_vocab(user, level):
+def _build_vocab(user, level, avoid):
     pool = _vocab_pool(user, level)
-    target = random.choice(pool)
-    others = [p for p in pool if p['english'] != target['english']]
-    random.shuffle(others)
+    target = _pick_target(pool, avoid)
+    others = _fresh_first(
+        [p for p in pool if p['english'] != target['english']], avoid)
     distractors, seen = [], set()
     for other in others:
         if other['chars'] not in seen:
@@ -105,12 +157,12 @@ def _build_vocab(user, level):
     payload = {'type': 'vocab', 'title': '🗺️ Vocabulary Hunt',
                'prompt': f"Which word means “{target['english']}”?",
                'audio_url': target.get('audio_url', ''), 'choices': shuffled}
-    return payload, order.index(0)
+    return payload, order.index(0), None, target['id']
 
 
-def _build_pronunciation(user, level):
+def _build_pronunciation(user, level, avoid):
     pool = [p for p in _vocab_pool(user, level) if p['pinyin']]
-    target = random.choice(pool)
+    target = _pick_target(pool, avoid)
     variants, seen = [], {target['pinyin']}
     for _ in range(12):
         shifted = shift_tone(target['pinyin'])
@@ -134,7 +186,7 @@ def _build_pronunciation(user, level):
                'prompt': 'Choose the correct pronunciation for this word:',
                'word': {'chars': target['chars'], 'english': target['english']},
                'audio_url': target.get('audio_url', ''), 'choices': shuffled}
-    return payload, order.index(0)
+    return payload, order.index(0), None, target['id']
 
 
 def _idiom_pool(user, level):
@@ -148,18 +200,20 @@ def _idiom_pool(user, level):
             story = i.example_sentence.replace(i.idiom, '＿＿＿＿')
             if story == i.example_sentence:
                 story = ''
-        pool.append({'chars': i.idiom, 'bopomofo': pinyin_to_zhuyin(i.pinyin or ''),
+        pool.append({'id': f'idiom:{i.pk}', 'chars': i.idiom,
+                     'bopomofo': pinyin_to_zhuyin(i.pinyin or ''),
                      'pinyin': i.pinyin or '', 'meaning': meaning, 'story': story})
     if len(pool) >= 4:
         return pool
-    return list(FALLBACK_IDIOMS[level])
+    return [dict(item, id=f"idiom:fb:{item['chars']}")
+            for item in FALLBACK_IDIOMS[level]]
 
 
-def _build_idiom(user, level):
+def _build_idiom(user, level, avoid):
     pool = _idiom_pool(user, level)
-    target = random.choice(pool)
-    others = [p for p in pool if p['chars'] != target['chars']]
-    random.shuffle(others)
+    target = _pick_target(pool, avoid)
+    others = _fresh_first(
+        [p for p in pool if p['chars'] != target['chars']], avoid)
     choices = [{'chars': c['chars']} for c in [target] + others[:3]]
     order = list(range(len(choices)))
     random.shuffle(order)
@@ -171,13 +225,27 @@ def _build_idiom(user, level):
                'choices': shuffled}
     reveal = {'chars': target['chars'], 'bopomofo': target['bopomofo'],
               'pinyin': target['pinyin'], 'meaning': target['meaning']}
-    return payload, order.index(0), reveal
+    return payload, order.index(0), reveal, target['id']
 
 
-def _build_conversation(level, stop_slug):
+def _build_conversation(level, stop_slug, avoid, served_ids):
     convs = CONVERSATIONS[level]
-    conv = convs[_stop_index(stop_slug) % len(convs)]
-    choices = [conv['answer']] + conv['distractors']
+    ids = [f'conv:{i}' for i in range(len(convs))]
+    fresh = [i for i, cid in enumerate(ids) if cid not in avoid]
+    if fresh:
+        idx = random.choice(fresh)
+    elif len(convs) > 1:
+        # Both dialogues were served before: at least alternate away
+        # from the one served most recently in this hunt.
+        recent = served_ids[-1] if served_ids else None
+        idx = random.choice([i for i, cid in enumerate(ids) if cid != recent]
+                            or list(range(len(convs))))
+    else:
+        idx = 0
+    conv = convs[idx]
+    distractors = list(conv['distractors'])
+    random.shuffle(distractors)
+    choices = [conv['answer']] + distractors
     order = list(range(len(choices)))
     random.shuffle(order)
     shuffled = [{'chars': c['chars'], 'bopomofo': c['bopomofo'], 'pinyin': c['pinyin']}
@@ -186,15 +254,23 @@ def _build_conversation(level, stop_slug):
                'setting': conv['setting'], 'lines': conv['lines'],
                'prompt': 'Choose the best response to continue the conversation:',
                'choices': shuffled}
-    return payload, order.index(0), {'english': conv['answer']['english']}
+    return payload, order.index(0), {'english': conv['answer']['english']}, ids[idx]
 
 
-_BUILDERS = {
-    'vocab': lambda user, level, slug: _build_vocab(user, level) + (None,),
-    'pronunciation': lambda user, level, slug: _build_pronunciation(user, level) + (None,),
-    'conversation': lambda user, level, slug: _build_conversation(level, slug),
-    'idiom': lambda user, level, slug: _build_idiom(user, level),
-}
+def _build_challenge(ctype, user, level, slug, avoid, served_ids):
+    """Build one challenge; returns (payload, answer, reveal, served_id).
+
+    ``avoid`` holds identifiers served in the previous hunt plus this
+    hunt so far; builders prefer items outside it so a restarted hunt
+    deals fresh questions, falling back to the full pool when needed.
+    """
+    if ctype == 'vocab':
+        return _build_vocab(user, level, avoid)
+    if ctype == 'pronunciation':
+        return _build_pronunciation(user, level, avoid)
+    if ctype == 'idiom':
+        return _build_idiom(user, level, avoid)
+    return _build_conversation(level, slug, avoid, served_ids)
 
 
 def _session_key(level, slug):
@@ -228,8 +304,9 @@ def _state_payload(user, level):
         stops.append({
             'slug': stop['slug'], 'icon': stop['icon'], 'name': stop['name'],
             'region': stop['region'], 'intro': stop['intro'], 'status': status,
-            'treasure': {'icon': stop['treasure']['icon'], 'name': stop['treasure']['name'],
-                         'culture_note': stop['treasure']['culture_note']}
+            'treasure': {'icon': _treasure_for(progress, stop['slug'])['icon'],
+                         'name': _treasure_for(progress, stop['slug'])['name'],
+                         'culture_note': _treasure_for(progress, stop['slug'])['culture_note']}
             if status == 'completed' else None,
             'clue': stop['clue'] if status == 'completed' else None,
         })
@@ -264,14 +341,22 @@ def treasure_hunt_challenges(request):
         return JsonResponse({'completed': True, 'stop': slug})
     if not _stop_reachable(progress, slug):
         return JsonResponse({'error': 'Finish the earlier stops first.'}, status=403)
+    served = progress.served_items or {}
+    last_served = progress.last_served_items or {}
     challenges, answers = [], {}
     for ctype in CHALLENGE_TYPES:
-        payload, answer, reveal = _BUILDERS[ctype](request.user, level, slug)
+        avoid = set(last_served.get(ctype, [])) | set(served.get(ctype, []))
+        payload, answer, reveal, served_id = _build_challenge(
+            ctype, request.user, level, slug, avoid, served.get(ctype, []))
         cid = f'{slug}-{ctype}'
         payload['id'] = cid
         challenges.append(payload)
         answers[cid] = {'answer': answer, 'tries': 0, 'solved': False,
                         'type': ctype, 'reveal': reveal}
+        if served_id and served_id not in served.setdefault(ctype, []):
+            served[ctype].append(served_id)
+    progress.served_items = served
+    progress.save(update_fields=['served_items', 'updated_at'])
     request.session[_session_key(level, slug)] = answers
     stop = STOPS[idx]
     return JsonResponse({
@@ -334,8 +419,9 @@ def treasure_hunt_answer(request):
             treasures.append(slug)
             progress.treasures = treasures
         result['stop_completed'] = True
-        result['treasure'] = {'icon': stop['treasure']['icon'], 'name': stop['treasure']['name'],
-                              'culture_note': stop['treasure']['culture_note']}
+        treasure = _treasure_for(progress, slug)
+        result['treasure'] = {'icon': treasure['icon'], 'name': treasure['name'],
+                              'culture_note': treasure['culture_note']}
         result['clue'] = stop['clue']
         if all(s in done for s in STOP_SLUGS) and not progress.chest_unlocked:
             progress.chest_unlocked = True
@@ -360,7 +446,20 @@ def treasure_hunt_reset(request):
     except json.JSONDecodeError:
         data = {}
     level = data.get('level') if data.get('level') in LEVELS else _selected_level(request)
-    TreasureHuntProgress.objects.filter(student=request.user, level=level).delete()
+    progress = _progress(request.user, level)
+    # Restart in place: the hunt just played becomes the "last hunt", so
+    # the next hunt's generation can avoid its questions, and the
+    # treasures are shuffled to new stops for the new hunt.
+    progress.last_served_items = progress.served_items or {}
+    progress.served_items = {}
+    progress.completed_stops = []
+    progress.treasures = []
+    progress.solved_challenges = {}
+    progress.total_score = 0
+    progress.chest_unlocked = False
+    progress.chest_unlocked_at = None
+    progress.treasure_assignment = _new_treasure_assignment()
+    progress.save()
     for slug in STOP_SLUGS:
         request.session.pop(_session_key(level, slug), None)
     return JsonResponse(_state_payload(request.user, level))
