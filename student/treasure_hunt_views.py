@@ -1,0 +1,366 @@
+"""Treasure Hunt Adventure — a travelling game over six Chinese-themed
+stops. Each stop has four challenges (Vocabulary Hunt, Pronunciation
+Challenge, Conversation Challenge, Idiom Mystery) drawn from the level's
+own learning materials where the data exists, with built-in fallback
+content in treasure_hunt_data. Completing a stop earns a cultural
+treasure and a clue character; all six stops open the treasure chest.
+
+Progress is persisted per student and level in TreasureHuntProgress so a
+hunt can be left and resumed. Answer keys never leave the server: the
+generated challenge set for a stop lives in the session until solved.
+"""
+import json
+import random
+
+from django.contrib.auth.decorators import login_required
+from django.db.models import Q
+from django.http import JsonResponse
+from django.shortcuts import render
+from django.utils import timezone
+from django.views.decorators.http import require_GET, require_POST
+
+from subscription.decorators import subscription_required
+from teacher.models import Idiom, Vocabulary
+
+from .bopomofo import pinyin_to_zhuyin, shift_tone
+from .models import TreasureHuntProgress
+from .treasure_hunt_data import (
+    CHEST_BONUS, CONVERSATIONS, FALLBACK_IDIOMS, FALLBACK_VOCAB, FINAL_PHRASE,
+    STOPS,
+)
+
+LEVELS = {'level1': 'Level I', 'level2': 'Level II', 'level3': 'Level III'}
+STOP_SLUGS = [stop['slug'] for stop in STOPS]
+POINTS_FIRST_TRY = 100
+POINTS_LATER_TRY = 40
+CHALLENGE_TYPES = ['vocab', 'pronunciation', 'conversation', 'idiom']
+
+
+def _selected_level(request):
+    requested = request.GET.get('level') or (request.POST.get('level') if request.method == 'POST' else None)
+    if requested in LEVELS:
+        return requested
+    current = getattr(request.user, 'learning_level', 'level1') or 'level1'
+    return current if current in LEVELS else 'level1'
+
+
+def _visible(qs, user, level):
+    return qs.filter(level=level).filter(
+        Q(visibility='all') | Q(visibility='groups', allowed_groups__students=user)
+    ).distinct()
+
+
+def _progress(user, level):
+    progress, _created = TreasureHuntProgress.objects.get_or_create(
+        student=user, level=level)
+    return progress
+
+
+def _stop_index(slug):
+    return STOP_SLUGS.index(slug) if slug in STOP_SLUGS else -1
+
+
+def _stop_reachable(progress, slug):
+    idx = _stop_index(slug)
+    if idx < 0:
+        return False
+    done = set(progress.completed_stops or [])
+    return all(STOP_SLUGS[i] in done for i in range(idx))
+
+
+# ---------------------------------------------------------------------------
+# Challenge builders. Each returns (public_payload, answer_index).
+# ---------------------------------------------------------------------------
+
+def _vocab_pool(user, level):
+    pool = []
+    for v in _visible(Vocabulary.objects.exclude(word=''), user, level):
+        meaning = (v.english_translation or v.meaning or '').strip()
+        if meaning:
+            pool.append({'chars': v.word, 'bopomofo': pinyin_to_zhuyin(v.pinyin or ''),
+                         'pinyin': v.pinyin or '', 'english': meaning,
+                         'audio_url': v.audio_file.url if v.audio_file else ''})
+    if len({p['english'] for p in pool}) >= 4:
+        return pool
+    return list(FALLBACK_VOCAB[level])
+
+
+def _build_vocab(user, level):
+    pool = _vocab_pool(user, level)
+    target = random.choice(pool)
+    others = [p for p in pool if p['english'] != target['english']]
+    random.shuffle(others)
+    distractors, seen = [], set()
+    for other in others:
+        if other['chars'] not in seen:
+            seen.add(other['chars'])
+            distractors.append(other)
+        if len(distractors) == 3:
+            break
+    choices = [{'chars': c['chars'], 'bopomofo': c['bopomofo'], 'pinyin': c['pinyin']}
+               for c in [target] + distractors]
+    order = list(range(len(choices)))
+    random.shuffle(order)
+    shuffled = [choices[i] for i in order]
+    payload = {'type': 'vocab', 'title': '🗺️ Vocabulary Hunt',
+               'prompt': f"Which word means “{target['english']}”?",
+               'audio_url': target.get('audio_url', ''), 'choices': shuffled}
+    return payload, order.index(0)
+
+
+def _build_pronunciation(user, level):
+    pool = [p for p in _vocab_pool(user, level) if p['pinyin']]
+    target = random.choice(pool)
+    variants, seen = [], {target['pinyin']}
+    for _ in range(12):
+        shifted = shift_tone(target['pinyin'])
+        if shifted and shifted not in seen:
+            seen.add(shifted)
+            variants.append(shifted)
+        if len(variants) == 3:
+            break
+    for other in random.sample(pool, min(len(pool), 6)):
+        if len(variants) >= 3:
+            break
+        if other['pinyin'] not in seen:
+            seen.add(other['pinyin'])
+            variants.append(other['pinyin'])
+    choices = [{'pinyin': p, 'bopomofo': pinyin_to_zhuyin(p)}
+               for p in [target['pinyin']] + variants[:3]]
+    order = list(range(len(choices)))
+    random.shuffle(order)
+    shuffled = [choices[i] for i in order]
+    payload = {'type': 'pronunciation', 'title': '🔊 Pronunciation Challenge',
+               'prompt': 'Choose the correct pronunciation for this word:',
+               'word': {'chars': target['chars'], 'english': target['english']},
+               'audio_url': target.get('audio_url', ''), 'choices': shuffled}
+    return payload, order.index(0)
+
+
+def _idiom_pool(user, level):
+    pool = []
+    for i in _visible(Idiom.objects.exclude(idiom=''), user, level):
+        meaning = (i.english_translation or i.meaning or '').strip()
+        if not meaning:
+            continue
+        story = ''
+        if i.example_sentence:
+            story = i.example_sentence.replace(i.idiom, '＿＿＿＿')
+            if story == i.example_sentence:
+                story = ''
+        pool.append({'chars': i.idiom, 'bopomofo': pinyin_to_zhuyin(i.pinyin or ''),
+                     'pinyin': i.pinyin or '', 'meaning': meaning, 'story': story})
+    if len(pool) >= 4:
+        return pool
+    return list(FALLBACK_IDIOMS[level])
+
+
+def _build_idiom(user, level):
+    pool = _idiom_pool(user, level)
+    target = random.choice(pool)
+    others = [p for p in pool if p['chars'] != target['chars']]
+    random.shuffle(others)
+    choices = [{'chars': c['chars']} for c in [target] + others[:3]]
+    order = list(range(len(choices)))
+    random.shuffle(order)
+    shuffled = [choices[i] for i in order]
+    payload = {'type': 'idiom', 'title': '🔍 Idiom Mystery',
+               'story': target.get('story', ''),
+               'clue': target['meaning'],
+               'prompt': 'Which Chinese expression fits this mystery?',
+               'choices': shuffled}
+    reveal = {'chars': target['chars'], 'bopomofo': target['bopomofo'],
+              'pinyin': target['pinyin'], 'meaning': target['meaning']}
+    return payload, order.index(0), reveal
+
+
+def _build_conversation(level, stop_slug):
+    convs = CONVERSATIONS[level]
+    conv = convs[_stop_index(stop_slug) % len(convs)]
+    choices = [conv['answer']] + conv['distractors']
+    order = list(range(len(choices)))
+    random.shuffle(order)
+    shuffled = [{'chars': c['chars'], 'bopomofo': c['bopomofo'], 'pinyin': c['pinyin']}
+                for c in (choices[i] for i in order)]
+    payload = {'type': 'conversation', 'title': '💬 Conversation Challenge',
+               'setting': conv['setting'], 'lines': conv['lines'],
+               'prompt': 'Choose the best response to continue the conversation:',
+               'choices': shuffled}
+    return payload, order.index(0), {'english': conv['answer']['english']}
+
+
+_BUILDERS = {
+    'vocab': lambda user, level, slug: _build_vocab(user, level) + (None,),
+    'pronunciation': lambda user, level, slug: _build_pronunciation(user, level) + (None,),
+    'conversation': lambda user, level, slug: _build_conversation(level, slug),
+    'idiom': lambda user, level, slug: _build_idiom(user, level),
+}
+
+
+def _session_key(level, slug):
+    return f'treasure_hunt:{level}:{slug}'
+
+
+# ---------------------------------------------------------------------------
+# Views
+# ---------------------------------------------------------------------------
+
+@login_required
+@subscription_required
+def treasure_hunt(request):
+    current_level = getattr(request.user, 'learning_level', 'level1') or 'level1'
+    if current_level not in LEVELS:
+        current_level = 'level1'
+    return render(request, 'student/treasure_hunt.html', {
+        'hunt_level': current_level,
+        'hunt_level_label': LEVELS[current_level],
+        'hunt_levels': LEVELS,
+    })
+
+
+def _state_payload(user, level):
+    progress = _progress(user, level)
+    done = list(progress.completed_stops or [])
+    stops = []
+    for idx, stop in enumerate(STOPS):
+        status = 'completed' if stop['slug'] in done else (
+            'current' if all(STOP_SLUGS[i] in done for i in range(idx)) else 'locked')
+        stops.append({
+            'slug': stop['slug'], 'icon': stop['icon'], 'name': stop['name'],
+            'region': stop['region'], 'intro': stop['intro'], 'status': status,
+            'treasure': {'icon': stop['treasure']['icon'], 'name': stop['treasure']['name'],
+                         'culture_note': stop['treasure']['culture_note']}
+            if status == 'completed' else None,
+            'clue': stop['clue'] if status == 'completed' else None,
+        })
+    return {
+        'level': level, 'level_label': LEVELS[level], 'stops': stops,
+        'score': progress.total_score,
+        'treasures_collected': len(progress.treasures or []),
+        'chest_unlocked': progress.chest_unlocked,
+        'final_phrase': FINAL_PHRASE if progress.chest_unlocked else None,
+        'chest_bonus': CHEST_BONUS,
+    }
+
+
+@login_required
+@subscription_required
+@require_GET
+def treasure_hunt_state(request):
+    return JsonResponse(_state_payload(request.user, _selected_level(request)))
+
+
+@login_required
+@subscription_required
+@require_GET
+def treasure_hunt_challenges(request):
+    level = _selected_level(request)
+    slug = request.GET.get('stop', '')
+    idx = _stop_index(slug)
+    if idx < 0:
+        return JsonResponse({'error': 'Unknown stop.'}, status=404)
+    progress = _progress(request.user, level)
+    if slug in (progress.completed_stops or []):
+        return JsonResponse({'completed': True, 'stop': slug})
+    if not _stop_reachable(progress, slug):
+        return JsonResponse({'error': 'Finish the earlier stops first.'}, status=403)
+    challenges, answers = [], {}
+    for ctype in CHALLENGE_TYPES:
+        payload, answer, reveal = _BUILDERS[ctype](request.user, level, slug)
+        cid = f'{slug}-{ctype}'
+        payload['id'] = cid
+        challenges.append(payload)
+        answers[cid] = {'answer': answer, 'tries': 0, 'solved': False,
+                        'type': ctype, 'reveal': reveal}
+    request.session[_session_key(level, slug)] = answers
+    stop = STOPS[idx]
+    return JsonResponse({
+        'stop': slug, 'stop_name': stop['name'], 'intro': stop['intro'],
+        'challenges': challenges,
+    })
+
+
+@login_required
+@subscription_required
+@require_POST
+def treasure_hunt_answer(request):
+    try:
+        data = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Bad request.'}, status=400)
+    level = data.get('level') if data.get('level') in LEVELS else _selected_level(request)
+    slug = data.get('stop', '')
+    cid = data.get('challenge_id', '')
+    choice = data.get('choice')
+    key = _session_key(level, slug)
+    answers = request.session.get(key)
+    if not answers or cid not in answers:
+        return JsonResponse({'error': 'This challenge set has expired — reload the stop.'}, status=409)
+    entry = answers[cid]
+    if entry['solved']:
+        return JsonResponse({'correct': True, 'already_solved': True})
+    if choice != entry['answer']:
+        entry['tries'] += 1
+        request.session[key] = answers
+        request.session.modified = True
+        return JsonResponse({'correct': False, 'tries': entry['tries']})
+    entry['solved'] = True
+    request.session[key] = answers
+    request.session.modified = True
+
+    progress = _progress(request.user, level)
+    solved_map = progress.solved_challenges or {}
+    paid_types = solved_map.get(slug, [])
+    points = 0
+    if entry['type'] not in paid_types:
+        points = POINTS_FIRST_TRY if entry['tries'] == 0 else POINTS_LATER_TRY
+        paid_types.append(entry['type'])
+        solved_map[slug] = paid_types
+        progress.solved_challenges = solved_map
+        progress.total_score += points
+        progress.save(update_fields=['solved_challenges', 'total_score', 'updated_at'])
+
+    result = {'correct': True, 'points': points, 'score': progress.total_score,
+              'reveal': entry.get('reveal'),
+              'solved_count': sum(1 for e in answers.values() if e['solved'])}
+    if result['solved_count'] == len(CHALLENGE_TYPES):
+        stop = STOPS[_stop_index(slug)]
+        done = list(progress.completed_stops or [])
+        if slug not in done:
+            done.append(slug)
+            progress.completed_stops = done
+        treasures = list(progress.treasures or [])
+        if slug not in treasures:
+            treasures.append(slug)
+            progress.treasures = treasures
+        result['stop_completed'] = True
+        result['treasure'] = {'icon': stop['treasure']['icon'], 'name': stop['treasure']['name'],
+                              'culture_note': stop['treasure']['culture_note']}
+        result['clue'] = stop['clue']
+        if all(s in done for s in STOP_SLUGS) and not progress.chest_unlocked:
+            progress.chest_unlocked = True
+            progress.chest_unlocked_at = timezone.now()
+            progress.total_score += CHEST_BONUS
+            result['chest_unlocked'] = True
+            result['chest_bonus'] = CHEST_BONUS
+            result['final_phrase'] = FINAL_PHRASE
+        progress.save(update_fields=['completed_stops', 'treasures', 'chest_unlocked',
+                                     'chest_unlocked_at', 'total_score', 'updated_at'])
+        result['score'] = progress.total_score
+        del request.session[key]
+    return JsonResponse(result)
+
+
+@login_required
+@subscription_required
+@require_POST
+def treasure_hunt_reset(request):
+    try:
+        data = json.loads(request.body or '{}')
+    except json.JSONDecodeError:
+        data = {}
+    level = data.get('level') if data.get('level') in LEVELS else _selected_level(request)
+    TreasureHuntProgress.objects.filter(student=request.user, level=level).delete()
+    for slug in STOP_SLUGS:
+        request.session.pop(_session_key(level, slug), None)
+    return JsonResponse(_state_payload(request.user, level))

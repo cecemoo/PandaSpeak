@@ -225,6 +225,37 @@ class LearnedItem(models.Model):
     vocabulary = models.ForeignKey(Vocabulary, on_delete=models.CASCADE, null=True, blank=True); sentence = models.ForeignKey(Sentence, on_delete=models.CASCADE, null=True, blank=True); idiom = models.ForeignKey(Idiom, on_delete=models.CASCADE, null=True, blank=True); learned_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return f"{self.student} - Learned Item"
 
+class TreasureHuntProgress(models.Model):
+    """Per-student Treasure Hunt Adventure progress, one row per level.
+
+    The hunt is a solo journey today; ``mode`` and the JSON state keep the
+    door open for the planned Study Buddy team layer, where a future team
+    model can point two students' hunts at a shared run without changing
+    this table's shape.
+    """
+    LEVEL_CHOICES = [('level1', 'Level I'), ('level2', 'Level II'), ('level3', 'Level III')]
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='treasure_hunts')
+    level = models.CharField(max_length=10, choices=LEVEL_CHOICES)
+    mode = models.CharField(max_length=10, default='solo')
+    completed_stops = models.JSONField(default=list, blank=True)
+    treasures = models.JSONField(default=list, blank=True)
+    # stop slug -> challenge types whose points have already been paid,
+    # so replaying a stop's questions cannot farm points.
+    solved_challenges = models.JSONField(default=dict, blank=True)
+    total_score = models.PositiveIntegerField(default=0)
+    chest_unlocked = models.BooleanField(default=False)
+    chest_unlocked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['student', 'level'], name='unique_student_treasure_hunt_level')]
+        ordering = ['level']
+
+    def __str__(self):
+        return f'{self.student} - Treasure Hunt {self.get_level_display()} ({self.total_score} pts)'
+
+
 class PersonalFlashcard(models.Model):
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='personal_flashcards')
     source_vocabulary = models.ForeignKey(Vocabulary, on_delete=models.SET_NULL, null=True, blank=True, related_name='personal_flashcards'); source_sentence = models.ForeignKey(Sentence, on_delete=models.SET_NULL, null=True, blank=True, related_name='personal_flashcards'); source_idiom = models.ForeignKey(Idiom, on_delete=models.SET_NULL, null=True, blank=True, related_name='personal_flashcards')

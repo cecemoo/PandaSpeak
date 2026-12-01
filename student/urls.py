@@ -7,6 +7,7 @@ from . import subscription_guard_views
 from . import tone_views
 from . import challenge_views
 from . import word_drop_views
+from . import treasure_hunt_views
 from . import dialogue_views
 from . import places_views
 from . import ai_conversation_views
@@ -54,6 +55,11 @@ urlpatterns = [
     path('bingo/<int:game_id>/delete/', subscription_required(bingo_views.delete_personal_bingo), name='delete_personal_bingo'),
     path('chinese-challenge/', challenge_views.chinese_challenge, name='chinese_challenge'),
     path('chinese-challenge/question/', challenge_views.challenge_question, name='challenge_question'),
+    path('treasure-hunt/', treasure_hunt_views.treasure_hunt, name='treasure_hunt'),
+    path('treasure-hunt/state/', treasure_hunt_views.treasure_hunt_state, name='treasure_hunt_state'),
+    path('treasure-hunt/challenges/', treasure_hunt_views.treasure_hunt_challenges, name='treasure_hunt_challenges'),
+    path('treasure-hunt/answer/', treasure_hunt_views.treasure_hunt_answer, name='treasure_hunt_answer'),
+    path('treasure-hunt/reset/', treasure_hunt_views.treasure_hunt_reset, name='treasure_hunt_reset'),
     path('word-drop/', subscription_required(word_drop_views.word_drop), name='word_drop'),
     path('word-drop/items/', subscription_required(word_drop_views.word_drop_items), name='word_drop_items'),
     path('dialogues/', subscription_required(dialogue_views.dialogue_categories), name='dialogue_categories'),

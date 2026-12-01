@@ -3,6 +3,7 @@ from django.contrib import admin
 from .models import (
     AssessmentRequest, CulturalInsight, CulturalInsightUnlock, LanguageTest,
     StudentSpeakingAnswer, StudentTestSubmission, StudentListeningAnswer,
+    TreasureHuntProgress,
 )
 
 
@@ -21,6 +22,14 @@ class CulturalInsightUnlockAdmin(admin.ModelAdmin):
     list_filter = ('insight__level', 'insight__category')
     search_fields = ('student__email', 'insight__title', 'insight__chinese_title')
     readonly_fields = ('unlocked_at',)
+
+
+@admin.register(TreasureHuntProgress)
+class TreasureHuntProgressAdmin(admin.ModelAdmin):
+    list_display = ('student', 'level', 'total_score', 'chest_unlocked', 'updated_at')
+    list_filter = ('level', 'chest_unlocked')
+    search_fields = ('student__email',)
+    readonly_fields = ('created_at', 'updated_at')
 
 
 admin.site.register(LanguageTest)
