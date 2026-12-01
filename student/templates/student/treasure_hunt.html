@@ -2,37 +2,69 @@
 {% load static %}
 {% block content %}
 <style>
-.th-wrap{max-width:900px;margin:0 auto}
+.th-wrap{max-width:980px;margin:0 auto}
 .th-card{background:#fffaf0;border:1px solid #eadfc3;border-radius:18px;padding:22px;color:#2e2a1e;box-shadow:0 10px 30px rgba(0,0,0,.25)}
 .th-hud{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;margin-bottom:14px}
 .th-pill{background:#fdf3d8;border:1px solid #ecd9a0;color:#7a4a00;border-radius:999px;padding:4px 14px;font-weight:700}
+button.th-pill{cursor:pointer}
 .th-level-btn.active{box-shadow:0 0 0 3px rgba(217,119,6,.4)}
-.th-map{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}
-.th-stop{border:2px solid #e5d9b8;background:#fff;border-radius:14px;padding:14px;text-align:center;position:relative}
-.th-stop.current{border-color:#d97706;background:#fff7e0;box-shadow:0 6px 18px rgba(217,119,6,.25)}
-.th-stop.completed{border-color:#12a866;background:#f2fbf5}
-.th-stop.locked{opacity:.55}
-.th-stop .th-stop-icon{font-size:2rem}
-.th-stop .th-name{font-size:1.35rem;font-weight:800;line-height:1.2}
-.th-stop .th-phon{font-size:.8rem;color:#8a6d1f}
-.th-stop .th-en{font-size:.85rem;color:#55503e}
-.th-stop .th-region{font-size:.75rem;color:#99917a;text-transform:uppercase;letter-spacing:.05em}
-.th-badge{display:inline-block;font-size:.72rem;font-weight:700;border-radius:999px;padding:3px 10px;margin-top:6px}
+/* ---------- Monopoly-style board ---------- */
+.th-board{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:8px;background:linear-gradient(160deg,#fdf6d8,#f6e3ac);border:3px solid #d9b23c;border-radius:20px;padding:10px;margin-bottom:16px;box-shadow:inset 0 0 0 4px #fff8e1,0 8px 22px rgba(146,104,0,.25)}
+.th-tile{background:#fff;border:2px solid #e5d9b8;border-radius:14px;overflow:hidden;text-align:center;position:relative;display:flex;flex-direction:column}
+.th-tile .th-art{aspect-ratio:4/3;overflow:hidden;background:#eaf4fb}
+.th-tile .th-art img{width:100%;height:100%;object-fit:cover;display:block}
+.th-tile .th-tile-body{padding:6px 4px 8px}
+.th-tile .th-name{font-size:1.12rem;font-weight:800;line-height:1.15}
+.th-tile .th-phon{font-size:.62rem;color:#8a6d1f;line-height:1.25}
+.th-tile .th-en{font-size:.68rem;color:#55503e;line-height:1.25}
+.th-tile .th-region{font-size:.6rem;color:#99917a;text-transform:uppercase;letter-spacing:.05em}
+.th-tile.current{border-color:#d97706;background:#fff7e0;animation:thPulse 1.6s ease-in-out infinite}
+@keyframes thPulse{0%,100%{box-shadow:0 0 0 0 rgba(217,119,6,.45)}50%{box-shadow:0 0 0 7px rgba(217,119,6,0)}}
+.th-tile.completed{border-color:#12a866;background:#f2fbf5}
+.th-tile.locked .th-art img{filter:grayscale(85%);opacity:.55}
+.th-tile .th-lock{position:absolute;top:6px;right:8px;font-size:1.15rem;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+.th-tile .th-stamp{position:absolute;top:8px;left:-4px;background:#12a866;color:#fff;font-size:.66rem;font-weight:800;padding:2px 9px;border-radius:4px;transform:rotate(-10deg);box-shadow:0 2px 6px rgba(0,0,0,.25)}
+.th-tile.deco{align-items:center;justify-content:center;background:#fffdf4;font-size:2rem;min-height:100%}
+.th-tile.start{align-items:center;justify-content:center;background:#fdf3d8;font-size:1.7rem}
+.th-tile.start .th-start-label{font-size:.68rem;font-weight:800;color:#7a4a00;letter-spacing:.06em}
+.th-badge{display:inline-block;font-size:.66rem;font-weight:700;border-radius:999px;padding:2px 9px;margin-top:4px}
 .th-badge.done{background:#d9f5e3;color:#0a6b3c}
 .th-badge.now{background:#fde68a;color:#7a4a00}
 .th-badge.lock{background:#eee;color:#777}
+.th-center{grid-row:2/4;grid-column:2/4;background:linear-gradient(150deg,#fff8e1,#fdeed0);border:2px dashed #d9b23c;border-radius:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:10px;gap:4px}
+.th-center .th-chest-img{width:46%;max-width:190px;border-radius:12px}
+.th-center.locked-chest .th-chest-img{filter:grayscale(70%);opacity:.75}
+.th-center .th-center-title{font-weight:800;color:#7a4a00;font-size:.95rem}
+.th-center .th-center-clues{font-size:1.25rem;letter-spacing:3px;font-weight:800}
+.th-mini-shelf{display:flex;gap:5px;justify-content:center;flex-wrap:wrap}
+.th-mini-shelf img{width:34px;height:34px;object-fit:cover;border-radius:8px;border:2px solid #12a866;background:#fff}
+.th-mini-shelf .th-mini-empty{width:34px;height:34px;border-radius:8px;border:2px dashed #cbbd8d;display:flex;align-items:center;justify-content:center;font-size:.85rem;color:#b3a06a;background:#fffdf4}
+.th-token{position:absolute;width:52px;height:52px;border-radius:50%;border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.35);object-fit:cover;background:#2e7d32;z-index:5;transition:left .9s ease-in-out,top .9s ease-in-out;pointer-events:none}
+.th-token.hop{animation:thHop .9s ease-in-out}
+@keyframes thHop{0%,100%{margin-top:0}30%{margin-top:-16px}55%{margin-top:0}75%{margin-top:-8px}}
+/* ---------- Panda guide ---------- */
+.th-guide{display:flex;gap:12px;align-items:flex-start;margin:4px 0 14px}
+.th-guide-img{width:58px;height:58px;border-radius:50%;border:2px solid #2e7d32;object-fit:cover;background:#2e7d32;flex:0 0 auto;box-shadow:0 3px 8px rgba(0,0,0,.2)}
+.th-bubble{position:relative;background:#fff;border:2px solid #bfe3c8;border-radius:14px;padding:10px 14px;font-size:.95rem;flex:1;box-shadow:0 3px 10px rgba(0,0,0,.06)}
+.th-bubble:before{content:'';position:absolute;left:-11px;top:20px;border:6px solid transparent;border-right:8px solid #bfe3c8}
+.th-bubble:after{content:'';position:absolute;left:-7px;top:21px;border:5px solid transparent;border-right:7px solid #fff}
+/* ---------- Collection shelf ---------- */
 .th-shelf{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0 2px}
-.th-treasure{border:1px solid #ecd9a0;background:#fffdf4;border-radius:12px;padding:8px 12px;text-align:center;cursor:pointer;min-width:96px}
-.th-treasure .tt-icon{font-size:1.5rem}
-.th-treasure .tt-name{font-weight:700;font-size:.85rem}
+.th-treasure{border:1px solid #ecd9a0;background:#fffdf4;border-radius:12px;padding:8px;text-align:center;cursor:pointer;width:118px}
+.th-treasure .tt-img{width:100%;height:76px;object-fit:cover;border-radius:8px;display:block}
+.th-treasure .tt-icon{font-size:1.3rem}
+.th-treasure .tt-name{font-weight:700;font-size:.85rem;margin-top:4px}
 .th-treasure.empty{opacity:.45;cursor:default}
+.th-treasure.empty .tt-img{filter:grayscale(90%)}
 .th-cluebar{font-size:1.05rem;letter-spacing:2px}
+/* ---------- Challenges ---------- */
 .th-chal{border:1px solid #e5d9b8;border-radius:14px;padding:16px;background:#fff;margin-bottom:12px}
 .th-chal h5{margin-bottom:8px;color:#7a4a00}
 .th-prompt{font-size:1.05rem;font-weight:600;margin-bottom:6px}
 .th-story{background:#fdf6e0;border-radius:10px;padding:10px 12px;font-style:italic;margin-bottom:8px}
 .th-line{background:#f6f1de;border-radius:10px;padding:8px 12px;margin-bottom:6px}
 .th-line .who{font-weight:800;color:#b45309}
+.th-phon{font-size:.8rem;color:#8a6d1f}
 .th-word-big{font-size:2rem;font-weight:800;text-align:center;line-height:1.25}
 .th-word-sub{text-align:center;color:#8a6d1f;margin-bottom:8px}
 .th-choices{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
@@ -46,12 +78,13 @@
 .th-reveal{background:#eef7f1;border:1px solid #cfe6d8;border-radius:10px;padding:10px 12px;margin-top:10px}
 .th-celebrate{text-align:center;padding:18px;border-radius:14px;background:linear-gradient(145deg,#fff7e0,#fdeec3);border:2px solid #f2c14e;margin-bottom:12px}
 .th-celebrate .big{font-size:2.6rem}
+.th-celebrate .th-celebrate-img{width:150px;height:150px;object-fit:cover;border-radius:14px;border:3px solid #f2c14e;background:#fff}
 .th-chest{text-align:center;padding:18px;border-radius:14px;border:2px dashed #d9b23c;background:#fffdf4}
 .th-chest.open{border-style:solid;background:linear-gradient(145deg,#fff3c4,#ffe08a)}
+.th-chest .th-chest-big{width:170px;max-width:60%;border-radius:14px}
 .th-progress{height:10px;background:#eee5c8;border-radius:99px;overflow:hidden;margin:8px 0}
 .th-progress-bar{height:100%;background:#d97706;transition:width .3s}
-@media (max-width:700px){.th-map{grid-template-columns:1fr 1fr}.th-choices{grid-template-columns:1fr}}
-@media (max-width:460px){.th-map{grid-template-columns:1fr}}
+@media (max-width:700px){.th-choices{grid-template-columns:1fr}.th-tile .th-name{font-size:.95rem}.th-tile .th-phon{display:none}.th-token{width:42px;height:42px}.th-center .th-center-clues{font-size:1rem}}
 </style>
 <main class="main"><section class="section" style="padding-top:110px"><div class="container th-wrap">
 <div class="text-center mb-4"><h1>🗺️ Treasure Hunt Adventure</h1><p>Travel to six famous places, solve Chinese challenges, collect cultural treasures and clues — and open the Panda Treasure Chest!</p></div>
@@ -68,9 +101,14 @@
     <span class="th-pill">⭐ Score: <span id="thScore">0</span></span>
     <span class="th-pill">🏆 Treasures: <span id="thTreasures">0</span> / 6</span>
     <span class="th-pill th-cluebar">🔤 Clues: <span id="thClues">—</span></span>
+    <button type="button" id="thMute" class="th-pill" title="Turn sound on or off">🔊 Sound: On</button>
   </div>
   <div id="thMsg" class="text-center text-muted mb-2">Loading your adventure…</div>
-  <div class="th-map" id="thMap"></div>
+  <div class="th-board th-map" id="thBoard"></div>
+  <div class="th-guide">
+    <img class="th-guide-img" src="{% static 'assets/img/panda-assistant.png' %}" alt="Panda guide">
+    <div class="th-bubble" id="thBubble">你好！I'm your panda guide. Follow the path around the board — tap the glowing stop to play its challenges!</div>
+  </div>
   <div id="thPlay"></div>
   <h5 class="mt-3">🎁 Treasure Collection</h5>
   <div class="th-shelf" id="thShelf"></div>
@@ -84,59 +122,157 @@
 "use strict";
 var STATE_URL="{% url 'treasure_hunt_state' %}",CHAL_URL="{% url 'treasure_hunt_challenges' %}",
 ANSWER_URL="{% url 'treasure_hunt_answer' %}",RESET_URL="{% url 'treasure_hunt_reset' %}";
-var level="{{ hunt_level }}",state=null,currentStop=null,solvedHere=0,audioEl=null;
+var PANDA_IMG="{% static 'assets/img/panda-assistant.png' %}",
+CHEST_IMG="{% static 'student/treasure_hunt/chest.jpg' %}";
+var STOP_ART={
+ 'great-wall':"{% static 'student/treasure_hunt/great-wall.jpg' %}",
+ 'forbidden-city':"{% static 'student/treasure_hunt/forbidden-city.jpg' %}",
+ 'terracotta-army':"{% static 'student/treasure_hunt/terracotta-army.jpg' %}",
+ 'guilin':"{% static 'student/treasure_hunt/guilin.jpg' %}",
+ 'suzhou-gardens':"{% static 'student/treasure_hunt/suzhou-gardens.jpg' %}",
+ 'temple-of-heaven':"{% static 'student/treasure_hunt/temple-of-heaven.jpg' %}"};
+var TREASURE_ART={
+ 'great-wall':"{% static 'student/treasure_hunt/treasure-great-wall.jpg' %}",
+ 'forbidden-city':"{% static 'student/treasure_hunt/treasure-forbidden-city.jpg' %}",
+ 'terracotta-army':"{% static 'student/treasure_hunt/treasure-terracotta-army.jpg' %}",
+ 'guilin':"{% static 'student/treasure_hunt/treasure-guilin.jpg' %}",
+ 'suzhou-gardens':"{% static 'student/treasure_hunt/treasure-suzhou-gardens.jpg' %}",
+ 'temple-of-heaven':"{% static 'student/treasure_hunt/treasure-temple-of-heaven.jpg' %}"};
+/* Board path: Monopoly-style loop. Stops run clockwise from START. */
+var TILE_POS={
+ 'great-wall':[4,2],'forbidden-city':[4,3],'terracotta-army':[4,4],
+ 'guilin':[3,4],'suzhou-gardens':[2,4],'temple-of-heaven':[1,4]};
+var DECO_TILES=[[4,1,'start'],[1,1,'🏮'],[1,2,'🎋'],[1,3,'🍵'],[2,1,'🌸'],[3,1,'☁️']];
+var level="{{ hunt_level }}",state=null,currentStop=null,solvedHere=0,audioEl=null,tokenEl=null,tokenTarget=null;
+/* ---------------- Sound effects (WebAudio, no audio files) ---------------- */
+var AC=null,soundMuted=false;
+function audioCtx(){
+  if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){return null}}
+  if(AC&&AC.state==='suspended'){AC.resume()}
+  return AC;
+}
+document.addEventListener('pointerdown',function(){audioCtx()},{once:true});
+function tone(freq,delay,dur,type,vol,slideTo){
+  var ctx=audioCtx();if(!ctx)return;
+  var t=ctx.currentTime+(delay||0);
+  var osc=ctx.createOscillator(),gain=ctx.createGain();
+  osc.type=type||'sine';osc.frequency.setValueAtTime(freq,t);
+  if(slideTo){osc.frequency.exponentialRampToValueAtTime(slideTo,t+dur)}
+  gain.gain.setValueAtTime(0.0001,t);
+  gain.gain.exponentialRampToValueAtTime(vol||0.08,t+0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  osc.connect(gain);gain.connect(ctx.destination);
+  osc.start(t);osc.stop(t+dur+0.05);
+}
+function sfx(name){
+  if(soundMuted)return;
+  try{
+    if(name==='click'){tone(660,0,0.08,'triangle',0.06)}
+    else if(name==='correct'){[523.25,659.25,783.99,1046.5].forEach(function(f,i){tone(f,i*0.07,0.18,'triangle',0.07)})}
+    else if(name==='wrong'){tone(196,0,0.16,'sawtooth',0.035);tone(147,0.14,0.22,'sawtooth',0.035)}
+    else if(name==='treasure'){[1318.5,1568,2093,1568,2093,2637].forEach(function(f,i){tone(f,i*0.06,0.16,'sine',0.06)})}
+    else if(name==='chest'){[523.25,659.25,783.99,1046.5,783.99,1046.5,1318.5].forEach(function(f,i){tone(f,i*0.1,0.3,'triangle',0.08)});tone(261.6,0.6,0.5,'sine',0.05);tone(392,0.6,0.5,'sine',0.05);tone(523.25,0.6,0.5,'sine',0.05)}
+  }catch(e){}
+}
+/* ---------------- Helpers ---------------- */
 function esc(s){var d=document.createElement('div');d.textContent=s==null?'':s;return d.innerHTML}
 function csrf(){var m=document.cookie.match(/csrftoken=([^;]+)/);return m?decodeURIComponent(m[1]):''}
 function phon(v){return (v.bopomofo?esc(v.bopomofo)+' · ':'')+esc(v.pinyin||'')}
 function nameHtml(v){return '<div class="th-name">'+esc(v.chars)+'</div><div class="th-phon">'+phon(v)+'</div><div class="th-en">'+esc(v.english)+'</div>'}
 function playAudio(url){if(audioEl){audioEl.pause()}audioEl=new Audio(url);audioEl.play()}
+function setBubble(html){document.getElementById('thBubble').innerHTML=html}
+var PRAISE=['太好了！ <strong>Great job!</strong> 🎉','好棒！ <strong>Wonderful!</strong> ⭐','你真聰明！ <strong>You are so smart!</strong> 🐼','答對了！ <strong>That\'s right!</strong> 👏'];
 function loadState(cb){
   fetch(STATE_URL+'?level='+encodeURIComponent(level),{headers:{'X-Requested-With':'XMLHttpRequest'}})
   .then(function(r){return r.json()}).then(function(j){state=j;render();cb&&cb()})
   .catch(function(){document.getElementById('thMsg').textContent='Could not load the game. Please try again.'});
+}
+function placeToken(animate){
+  if(!tokenEl)return;
+  var board=document.getElementById('thBoard');
+  var target=tokenTarget;
+  if(!target||!document.body.contains(target)){target=board.querySelector('.th-tile.current')||board.querySelector('.th-center')||board.querySelector('.th-tile.start')}
+  if(!target)return;
+  var br=board.getBoundingClientRect(),tr=target.getBoundingClientRect();
+  var size=tokenEl.offsetWidth||52;
+  tokenEl.style.left=(tr.right-br.left-size+10)+'px';
+  tokenEl.style.top=(tr.top-br.top-12)+'px';
+  if(animate){tokenEl.classList.remove('hop');void tokenEl.offsetWidth;tokenEl.classList.add('hop')}
 }
 function render(){
   document.getElementById('thScore').textContent=state.score;
   document.getElementById('thTreasures').textContent=state.treasures_collected;
   var clues=state.stops.filter(function(s){return s.clue}).map(function(s){return s.clue.chars});
   document.getElementById('thClues').textContent=clues.length?clues.join(' '):'—';
-  var map=document.getElementById('thMap');map.innerHTML='';
-  state.stops.forEach(function(s){
-    var div=document.createElement('div');div.className='th-stop '+s.status;
-    var badge=s.status==='completed'?'<span class="th-badge done">✅ Done</span>':(s.status==='current'?'<span class="th-badge now">▶ You are here</span>':'<span class="th-badge lock">🔒 Locked</span>');
-    div.innerHTML='<div class="th-stop-icon">'+esc(s.icon)+'</div>'+nameHtml(s.name)+'<div class="th-region">'+esc(s.region)+'</div>'+badge;
-    if(s.status==='current'){
-      var b=document.createElement('button');b.type='button';b.className='btn btn-warning rounded-pill btn-sm mt-2';b.textContent='Play Challenges';
-      b.addEventListener('click',function(){openStop(s.slug)});div.appendChild(b);
-    }
-    map.appendChild(div);
+  var board=document.getElementById('thBoard');board.innerHTML='';
+  DECO_TILES.forEach(function(d){
+    var div=document.createElement('div');
+    if(d[2]==='start'){div.className='th-tile start';div.innerHTML='<div>🏁</div><div class="th-start-label">START · 出發</div>'}
+    else{div.className='th-tile deco';div.textContent=d[2]}
+    div.style.gridRow=d[0];div.style.gridColumn=d[1];
+    board.appendChild(div);
   });
+  var center=document.createElement('div');
+  center.className='th-center'+(state.chest_unlocked?'':' locked-chest');
+  var centerClues=state.stops.map(function(s){return s.clue?esc(s.clue.chars):'·'}).join(' ');
+  var mini=state.stops.map(function(s){
+    return s.treasure?'<img src="'+TREASURE_ART[s.slug]+'" alt="'+esc(s.treasure.name.english)+'">':'<span class="th-mini-empty">?</span>';
+  }).join('');
+  center.innerHTML='<img class="th-chest-img" src="'+CHEST_IMG+'" alt="Panda Treasure Chest">'
+    +'<div class="th-center-title">'+(state.chest_unlocked?'🎉 The Panda Treasure Chest is OPEN!':'🔒 The Panda Treasure Chest')+'</div>'
+    +'<div class="th-center-clues">'+centerClues+'</div>'
+    +'<div class="th-mini-shelf">'+mini+'</div>';
+  board.appendChild(center);
+  tokenTarget=null;
+  state.stops.forEach(function(s){
+    var div=document.createElement('div');div.className='th-tile th-stop '+s.status;
+    var pos=TILE_POS[s.slug];div.style.gridRow=pos[0];div.style.gridColumn=pos[1];
+    var badge=s.status==='completed'?'<span class="th-badge done">✅ Done</span>':(s.status==='current'?'<span class="th-badge now">▶ You are here</span>':'<span class="th-badge lock">🔒 Locked</span>');
+    var overlay=s.status==='completed'?'<span class="th-stamp">完成 ✓</span>':(s.status==='locked'?'<span class="th-lock">🔒</span>':'');
+    div.innerHTML='<div class="th-art"><img src="'+STOP_ART[s.slug]+'" alt="'+esc(s.name.english)+'"></div>'+overlay
+      +'<div class="th-tile-body">'+nameHtml(s.name)+'<div class="th-region">'+esc(s.region)+'</div>'+badge+'</div>';
+    if(s.status==='current'){
+      tokenTarget=div;
+      var b=document.createElement('button');b.type='button';b.className='btn btn-warning rounded-pill btn-sm mt-1 mb-2';b.textContent='Play Challenges';
+      b.addEventListener('click',function(ev){ev.stopPropagation();sfx('click');openStop(s.slug)});div.appendChild(b);
+      div.style.cursor='pointer';
+      div.addEventListener('click',function(){sfx('click');openStop(s.slug)});
+    }
+    if(s.status==='completed'&&!tokenTarget){tokenTarget=div}
+    board.appendChild(div);
+  });
+  if(state.chest_unlocked){tokenTarget=center}
+  tokenEl=document.createElement('img');
+  tokenEl.className='th-token';tokenEl.src=PANDA_IMG;tokenEl.alt='Panda player token';
+  board.appendChild(tokenEl);
+  requestAnimationFrame(function(){placeToken(false)});
   var shelf=document.getElementById('thShelf');shelf.innerHTML='';
   state.stops.forEach(function(s){
     var t=document.createElement('div');t.className='th-treasure'+(s.treasure?'':' empty');
     if(s.treasure){
-      t.innerHTML='<div class="tt-icon">'+esc(s.treasure.icon)+'</div><div class="tt-name">'+esc(s.treasure.name.chars)+'</div><div class="th-phon" style="font-size:.7rem">'+phon(s.treasure.name)+'</div>';
+      t.innerHTML='<img class="tt-img" src="'+TREASURE_ART[s.slug]+'" alt="'+esc(s.treasure.name.english)+'"><div class="tt-name">'+esc(s.treasure.icon)+' '+esc(s.treasure.name.chars)+'</div><div class="th-phon" style="font-size:.7rem">'+phon(s.treasure.name)+'</div>';
       t.title=s.treasure.name.english;
-      t.addEventListener('click',function(){showCulture(s.treasure)});
+      t.addEventListener('click',function(){sfx('click');showCulture(s.treasure,s.slug)});
     }else{
-      t.innerHTML='<div class="tt-icon">❔</div><div class="tt-name">???</div>';
+      t.innerHTML='<img class="tt-img" src="'+TREASURE_ART[s.slug]+'" alt="Mystery treasure"><div class="tt-name">❔ ???</div>';
     }
     shelf.appendChild(t);
   });
   var chest=document.getElementById('thChest');
   if(state.chest_unlocked&&state.final_phrase){
     chest.className='th-chest open mt-3';
-    chest.innerHTML='<div style="font-size:2.6rem">🎉🧰</div><h4>The Panda Treasure Chest is open!</h4><p>Your clue characters spell:</p><div class="th-word-big">'+esc(state.final_phrase.chars)+'</div><div class="th-word-sub">'+phon(state.final_phrase)+'</div><p><strong>'+esc(state.final_phrase.english)+'</strong></p><p class="mb-0">Chest bonus: +'+state.chest_bonus+' points · Final score: <strong>'+state.score+'</strong></p>';
+    chest.innerHTML='<img class="th-chest-big" src="'+CHEST_IMG+'" alt="Open Panda Treasure Chest"><h4 class="mt-2">🎉 The Panda Treasure Chest is open!</h4><p>Your clue characters spell:</p><div class="th-word-big">'+esc(state.final_phrase.chars)+'</div><div class="th-word-sub">'+phon(state.final_phrase)+'</div><p><strong>'+esc(state.final_phrase.english)+'</strong></p><p class="mb-0">Chest bonus: +'+state.chest_bonus+' points · Final score: <strong>'+state.score+'</strong></p>';
   }else{
     chest.className='th-chest mt-3';
-    chest.innerHTML='<div style="font-size:2.2rem">🔒🧰</div><h5>The Panda Treasure Chest</h5><p class="mb-0">Collect all 6 treasures and 6 clue characters to open it.</p>';
+    chest.innerHTML='<img class="th-chest-big" src="'+CHEST_IMG+'" alt="Panda Treasure Chest" style="filter:grayscale(65%);opacity:.8"><h5 class="mt-2">🔒 The Panda Treasure Chest</h5><p class="mb-0">Collect all 6 treasures and 6 clue characters to open it.</p>';
   }
   document.getElementById('thMsg').textContent='';
 }
-function showCulture(t){
+function showCulture(t,slug){
   var box=document.getElementById('thCulture');
   box.style.display='block';
-  box.innerHTML='<strong>'+esc(t.icon)+' '+esc(t.name.chars)+'</strong> ('+phon(t.name)+' · '+esc(t.name.english)+')<br>'+esc(t.culture_note);
+  var img=slug?'<img src="'+TREASURE_ART[slug]+'" alt="" style="width:74px;height:74px;object-fit:cover;border-radius:10px;float:right;margin-left:10px">':'';
+  box.innerHTML=img+'<strong>'+esc(t.icon)+' '+esc(t.name.chars)+'</strong> ('+phon(t.name)+' · '+esc(t.name.english)+')<br>'+esc(t.culture_note);
   box.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 function openStop(slug){
@@ -148,6 +284,7 @@ function openStop(slug){
   .then(function(res){
     if(!res.ok){play.innerHTML='<p class="text-center text-danger">'+esc(res.j.error||'Could not load this stop.')+'</p>';return}
     if(res.j.completed){play.innerHTML='';loadState();return}
+    setBubble('🐼 '+esc(res.j.intro));
     renderChallenges(res.j);
     play.scrollIntoView({behavior:'smooth'});
   }).catch(function(){play.innerHTML='<p class="text-center text-danger">Could not load this stop. Please try again.</p>'});
@@ -155,7 +292,7 @@ function openStop(slug){
 function renderChallenges(data){
   var play=document.getElementById('thPlay');play.innerHTML='';
   var head=document.createElement('div');
-  head.innerHTML='<h4 class="text-center">'+esc(data.stop_name.chars)+' <small class="text-muted">'+esc(data.stop_name.english)+'</small></h4><p class="text-center">'+esc(data.intro)+'</p><div class="th-progress"><div class="th-progress-bar" id="thBar" style="width:0%"></div></div><p class="text-center small text-muted">Solve all 4 challenges to earn the treasure. First try = 100 points, later tries = 40.</p>';
+  head.innerHTML='<h4 class="text-center">'+esc(data.stop_name.chars)+' <small class="text-muted">'+esc(data.stop_name.english)+'</small></h4><div class="th-progress"><div class="th-progress-bar" id="thBar" style="width:0%"></div></div><p class="text-center small text-muted">Solve all 4 challenges to earn the treasure. First try = 100 points, later tries = 40.</p>';
   play.appendChild(head);
   data.challenges.forEach(function(ch){play.appendChild(challengeCard(ch))});
 }
@@ -196,13 +333,21 @@ function answer(ch,idx,btn,card){
   .then(function(res){
     var fb=card.querySelector('.th-feedback');
     if(!res.ok){fb.textContent=res.j.error||'Something went wrong.';return}
-    if(!res.j.correct){btn.classList.add('wrong');btn.disabled=true;fb.innerHTML='❌ Not quite — try again!';return}
+    if(!res.j.correct){
+      btn.classList.add('wrong');btn.disabled=true;
+      fb.innerHTML='❌ Not quite — try again!';
+      sfx('wrong');
+      setBubble('沒關係！ <strong>No worries — try again!</strong> Look carefully and have another go. 🐼');
+      return;
+    }
     btn.classList.add('right');
     card.querySelectorAll('.th-choice').forEach(function(b){b.disabled=true});
     solvedHere++;
     document.getElementById('thBar').style.width=(solvedHere*25)+'%';
     document.getElementById('thScore').textContent=res.j.score;
     fb.innerHTML='✅ Correct! '+(res.j.points?('+'+res.j.points+' points'):'');
+    sfx('correct');
+    if(!res.j.stop_completed){setBubble(PRAISE[Math.floor(Math.random()*PRAISE.length)])}
     var extra=card.querySelector('.th-extra');
     if(res.j.reveal){
       if(ch.type==='idiom'){extra.innerHTML='<div class="th-reveal"><strong>'+esc(res.j.reveal.chars)+'</strong> · '+phon(res.j.reveal)+' — '+esc(res.j.reveal.meaning)+'</div>'}
@@ -214,27 +359,47 @@ function answer(ch,idx,btn,card){
 function celebrate(res){
   var play=document.getElementById('thPlay');
   var div=document.createElement('div');div.className='th-celebrate';
-  var html='<div class="big">'+esc(res.treasure.icon)+'</div><h4>You found a treasure!</h4><p><strong>'+esc(res.treasure.name.chars)+'</strong> · '+phon(res.treasure.name)+' · '+esc(res.treasure.name.english)+'</p><p>'+esc(res.treasure.culture_note)+'</p><p>🔤 Clue collected: <strong>'+esc(res.clue.chars)+'</strong> ('+phon(res.clue)+' · '+esc(res.clue.english)+')</p>';
+  var slug=currentStop;
+  var html='<img class="th-celebrate-img" src="'+TREASURE_ART[slug]+'" alt="'+esc(res.treasure.name.english)+'"><div class="big">'+esc(res.treasure.icon)+'</div><h4>You found a treasure!</h4><p><strong>'+esc(res.treasure.name.chars)+'</strong> · '+phon(res.treasure.name)+' · '+esc(res.treasure.name.english)+'</p><p>'+esc(res.treasure.culture_note)+'</p><p>🔤 Clue collected: <strong>'+esc(res.clue.chars)+'</strong> ('+phon(res.clue)+' · '+esc(res.clue.english)+')</p>';
   if(res.chest_unlocked){html+='<p style="font-size:1.15rem">🎉 <strong>That was the final stop — the Panda Treasure Chest is open!</strong> (+'+res.chest_bonus+' bonus points)</p>'}
   div.innerHTML=html;
   play.appendChild(div);
   div.scrollIntoView({behavior:'smooth'});
-  loadState();
+  if(res.chest_unlocked){
+    sfx('chest');
+    setBubble('恭喜你！ <strong>Congratulations!</strong> 🎉 You collected every treasure and opened the Panda Treasure Chest!');
+  }else{
+    sfx('treasure');
+    setBubble('哇！ <strong>Wow — you found a treasure!</strong> 🪙 The panda is moving to the next stop on the board…');
+  }
+  loadState(function(){placeToken(true)});
 }
 document.querySelectorAll('.th-level-btn').forEach(function(b){
   b.addEventListener('click',function(){
+    sfx('click');
     document.querySelectorAll('.th-level-btn').forEach(function(x){x.classList.remove('active')});
     b.classList.add('active');level=b.getAttribute('data-level');
     document.getElementById('thPlay').innerHTML='';document.getElementById('thCulture').style.display='none';
+    setBubble('🐼 A new hunt on this level! Tap the glowing stop on the board to begin.');
     loadState();
   });
 });
 document.getElementById('thReset').addEventListener('click',function(){
   if(!confirm('Restart the Treasure Hunt for this level? Your score, treasures and clues for this level will be cleared.'))return;
+  sfx('click');
   fetch(RESET_URL,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf()},body:JSON.stringify({level:level})})
-  .then(function(r){return r.json()}).then(function(j){state=j;document.getElementById('thPlay').innerHTML='';render()});
+  .then(function(r){return r.json()}).then(function(j){state=j;document.getElementById('thPlay').innerHTML='';setBubble('🐼 A fresh adventure! The panda is back at the start — tap the glowing stop to play.');render()});
 });
-loadState();
+document.getElementById('thMute').addEventListener('click',function(){
+  soundMuted=!soundMuted;
+  this.textContent=soundMuted?'🔇 Sound: Off':'🔊 Sound: On';
+  if(!soundMuted){sfx('click')}
+});
+var resizeTimer=null;
+window.addEventListener('resize',function(){clearTimeout(resizeTimer);resizeTimer=setTimeout(function(){placeToken(false)},150)});
+loadState(function(){
+  if(state&&state.chest_unlocked){setBubble('恭喜你！ <strong>Congratulations!</strong> 🎉 Your Panda Treasure Chest is open. You can restart the hunt to play again!')}
+});
 })();
 </script>
 {% endblock %}
