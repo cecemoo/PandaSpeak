@@ -143,19 +143,25 @@ class TimeSlotForm(forms.ModelForm):
 
 class AddTimeSlotsForm(TimeSlotForm):
     """One form for adding time slots to an existing course. The slot fields
-    above describe a single session; the optional repeat section turns it
-    into a series — the session is generated on each chosen weekday from the
-    session date through the repeat-until date, filling the daily window
-    (session start to session end) with slots of the course's session
-    length. Both repeat fields empty = just the single slot.
+    above describe a single session. Two optional extras build on it:
+
+    - "Also add this session on these days of the same week": the same
+      session is also created on each checked weekday of the week (Monday
+      to Sunday) containing the session date — only on days on or after the
+      session date, and never duplicating the session's own day.
+    - "Repeat weekly until": with this date set, the weekly pattern (the
+      session's own day plus any checked extra days) repeats every week
+      through that date, via the usual slot-generation path.
+
+    Both empty = just the single slot.
 
     The datetime inputs carry no zone of their own: the entered start/end
     are interpreted in the form's Time zone field (defaulting to the
     course's teacher_timezone). The field governs only the slots being
     added — it never changes the course's stored teacher_timezone."""
     slot_timezone=forms.ChoiceField(choices=COMMON_TIMEZONE_CHOICES,required=False,label='Time zone',help_text='The start and end times are in this time zone. Students will see the session time converted to their local time.')
-    repeat_until=forms.DateField(required=False,widget=forms.DateInput(attrs={'type':'date'}),label='Repeat until (optional)')
-    repeat_days=forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=False,label='Repeat on these days (optional)')
+    extra_days=forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=False,label='Also add this session on these days of the same week (optional)',help_text='The same session is also added on each checked day later in the same week. Days before the session date above are not added, and the session\'s own day is never added twice.')
+    repeat_until=forms.DateField(required=False,widget=forms.DateInput(attrs={'type':'date'}),label='Repeat weekly until (optional)',help_text='If set, the session — plus any extra days checked above — repeats every week through this date.')
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         if self.course and self.course.teacher_timezone:
@@ -182,12 +188,13 @@ class AddTimeSlotsForm(TimeSlotForm):
                     # re-attach the zone the teacher actually selected.
                     wall=value.replace(tzinfo=None)
                     self.cleaned_data[field_name]=django_timezone.make_aware(wall,tz)
-        cleaned=super().clean(); start=cleaned.get('start_time'); end=cleaned.get('end_time'); until=cleaned.get('repeat_until'); days=cleaned.get('repeat_days')
-        if until and not days:self.add_error('repeat_days','Choose at least one day to repeat on, or clear the "Repeat until" date to add a single time slot.')
-        if days and not until:self.add_error('repeat_until','Set the date to repeat until, or clear the repeat days to add a single time slot.')
-        if until and days and start and end:
-            if until<start.date():self.add_error('repeat_until','The repeat-until date must be on or after the session date.')
-            if end.date()!=start.date():self.add_error('end_time','For a repeating series, the session must end on the same day it starts.')
+        cleaned=super().clean(); start=cleaned.get('start_time'); end=cleaned.get('end_time'); until=cleaned.get('repeat_until')
+        # Extra days on their own are fine (same-week additions). A
+        # repeat-until date turns the session into a weekly series, which
+        # needs a session that starts and ends on the same day.
+        if until and start:
+            if until<start.date():self.add_error('repeat_until','The "Repeat weekly until" date must be on or after the session date.')
+            if end and end.date()!=start.date():self.add_error('end_time','For a repeating series, the session must end on the same day it starts.')
         return cleaned
 TimeSlotFormSet=inlineformset_factory(Course,TimeSlot,form=TimeSlotForm,extra=5,can_delete=True)
 

@@ -392,10 +392,11 @@ def _safe_manage_next(request):
 
 
 class TimeSlotCreateView(LoginRequiredMixin, CreateView):
-    """The single "Add Time Slots" form for an existing course. With the
-    repeat fields empty it adds just the one slot described; with them
-    filled it generates that session as a series across the date range
-    (same generation path as generate_more_timeslots)."""
+    """The single "Add Time Slots" form for an existing course. It always
+    adds the one session described; checked "extra days" also add that
+    session on those weekdays of the same week, and a "Repeat weekly
+    until" date turns the whole weekly pattern into a series (same
+    generation path as generate_more_timeslots)."""
     model = TimeSlot
     form_class = AddTimeSlotsForm
     template_name = 'course/timeslot_form.html'
@@ -411,18 +412,25 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
 
     def form_valid(self, form):
         course = self.course
+        start = form.cleaned_data['start_time']
+        end = form.cleaned_data['end_time']
+        capacity = form.cleaned_data.get('capacity') or 1
         repeat_until = form.cleaned_data.get('repeat_until')
-        repeat_days = form.cleaned_data.get('repeat_days')
-        if repeat_until and repeat_days:
-            start = form.cleaned_data['start_time']
-            end = form.cleaned_data['end_time']
+        extra_days = sorted({
+            int(day) for day in (form.cleaned_data.get('extra_days') or [])
+        })
+        if repeat_until:
+            # Weekly series: the pattern is the session's own weekday plus
+            # any checked extra days, generated from the session date
+            # through the repeat-until date.
+            pattern_days = sorted({start.weekday(), *extra_days})
             existing_ids = set(course.time_slots.values_list('pk', flat=True))
             CourseCreateView().generate_timeslots_for_course(
                 course,
-                capacity=form.cleaned_data.get('capacity') or 1,
+                capacity=capacity,
                 start_date=start.date(),
                 end_date=repeat_until,
-                available_days=repeat_days,
+                available_days=pattern_days,
                 daily_start_time=start.time(),
                 daily_end_time=end.time(),
                 tz_name=form.cleaned_data.get('slot_timezone'),
@@ -433,9 +441,51 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
             else:
                 messages.info(self.request, 'No new time slots were added — that schedule already exists for this course.')
             return redirect(self.get_success_url())
-        form.instance.course = course
-        messages.success(self.request, f'Time slot added to "{course.title}".')
-        return super().form_valid(form)
+        # The session itself (its overlap with existing slots was already
+        # rejected by the form), saved first so extra-day candidates are
+        # also checked against it.
+        self.object = form.save(commit=False)
+        self.object.course = course
+        self.object.save()
+        added = 1
+        skipped = 0
+        if extra_days:
+            session_date = start.date()
+            week_monday = session_date - timedelta(days=session_date.weekday())
+            duration = end - start
+            for weekday in extra_days:
+                if weekday == session_date.weekday():
+                    continue
+                candidate_date = week_monday + timedelta(days=weekday)
+                if candidate_date < session_date:
+                    continue
+                cand_start = start.replace(
+                    year=candidate_date.year,
+                    month=candidate_date.month,
+                    day=candidate_date.day,
+                )
+                cand_end = cand_start + duration
+                if TimeSlot.objects.filter(
+                    course=course,
+                    start_time__lt=cand_end,
+                    end_time__gt=cand_start,
+                ).exists():
+                    skipped += 1
+                    continue
+                TimeSlot.objects.create(
+                    course=course,
+                    start_time=cand_start,
+                    end_time=cand_end,
+                    capacity=capacity,
+                )
+                added += 1
+        if added == 1 and not skipped:
+            messages.success(self.request, f'Time slot added to "{course.title}".')
+        elif added > 1:
+            messages.success(self.request, f'{added} new time slot(s) added to "{course.title}".')
+        if skipped:
+            messages.warning(self.request, f'{skipped} day(s) skipped — the session overlaps an existing time slot on that day.')
+        return redirect(self.get_success_url())
 
     def get_success_url(self):
         return _safe_manage_next(self.request) or reverse('course:course_detail', args=[self.course.pk])
@@ -445,7 +495,7 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
         ctx['course'] = self.course
         ctx['form_action'] = reverse('course:timeslot_add', args=[self.course.pk])
         ctx['page_heading'] = 'Add Time Slots'
-        ctx['page_intro'] = 'Fill in the session time below to add one time slot — or also complete the Repeat section to generate this session on chosen days across a date range:'
+        ctx['page_intro'] = 'Fill in one session below to add it as a time slot. You can also check extra days to add the same session on those days in the same week — and, if you like, set a "Repeat weekly until" date to keep that weekly pattern going:'
         ctx['submit_label'] = 'Add Time Slots'
         ctx['merged_form'] = True
         ctx['next_url'] = _safe_manage_next(self.request)
