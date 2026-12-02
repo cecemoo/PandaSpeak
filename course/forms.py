@@ -174,7 +174,8 @@ class SessionTimeSlotForm(TimeSlotForm):
     zone, into the start_time/end_time datetimes everything downstream
     (saving, overlap checks) already works with.
 
-    The Time zone field (defaulting to the course's teacher_timezone)
+    The Time zone field (starting on the viewer's detected zone when
+    the request carries one, else the course's teacher_timezone)
     governs only how the entered date/times are interpreted — it never
     changes the course's stored teacher_timezone.
 
@@ -187,9 +188,22 @@ class SessionTimeSlotForm(TimeSlotForm):
     end_time=forms.TimeField(widget=forms.TimeInput(attrs={'type':'time'}),label='End time',help_text='Same day as the session date above.')
     slot_timezone=forms.ChoiceField(choices=COMMON_TIMEZONE_CHOICES,required=False,label='Time zone',help_text='The start and end times are in this time zone. Students will see the session time converted to their local time.')
     def __init__(self,*args,**kwargs):
+        # The viewer's browser-detected zone (passed by the views when
+        # the request carries one) becomes the Time zone field's starting
+        # value — a teacher working away from home reads the form in the
+        # zone they are in. Without it, the field starts on the course's
+        # teacher_timezone, as before. Either way it stays changeable.
+        viewer_timezone=kwargs.pop('viewer_timezone',None)
         super().__init__(*args,**kwargs)
-        if self.course and self.course.teacher_timezone:
+        tz_name=None
+        if viewer_timezone:
+            try:
+                ZoneInfo(viewer_timezone); tz_name=viewer_timezone
+            except (ZoneInfoNotFoundError,TypeError,ValueError):
+                tz_name=None
+        if tz_name is None and self.course and self.course.teacher_timezone:
             tz_name=self.course.teacher_timezone
+        if tz_name:
             choices=list(self.fields['slot_timezone'].choices)
             if tz_name not in {value for value,_label in choices}:
                 choices.append((tz_name,tz_name)); self.fields['slot_timezone'].choices=choices

@@ -14,6 +14,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 from .models import Course, TimeSlot, Booking
 from .forms import AddTimeSlotsForm, CourseForm, EditTimeSlotForm, GenerateMoreTimeSlotsForm, TimeSlotFormSet
+from .timezone_utils import get_detected_timezone, get_viewer_timezone
 from django.contrib import messages
 from django.views import View
 from datetime import datetime, timedelta, time
@@ -267,7 +268,16 @@ class WeeklyScheduleView(LoginRequiredMixin, TemplateView):
         )
 
         ctx["course"] = course
-        current_tz = timezone.get_current_timezone()
+        # Render the grid in the viewer's own zone: the browser-detected
+        # zone when the request carries one, else this course's zone,
+        # else the project zone. Week days and slot placement below are
+        # all computed in this zone (passed explicitly to every
+        # conversion — no global activation, so nothing leaks into
+        # other requests), and a slot lands in the column of the
+        # viewer's local date, even across the date line.
+        viewer_tz_name, viewer_tz = get_viewer_timezone(
+            self.request, course)
+        current_tz = viewer_tz
         start_str = self.request.GET.get("start")
 
         if start_str:
@@ -277,12 +287,14 @@ class WeeklyScheduleView(LoginRequiredMixin, TemplateView):
                     "%Y-%m-%d",
                 ).date()
             except ValueError:
-                today = timezone.localdate()
+                today = timezone.localtime(
+                    timezone.now(), current_tz).date()
                 week_start = today - timedelta(
                     days=today.weekday()
                 )
         else:
-            today = timezone.localdate()
+            today = timezone.localtime(
+                timezone.now(), current_tz).date()
             week_start = today - timedelta(
                 days=today.weekday()
             )
@@ -373,9 +385,7 @@ class WeeklyScheduleView(LoginRequiredMixin, TemplateView):
         ctx["week_end"] = week_end - timedelta(days=1)
         ctx["prev_start"] = week_start - timedelta(days=7)
         ctx["next_start"] = week_start + timedelta(days=7)
-        ctx["student_timezone"] = (
-            timezone.get_current_timezone_name()
-        )
+        ctx["student_timezone"] = viewer_tz_name
         ctx["teacher_timezone"] = course.teacher_timezone
         return ctx    
 
@@ -408,6 +418,8 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['course'] = self.course
+        detected_name, _detected_tz = get_detected_timezone(self.request)
+        kwargs['viewer_timezone'] = detected_name
         return kwargs
 
     def form_valid(self, form):
@@ -606,13 +618,21 @@ def edit_timeslot(request, pk):
     next_url = _safe_manage_next(request)
     booked_count = slot.bookings.filter(status='confirmed').count()
     tz_name, teacher_tz = get_teacher_timezone(course)
-    local_start = timezone.localtime(slot.start_time, teacher_tz)
-    local_end = timezone.localtime(slot.end_time, teacher_tz)
+    # The form's Time zone field starts on the viewer's detected zone
+    # when there is one (else the course's zone), and the prefilled
+    # date/times are this slot's values expressed in that same zone.
+    detected_name, _detected_tz = get_detected_timezone(request)
+    form_zone_name = detected_name or tz_name
+    form_zone = get_valid_timezone(form_zone_name)
+    local_start = timezone.localtime(slot.start_time, form_zone)
+    local_end = timezone.localtime(slot.end_time, form_zone)
     current_when = (
         f'{local_start.strftime("%a, %b %d, %Y %I:%M %p")} – '
-        f'{local_end.strftime("%I:%M %p")} ({tz_name})')
+        f'{local_end.strftime("%I:%M %p")} ({form_zone_name})')
     if request.method == 'POST':
-        form = EditTimeSlotForm(request.POST, instance=slot, course=course)
+        form = EditTimeSlotForm(
+            request.POST, instance=slot, course=course,
+            viewer_timezone=detected_name)
         if form.is_valid():
             saved = form.save()
             zone_name = form.cleaned_data.get('slot_timezone') or tz_name
@@ -628,12 +648,14 @@ def edit_timeslot(request, pk):
             )
             return redirect(next_url or manage_url)
     else:
-        form = EditTimeSlotForm(instance=slot, course=course, initial={
-            'session_date': local_start.date(),
-            'start_time': local_start.strftime('%H:%M'),
-            'end_time': local_end.strftime('%H:%M'),
-            'slot_timezone': tz_name,
-        })
+        form = EditTimeSlotForm(
+            instance=slot, course=course, viewer_timezone=detected_name,
+            initial={
+                'session_date': local_start.date(),
+                'start_time': local_start.strftime('%H:%M'),
+                'end_time': local_end.strftime('%H:%M'),
+                'slot_timezone': form_zone_name,
+            })
     return render(request, 'course/timeslot_edit_form.html', {
         'form': form,
         'course': course,

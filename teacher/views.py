@@ -6,6 +6,7 @@ from . forms import UpdateUserForm, VocabularyForm, SentenceForm, IdiomForm, Pro
 from account.models import CustomUser, Notification
 from subscription.models import Subscription
 from course.models import Course, Booking, StudentGroup
+from course.timezone_utils import get_detected_timezone
 from . decorators import add_teacher_local_times
 from django.shortcuts import get_object_or_404
 from django.contrib import messages
@@ -50,7 +51,9 @@ def teacher_dashboard(request):
         )
         .order_by("-created_at")[:10]
     )
-    add_teacher_local_times(recent_bookings)
+    detected_name, detected_tz = get_detected_timezone(request)
+    add_teacher_local_times(
+        recent_bookings, viewer_name=detected_name, viewer_tz=detected_tz)
 
     student_groups = StudentGroup.objects.filter(
         teacher=request.user,
@@ -296,13 +299,20 @@ def teacher_course_bookings(request):
     )
     courses = Course.objects.filter(teacher=request.user).annotate(has_bookings=Exists(booking_exists))
     now = timezone.now()
+    # Slot times are shown in the viewer's own (browser-detected) zone
+    # when the request carries one; otherwise each course's list falls
+    # back to that course's teacher_timezone, as before.
+    detected_name, detected_tz = get_detected_timezone(request)
     for course in courses:
-        timezone_name = course.teacher_timezone or settings.TIME_ZONE
-        try:
-            teacher_tz = ZoneInfo(timezone_name)
-        except ZoneInfoNotFoundError:
-            teacher_tz = ZoneInfo(settings.TIME_ZONE)
-            timezone_name = settings.TIME_ZONE
+        if detected_tz is not None:
+            timezone_name, teacher_tz = detected_name, detected_tz
+        else:
+            timezone_name = course.teacher_timezone or settings.TIME_ZONE
+            try:
+                teacher_tz = ZoneInfo(timezone_name)
+            except ZoneInfoNotFoundError:
+                teacher_tz = ZoneInfo(settings.TIME_ZONE)
+                timezone_name = settings.TIME_ZONE
         upcoming_slots = []
         for slot in course.time_slots.filter(end_time__gte=now).order_by("start_time"):
             slot.local_start = timezone.localtime(slot.start_time, teacher_tz)
@@ -320,7 +330,8 @@ def teacher_course_bookings(request):
         "timeslot__start_time",
     )
 
-    add_teacher_local_times(bookings)
+    add_teacher_local_times(
+        bookings, viewer_name=detected_name, viewer_tz=detected_tz)
     context = {
         "courses": courses,
         "bookings": bookings,

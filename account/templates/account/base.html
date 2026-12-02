@@ -151,7 +151,29 @@
   </footer>
   <a href="#" id="scroll-top" class="scroll-top d-flex align-items-center justify-content-center"><i class="bi bi-arrow-up-short"></i></a><div id="preloader"></div>
   <script src="{% static 'assets/vendor/bootstrap/js/bootstrap.bundle.min.js' %}"></script><script src="{% static 'assets/vendor/php-email-form/validate.js' %}"></script><script src="{% static 'assets/vendor/aos/aos.js' %}"></script><script src="{% static 'assets/vendor/purecounter/purecounter_vanilla.js' %}"></script><script src="{% static 'assets/vendor/imagesloaded/imagesloaded.pkgd.min.js' %}"></script><script src="{% static 'assets/vendor/isotope-layout/isotope.pkgd.min.js' %}"></script><script src="{% static 'assets/vendor/swiper/swiper-bundle.min.js' %}"></script><script src="{% static 'assets/vendor/glightbox/js/glightbox.min.js' %}"></script><script src="{% static 'assets/js/main.js' %}"></script>
-  <script>document.addEventListener('DOMContentLoaded',function(){const detectedTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone;if(!detectedTimezone)return;const previouslySavedTimezone=sessionStorage.getItem('pandaspeak_timezone');if(previouslySavedTimezone==detectedTimezone)return;fetch("{% url 'course:set_student_timezone' %}",{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('[name=csrfmiddlewaretoken]')?.value||''},body:JSON.stringify({timezone:detectedTimezone})}).then(response=>response.json()).then(data=>{sessionStorage.setItem('pandaspeak_timezone',detectedTimezone);}).catch(error=>console.error(error));});</script>
+  <script>
+  /* Show times in the viewer's own time zone: detect the browser's zone,
+     remember it in a cookie the server reads on every request (and in the
+     session, via the set-timezone endpoint), then reload once when it
+     changed so this page re-renders in the viewer's zone. */
+  document.addEventListener('DOMContentLoaded',function(){
+    var detectedTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if(!detectedTimezone)return;
+    var cookieMatch=document.cookie.match(/(?:^|; )viewer_timezone=([^;]*)/);
+    var cookieTimezone=cookieMatch?decodeURIComponent(cookieMatch[1]):null;
+    if(cookieTimezone!==detectedTimezone){
+      document.cookie='viewer_timezone='+encodeURIComponent(detectedTimezone)+'; path=/; max-age=31536000; SameSite=Lax';
+    }
+    if(sessionStorage.getItem('pandaspeak_timezone')!==detectedTimezone){
+      sessionStorage.setItem('pandaspeak_timezone',detectedTimezone);
+      fetch("{% url 'course:set_student_timezone' %}",{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':'{{ csrf_token }}'},body:JSON.stringify({timezone:detectedTimezone}),keepalive:true}).catch(function(){});
+    }
+    if(cookieTimezone!==detectedTimezone&&sessionStorage.getItem('pandaspeak_tz_reloaded')!==detectedTimezone){
+      sessionStorage.setItem('pandaspeak_tz_reloaded',detectedTimezone);
+      location.reload();
+    }
+  });
+  </script>
   <style>
     #ps-help-bubble{position:fixed;right:24px;bottom:24px;z-index:3000;display:flex;align-items:center;gap:8px;background:#08915e;color:#fff;border:none;border-radius:999px;padding:12px 20px;font-size:16px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer}
     #ps-help-bubble:hover{background:#067a4e}

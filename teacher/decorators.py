@@ -25,31 +25,45 @@ def subscription_required(view_func):
 
 
 
-def add_teacher_local_times(bookings):
+def add_teacher_local_times(bookings, viewer_name=None, viewer_tz=None):
+
+    # When the caller resolved the viewer's browser-detected zone, every
+    # booking is shown in that zone (and labelled with it); otherwise
+    # each booking falls back to its own course's teacher_timezone.
 
     for booking in bookings:
 
-        timezone_name = (
+        if viewer_tz is not None:
 
-            booking.timeslot.course.teacher_timezone
+            timezone_name = viewer_name
 
-            or settings.TIME_ZONE
+            display_tz = viewer_tz
 
-        )
+        else:
 
-        try:
+            timezone_name = (
 
-            teacher_tz = ZoneInfo(timezone_name)
+                booking.timeslot.course.teacher_timezone
 
-        except ZoneInfoNotFoundError:
+                or settings.TIME_ZONE
 
-            teacher_tz = ZoneInfo(settings.TIME_ZONE)
+            )
+
+            try:
+
+                display_tz = ZoneInfo(timezone_name)
+
+            except ZoneInfoNotFoundError:
+
+                display_tz = ZoneInfo(settings.TIME_ZONE)
+
+                timezone_name = settings.TIME_ZONE
 
         booking.teacher_local_start = timezone.localtime(
 
             booking.timeslot.start_time,
 
-            teacher_tz,
+            display_tz,
 
         )
 
@@ -57,7 +71,7 @@ def add_teacher_local_times(bookings):
 
             booking.timeslot.end_time,
 
-            teacher_tz,
+            display_tz,
 
         )
 
