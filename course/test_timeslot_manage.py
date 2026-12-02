@@ -123,6 +123,75 @@ class ManageTimeSlotTests(TestCase):
         self.assertContains(response, 'overlaps an existing time slot')
         self.assertEqual(self.course.time_slots.count(), 1)
 
+    # --- Overlap check: exact behaviour (Cece's Dec 28 report) --------------
+    # Cece entered 2026-12-28 (a Monday), 15:00-21:00 Asia/Taipei with the
+    # Monday box checked and got the overlap error. These tests pin down
+    # that the check compares correctly-zoned instants, uses exclusive
+    # bounds, only looks at the same course, never collides the base slot
+    # with itself via the Monday checkbox — and that the error now names
+    # the conflicting slot in the selected time zone.
+
+    def _cece_post(self, course):
+        return self.client.post(
+            reverse('course:timeslot_add', args=[course.pk]),
+            {'capacity': 1,
+             'session_date': '2026-12-28',
+             'start_time': '15:00',
+             'end_time': '21:00',
+             'slot_timezone': 'Asia/Taipei',
+             'extra_days': ['0']})  # Monday — Dec 28, 2026 is a Monday
+
+    def test_cece_scenario_without_existing_slots_succeeds(self):
+        self.client.force_login(self.teacher)
+        response = self._cece_post(self.course)
+        self.assertEqual(response.status_code, 302)
+        # Exactly one slot: the checked Monday is the session's own day
+        # and must not be added twice or validated against itself.
+        slot = self.course.time_slots.get()
+        # 15:00-21:00 in Taipei is 07:00-13:00 UTC.
+        self.assertEqual(
+            slot.start_time, datetime(2026, 12, 28, 7, 0, tzinfo=ZoneInfo('UTC')))
+        self.assertEqual(
+            slot.end_time, datetime(2026, 12, 28, 13, 0, tzinfo=ZoneInfo('UTC')))
+
+    def test_overlap_error_names_conflicting_slot_in_selected_zone(self):
+        taipei = ZoneInfo('Asia/Taipei')
+        self._slot(
+            start=datetime(2026, 12, 28, 19, 0, tzinfo=taipei), minutes=60)
+        self.client.force_login(self.teacher)
+        response = self._cece_post(self.course)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            'overlaps an existing time slot for this course '
+            '(Mon, Dec 28, 2026, 7:00 PM – 8:00 PM Taipei)')
+        self.assertEqual(self.course.time_slots.count(), 1)
+
+    def test_slot_ending_exactly_at_new_start_is_not_an_overlap(self):
+        taipei = ZoneInfo('Asia/Taipei')
+        self._slot(
+            start=datetime(2026, 12, 28, 14, 0, tzinfo=taipei), minutes=60)
+        self.client.force_login(self.teacher)
+        response = self._cece_post(self.course)
+        self.assertEqual(response.status_code, 302)
+
+    def test_slot_starting_exactly_at_new_end_is_not_an_overlap(self):
+        taipei = ZoneInfo('Asia/Taipei')
+        self._slot(
+            start=datetime(2026, 12, 28, 21, 0, tzinfo=taipei), minutes=60)
+        self.client.force_login(self.teacher)
+        response = self._cece_post(self.course)
+        self.assertEqual(response.status_code, 302)
+
+    def test_overlap_on_another_course_does_not_block(self):
+        taipei = ZoneInfo('Asia/Taipei')
+        self._slot(
+            course=self.other_course,
+            start=datetime(2026, 12, 28, 16, 0, tzinfo=taipei), minutes=60)
+        self.client.force_login(self.teacher)
+        response = self._cece_post(self.course)
+        self.assertEqual(response.status_code, 302)
+
     # --- Merged form: extra weekdays within the same week -------------------
 
     def test_merged_form_without_extra_fields_adds_single_slot(self):

@@ -30,6 +30,10 @@ def _zoneinfo_or_default(name):
     except (ZoneInfoNotFoundError, TypeError, ValueError):
         return ZoneInfo(settings.TIME_ZONE)
 
+def _clock_time(dt):
+    """'7:00 PM' — 12-hour clock without a leading zero on the hour."""
+    return dt.strftime('%I:%M %p').lstrip('0')
+
 class CourseForm(forms.ModelForm):
     available_days = forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=True,label='Teaching days')
     initial_capacity = forms.IntegerField(min_value=1,initial=1,required=False,widget=forms.HiddenInput())
@@ -145,7 +149,21 @@ class TimeSlotForm(forms.ModelForm):
                 if capacity>course.max_students:self.add_error('capacity',f'Capacity cannot exceed the course maximum of {course.max_students} students.')
             overlapping=TimeSlot.objects.filter(course=course,start_time__lt=end,end_time__gt=start)
             if self.instance and self.instance.pk:overlapping=overlapping.exclude(pk=self.instance.pk)
-            if overlapping.exists():raise ValidationError("This time slot overlaps an existing time slot for this course. Please choose a different time.")
+            conflict=overlapping.order_by('start_time').first()
+            if conflict:
+                # Name the conflicting slot, rendered in the zone the
+                # teacher is working in (the Add Time Slots form's Time
+                # zone field when present, else the course's own zone),
+                # so they can see exactly what the new slot collides with.
+                tz_name=cleaned.get('slot_timezone') or course.teacher_timezone
+                tz=_zoneinfo_or_default(tz_name)
+                local_start=conflict.start_time.astimezone(tz)
+                local_end=conflict.end_time.astimezone(tz)
+                zone_label=(tz_name or '').replace('_',' ').split('/')[-1]
+                when=(f"{local_start.strftime('%a, %b')} {local_start.day}, "
+                      f"{local_start.year}, {_clock_time(local_start)} – "
+                      f"{_clock_time(local_end)} {zone_label}")
+                raise ValidationError(f"This time slot overlaps an existing time slot for this course ({when}). Please choose a different time.")
         return cleaned
 
 class AddTimeSlotsForm(TimeSlotForm):
