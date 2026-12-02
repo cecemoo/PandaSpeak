@@ -111,6 +111,12 @@ class GenerateMoreTimeSlotsForm(forms.Form):
         return cleaned
 
 class TimeSlotForm(forms.ModelForm):
+    # Whether clean() confines slots to the course's stored start/end
+    # dates. That confinement suits editing slots within a course's
+    # original run; the Add Time Slots flow on an existing course turns
+    # it off (see AddTimeSlotsForm) because its whole purpose is adding
+    # sessions beyond the course's original dates.
+    enforce_course_date_range=True
     start_time=forms.DateTimeField(widget=forms.DateTimeInput(attrs={'type':'datetime-local'}),input_formats=['%Y-%m-%dT%H:%M']); end_time=forms.DateTimeField(widget=forms.DateTimeInput(attrs={'type':'datetime-local'}),input_formats=['%Y-%m-%dT%H:%M'])
     class Meta:
         model=TimeSlot; fields=['capacity','start_time','end_time']; labels={'start_time':'Session start (date & time)','end_time':'Session end (date & time)'}
@@ -129,8 +135,9 @@ class TimeSlotForm(forms.ModelForm):
             try:course=self.instance.course
             except ObjectDoesNotExist:course=None
         if course:
-            if course.start_date and start.date()<course.start_date:raise ValidationError(f"Time slot start time must be on or after {course.start_date}.")
-            if course.end_date and start.date()>course.end_date:raise ValidationError(f"Time slot start time must be on or before {course.end_date}.")
+            if self.enforce_course_date_range:
+                if course.start_date and start.date()<course.start_date:raise ValidationError(f"Time slot start time must be on or after {course.start_date}.")
+                if course.end_date and start.date()>course.end_date:raise ValidationError(f"Time slot start time must be on or before {course.end_date}.")
             if course.session_type=='private':cleaned['capacity']=1
             else:
                 capacity=cleaned.get('capacity') or course.max_students
@@ -158,7 +165,12 @@ class AddTimeSlotsForm(TimeSlotForm):
     The datetime inputs carry no zone of their own: the entered start/end
     are interpreted in the form's Time zone field (defaulting to the
     course's teacher_timezone). The field governs only the slots being
-    added — it never changes the course's stored teacher_timezone."""
+    added — it never changes the course's stored teacher_timezone.
+
+    Slots here are deliberately NOT confined to the course's stored
+    start/end dates: adding new sessions after the course's original
+    end date is exactly what this form is for."""
+    enforce_course_date_range=False
     slot_timezone=forms.ChoiceField(choices=COMMON_TIMEZONE_CHOICES,required=False,label='Time zone',help_text='The start and end times are in this time zone. Students will see the session time converted to their local time.')
     extra_days=forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=False,label='Also add this session on these days of the same week (optional)',help_text='The same session is also added on each checked day later in the same week. Days before the session date above are not added, and the session\'s own day is never added twice.')
     repeat_until=forms.DateField(required=False,widget=forms.DateInput(attrs={'type':'date'}),label='Repeat weekly until (optional)',help_text='If set, the session — plus any extra days checked above — repeats every week through this date.')
@@ -172,8 +184,8 @@ class AddTimeSlotsForm(TimeSlotForm):
             self.fields['slot_timezone'].initial=tz_name
     def clean(self):
         # Attach the chosen zone to the naive entered times BEFORE the
-        # parent validation (end-after-start, overlap, course date range)
-        # compares them against the stored, aware slots.
+        # parent validation (end-after-start, overlap) compares them
+        # against the stored, aware slots.
         tz_name=self.cleaned_data.get('slot_timezone')
         if not tz_name and self.course is not None:
             tz_name=self.course.teacher_timezone

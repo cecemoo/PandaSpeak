@@ -337,6 +337,105 @@ class ManageTimeSlotTests(TestCase):
             response, 'also added on each checked day later in the same week')
         self.assertContains(response, 'Repeat weekly until')
 
+    # --- Slots beyond the course's stored dates (regression) ----------------
+    # The course below "ran" 60→30 days ago: its stored end_date is in the
+    # past. Adding new sessions after that date is the Add Time Slots
+    # form's whole purpose — the base TimeSlotForm's course-date-range
+    # check must not fire in this flow (it still applies to the base form).
+
+    def _dated_course(self):
+        today = timezone.localdate()
+        return Course.objects.create(
+            teacher=self.teacher, title='Dated Course', description='d',
+            price=2000, duration_minutes=60, session_type='private',
+            teacher_timezone='America/Chicago',
+            start_date=today - timedelta(days=60),
+            end_date=today - timedelta(days=30))
+
+    def test_add_single_slot_after_course_end_date_succeeds(self):
+        course = self._dated_course()
+        original_end_date = course.end_date
+        self.client.force_login(self.teacher)
+        start = self._future_local()
+        self.assertGreater(start.date(), original_end_date)
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1))})
+        self.assertEqual(response.status_code, 302)
+        slot = course.time_slots.get()
+        self.assertEqual(timezone.localtime(slot.start_time), start)
+        # The course record itself is left untouched: end_date drives no
+        # display, booking, or "ended" logic anywhere on the site.
+        course.refresh_from_db()
+        self.assertEqual(course.end_date, original_end_date)
+
+    def test_extra_days_after_course_end_date_succeed(self):
+        course = self._dated_course()
+        self.client.force_login(self.teacher)
+        monday = self._next_weekday(0)
+        self.assertGreater(monday.date(), course.end_date)
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(monday),
+             'end_time': self._form_value(monday + timedelta(hours=1)),
+             'extra_days': ['2', '4']})
+        self.assertEqual(response.status_code, 302)
+        dates = sorted(
+            timezone.localtime(s.start_time).date()
+            for s in course.time_slots.all())
+        base = monday.date()
+        self.assertEqual(
+            dates, [base, base + timedelta(days=2), base + timedelta(days=4)])
+
+    def test_repeat_until_after_course_end_date_succeeds(self):
+        course = self._dated_course()
+        self.client.force_login(self.teacher)
+        start = self._future_local()
+        self.assertGreater(start.date(), course.end_date)
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1)),
+             'repeat_until': (start.date() + timedelta(days=14)).isoformat()})
+        self.assertEqual(response.status_code, 302)
+        slots = list(course.time_slots.order_by('start_time'))
+        self.assertEqual(len(slots), 3)
+        self.assertEqual(
+            [timezone.localtime(s.start_time).date() for s in slots],
+            [start.date() + timedelta(days=7 * i) for i in range(3)])
+
+    def test_overlap_still_rejected_after_course_end_date(self):
+        course = self._dated_course()
+        existing = self._slot(course=course)
+        self.client.force_login(self.teacher)
+        start = timezone.localtime(existing.start_time) + timedelta(minutes=30)
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1))})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'overlaps an existing time slot')
+        self.assertEqual(course.time_slots.count(), 1)
+
+    def test_base_timeslot_form_still_enforces_course_date_range(self):
+        # Scoping guard: only the Add Time Slots subclass drops the
+        # course-date-range check; the base form keeps it.
+        from .forms import TimeSlotForm
+        course = self._dated_course()
+        start = self._future_local()
+        form = TimeSlotForm(
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1))},
+            course=course)
+        self.assertFalse(form.is_valid())
+        self.assertIn('must be on or before', str(form.errors))
+
     # --- Generate slots across a date range --------------------------------
 
     def test_generate_more_timeslots_creates_slots(self):
