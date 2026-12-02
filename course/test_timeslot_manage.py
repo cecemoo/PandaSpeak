@@ -1,7 +1,8 @@
 """Tests for managing time slots on existing tutoring courses.
 
-Covers the Manage Tutoring Classes additions: adding a single time slot to
-an existing course, generating slots across a date range, and extending an
+Covers the Manage Tutoring Classes additions: the single merged "Add Time
+Slots" form (one slot, or a repeated series when the optional repeat fields
+are filled), the standalone date-range generate endpoint, and extending an
 existing slot's end time — owner-only, with overlap protection and bookings
 left intact.
 """
@@ -102,6 +103,78 @@ class ManageTimeSlotTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'overlaps an existing time slot')
         self.assertEqual(self.course.time_slots.count(), 1)
+
+    # --- Merged form: repeat section creates a series -----------------------
+
+    def test_merged_form_without_repeat_fields_adds_single_slot(self):
+        self.client.force_login(self.teacher)
+        start = self._future_local()
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1)),
+             'repeat_until': '', 'repeat_days': []})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.course.time_slots.count(), 1)
+
+    def test_merged_form_with_repeat_fields_creates_series(self):
+        self.client.force_login(self.teacher)
+        start = self._future_local()
+        repeat_until = start.date() + timedelta(days=14)
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1)),
+             'repeat_until': repeat_until.isoformat(),
+             'repeat_days': [str(start.weekday())]})
+        self.assertEqual(response.status_code, 302)
+        slots = list(self.course.time_slots.order_by('start_time'))
+        self.assertEqual(len(slots), 3)
+        expected_days = [start.date() + timedelta(days=7 * i) for i in range(3)]
+        self.assertEqual(
+            [timezone.localtime(s.start_time).date() for s in slots],
+            expected_days)
+        for slot in slots:
+            self.assertEqual(
+                slot.end_time - slot.start_time, timedelta(hours=1))
+
+    def test_merged_form_repeat_until_without_days_is_rejected(self):
+        self.client.force_login(self.teacher)
+        start = self._future_local()
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1)),
+             'repeat_until': (start.date() + timedelta(days=14)).isoformat()})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Choose at least one day to repeat on')
+        self.assertEqual(self.course.time_slots.count(), 0)
+
+    def test_merged_form_series_first_slot_overlap_is_rejected(self):
+        start = self._future_local()
+        self._slot(start=start)
+        self.client.force_login(self.teacher)
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1)),
+             'repeat_until': (start.date() + timedelta(days=14)).isoformat(),
+             'repeat_days': [str(start.weekday())]})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'overlaps an existing time slot')
+        self.assertEqual(self.course.time_slots.count(), 1)
+
+    def test_merged_form_get_renders_repeat_section(self):
+        self.client.force_login(self.teacher)
+        response = self.client.get(
+            reverse('course:timeslot_add', args=[self.course.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Add Time Slots')
+        self.assertContains(response, 'Repeat this session (optional)')
 
     # --- Generate slots across a date range --------------------------------
 
@@ -206,7 +279,7 @@ class ManageTimeSlotTests(TestCase):
         self.client.force_login(self.teacher)
         response = self.client.get(reverse('teacher_course_bookings'))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Add Time Slot')
-        self.assertContains(response, 'Add Slots by Date Range')
+        self.assertContains(response, 'Add Time Slots')
+        self.assertNotContains(response, 'Add Slots by Date Range')
         self.assertContains(response, 'Upcoming Time Slots')
         self.assertContains(response, 'Extend')

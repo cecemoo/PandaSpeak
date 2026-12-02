@@ -104,11 +104,7 @@
                 <div class="d-flex flex-wrap gap-2 mb-3">
                     <a href="{% url 'course:timeslot_add' course.id %}?next={% url 'teacher_course_bookings' %}"
                         class="btn btn-primary rounded-pill">
-                        <i class="bi bi-plus-circle"></i> Add Time Slot
-                    </a>
-                    <a href="{% url 'course:generate_more_timeslots' course.id %}?next={% url 'teacher_course_bookings' %}"
-                        class="btn btn-outline-primary rounded-pill">
-                        <i class="bi bi-calendar-plus"></i> Add Slots by Date Range
+                        <i class="bi bi-calendar-plus"></i> Add Time Slots
                     </a>
                     {% if course.has_bookings %}
                     <span class="text-muted align-self-center">
@@ -150,7 +146,7 @@
                     {% endfor %}
                 </ul>
                 {% else %}
-                <p class="text-muted mb-0">No upcoming time slots. Use “Add Time Slot” to add one.</p>
+                <p class="text-muted mb-0">No upcoming time slots. Use “Add Time Slots” to add one.</p>
                 {% endif %}
             </div>
         </div>

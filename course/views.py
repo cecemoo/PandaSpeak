@@ -13,7 +13,7 @@ import json
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 from .models import Course, TimeSlot, Booking
-from .forms import CourseForm, GenerateMoreTimeSlotsForm, TimeSlotForm, TimeSlotFormSet
+from .forms import AddTimeSlotsForm, CourseForm, GenerateMoreTimeSlotsForm, TimeSlotFormSet
 from django.contrib import messages
 from django.views import View
 from datetime import datetime, timedelta, time
@@ -391,8 +391,12 @@ def _safe_manage_next(request):
 
 
 class TimeSlotCreateView(LoginRequiredMixin, CreateView):
+    """The single "Add Time Slots" form for an existing course. With the
+    repeat fields empty it adds just the one slot described; with them
+    filled it generates that session as a series across the date range
+    (same generation path as generate_more_timeslots)."""
     model = TimeSlot
-    form_class = TimeSlotForm
+    form_class = AddTimeSlotsForm
     template_name = 'course/timeslot_form.html'
 
     def dispatch(self, request, *args, **kwargs):
@@ -406,7 +410,29 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
 
     def form_valid(self, form):
         course = self.course
+        repeat_until = form.cleaned_data.get('repeat_until')
+        repeat_days = form.cleaned_data.get('repeat_days')
+        if repeat_until and repeat_days:
+            start = form.cleaned_data['start_time']
+            end = form.cleaned_data['end_time']
+            existing_ids = set(course.time_slots.values_list('pk', flat=True))
+            CourseCreateView().generate_timeslots_for_course(
+                course,
+                capacity=form.cleaned_data.get('capacity') or 1,
+                start_date=start.date(),
+                end_date=repeat_until,
+                available_days=repeat_days,
+                daily_start_time=start.time(),
+                daily_end_time=end.time(),
+            )
+            created_count = course.time_slots.exclude(pk__in=existing_ids).count()
+            if created_count:
+                messages.success(self.request, f'{created_count} new time slot(s) added to "{course.title}".')
+            else:
+                messages.info(self.request, 'No new time slots were added — that schedule already exists for this course.')
+            return redirect(self.get_success_url())
         form.instance.course = course
+        messages.success(self.request, f'Time slot added to "{course.title}".')
         return super().form_valid(form)
 
     def get_success_url(self):
@@ -416,9 +442,10 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
         ctx = super().get_context_data(**kwargs)
         ctx['course'] = self.course
         ctx['form_action'] = reverse('course:timeslot_add', args=[self.course.pk])
-        ctx['page_heading'] = 'Add Time Slot'
-        ctx['page_intro'] = 'Fill in the time slot details below to add a new time slot to this course:'
-        ctx['submit_label'] = 'Add Time Slot'
+        ctx['page_heading'] = 'Add Time Slots'
+        ctx['page_intro'] = 'Fill in the session time below to add one time slot — or also complete the Repeat section to generate this session on chosen days across a date range:'
+        ctx['submit_label'] = 'Add Time Slots'
+        ctx['merged_form'] = True
         ctx['next_url'] = _safe_manage_next(self.request)
         return ctx
 

@@ -132,6 +132,24 @@ class TimeSlotForm(forms.ModelForm):
             if self.instance and self.instance.pk:overlapping=overlapping.exclude(pk=self.instance.pk)
             if overlapping.exists():raise ValidationError("This time slot overlaps an existing time slot for this course. Please choose a different time.")
         return cleaned
+
+class AddTimeSlotsForm(TimeSlotForm):
+    """One form for adding time slots to an existing course. The slot fields
+    above describe a single session; the optional repeat section turns it
+    into a series — the session is generated on each chosen weekday from the
+    session date through the repeat-until date, filling the daily window
+    (session start to session end) with slots of the course's session
+    length. Both repeat fields empty = just the single slot."""
+    repeat_until=forms.DateField(required=False,widget=forms.DateInput(attrs={'type':'date'}),label='Repeat until (optional)')
+    repeat_days=forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=False,label='Repeat on these days (optional)')
+    def clean(self):
+        cleaned=super().clean(); start=cleaned.get('start_time'); end=cleaned.get('end_time'); until=cleaned.get('repeat_until'); days=cleaned.get('repeat_days')
+        if until and not days:self.add_error('repeat_days','Choose at least one day to repeat on, or clear the "Repeat until" date to add a single time slot.')
+        if days and not until:self.add_error('repeat_until','Set the date to repeat until, or clear the repeat days to add a single time slot.')
+        if until and days and start and end:
+            if until<start.date():self.add_error('repeat_until','The repeat-until date must be on or after the session date.')
+            if end.date()!=start.date():self.add_error('end_time','For a repeating series, the session must end on the same day it starts.')
+        return cleaned
 TimeSlotFormSet=inlineformset_factory(Course,TimeSlot,form=TimeSlotForm,extra=5,can_delete=True)
 
 class StudentChoiceField(forms.ModelMultipleChoiceField):

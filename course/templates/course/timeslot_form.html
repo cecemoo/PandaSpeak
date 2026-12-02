@@ -43,7 +43,20 @@
             <form method="post" action="{{ form_action }}">
                 {% csrf_token %}
                 {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+                {% if merged_form %}
+                {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+                {{ form.capacity|as_crispy_field }}
+                {{ form.start_time|as_crispy_field }}
+                {{ form.end_time|as_crispy_field }}
+                <fieldset class="border rounded p-3 mb-3">
+                    <legend class="float-none w-auto px-2 fs-6 fw-bold">Repeat this session (optional)</legend>
+                    <p class="text-muted">Leave these empty to add just the one time slot above. Fill them in and this session is repeated on each chosen day, from the session date through the date below.</p>
+                    {{ form.repeat_days|as_crispy_field }}
+                    {{ form.repeat_until|as_crispy_field }}
+                </fieldset>
+                {% else %}
                 {{ form|crispy }}
+                {% endif %}
                 <button class="btn btn-primary" type="submit">{{ submit_label|default:"Add Time Slot" }}</button>
             </form>
         </div>
