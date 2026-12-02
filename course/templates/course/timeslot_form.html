@@ -55,6 +55,7 @@
                 {% if merged_form %}
                 {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
                 {{ form.capacity|as_crispy_field }}
+                {{ form.session_date|as_crispy_field }}
                 {{ form.start_time|as_crispy_field }}
                 {{ form.end_time|as_crispy_field }}
                 {{ form.slot_timezone|as_crispy_field }}

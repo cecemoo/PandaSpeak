@@ -54,6 +54,20 @@ class ManageTimeSlotTests(TestCase):
     def _form_value(self, dt):
         return dt.strftime('%Y-%m-%dT%H:%M')
 
+    def _session_post(self, start, end=None, **extra):
+        """POST data in the Add Time Slots form's shape: one session date
+        plus separate start/end clock times. ``start``/``end`` are aware
+        local datetimes whose date and wall times fill the three fields
+        (the form interprets them in the course's zone, or in
+        ``slot_timezone`` when passed via extra)."""
+        end = end or start + timedelta(hours=1)
+        data = {'capacity': 1,
+                'session_date': start.date().isoformat(),
+                'start_time': start.strftime('%H:%M'),
+                'end_time': end.strftime('%H:%M')}
+        data.update(extra)
+        return data
+
     def _next_weekday(self, weekday, hour=10):
         """Aware local datetime (10:00) on the next occurrence of the given
         weekday (0=Monday), at least one day in the future."""
@@ -72,9 +86,7 @@ class ManageTimeSlotTests(TestCase):
         start = self._future_local()
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1))})
+            self._session_post(start))
         self.assertEqual(response.status_code, 302)
         slot = self.course.time_slots.get()
         self.assertEqual(
@@ -87,10 +99,7 @@ class ManageTimeSlotTests(TestCase):
         manage_url = reverse('teacher_course_bookings')
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1)),
-             'next': manage_url})
+            self._session_post(start, next=manage_url))
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, manage_url)
 
@@ -99,9 +108,7 @@ class ManageTimeSlotTests(TestCase):
         start = self._future_local()
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.other_course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1))})
+            self._session_post(start))
         self.assertEqual(response.status_code, 404)
         self.assertEqual(self.other_course.time_slots.count(), 0)
 
@@ -111,9 +118,7 @@ class ManageTimeSlotTests(TestCase):
         start = timezone.localtime(existing.start_time) + timedelta(minutes=30)
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1))})
+            self._session_post(start))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'overlaps an existing time slot')
         self.assertEqual(self.course.time_slots.count(), 1)
@@ -125,10 +130,7 @@ class ManageTimeSlotTests(TestCase):
         start = self._future_local()
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1)),
-             'repeat_until': '', 'extra_days': []})
+            self._session_post(start, repeat_until='', extra_days=[]))
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.course.time_slots.count(), 1)
 
@@ -140,8 +142,9 @@ class ManageTimeSlotTests(TestCase):
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
             {'capacity': 1,
-             'start_time': f'{monday.isoformat()}T10:00',
-             'end_time': f'{monday.isoformat()}T11:00',
+             'session_date': monday.isoformat(),
+             'start_time': '10:00',
+             'end_time': '11:00',
              'slot_timezone': 'Asia/Taipei',
              # Monday is the session's own day — it must not be duplicated.
              'extra_days': ['0', '2', '4']})
@@ -162,12 +165,9 @@ class ManageTimeSlotTests(TestCase):
         wednesday = self._next_weekday(2)
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(wednesday),
-             'end_time': self._form_value(wednesday + timedelta(hours=1)),
-             # Monday of the same week is before the session date; Friday
-             # is after it.
-             'extra_days': ['0', '4']})
+            # Monday of the same week is before the session date; Friday
+            # is after it.
+            self._session_post(wednesday, extra_days=['0', '4']))
         self.assertEqual(response.status_code, 302)
         dates = sorted(
             timezone.localtime(s.start_time).date()
@@ -181,10 +181,7 @@ class ManageTimeSlotTests(TestCase):
         self.client.force_login(self.teacher)
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(monday),
-             'end_time': self._form_value(monday + timedelta(hours=1)),
-             'extra_days': ['2', '4']})
+            self._session_post(monday, extra_days=['2', '4']))
         self.assertEqual(response.status_code, 302)
         # Base Monday + Friday added; Wednesday skipped (overlap) — plus
         # the pre-existing Wednesday slot.
@@ -203,10 +200,7 @@ class ManageTimeSlotTests(TestCase):
         repeat_until = start.date() + timedelta(days=14)
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1)),
-             'repeat_until': repeat_until.isoformat()})
+            self._session_post(start, repeat_until=repeat_until.isoformat()))
         self.assertEqual(response.status_code, 302)
         slots = list(self.course.time_slots.order_by('start_time'))
         self.assertEqual(len(slots), 3)
@@ -223,11 +217,9 @@ class ManageTimeSlotTests(TestCase):
         monday = self._next_weekday(0)
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(monday),
-             'end_time': self._form_value(monday + timedelta(hours=1)),
-             'extra_days': ['2'],
-             'repeat_until': (monday.date() + timedelta(days=14)).isoformat()})
+            self._session_post(
+                monday, extra_days=['2'],
+                repeat_until=(monday.date() + timedelta(days=14)).isoformat()))
         self.assertEqual(response.status_code, 302)
         dates = sorted(
             timezone.localtime(s.start_time).date()
@@ -242,10 +234,9 @@ class ManageTimeSlotTests(TestCase):
         start = self._future_local()
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1)),
-             'repeat_until': (start.date() - timedelta(days=1)).isoformat()})
+            self._session_post(
+                start,
+                repeat_until=(start.date() - timedelta(days=1)).isoformat()))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'must be on or after the session date')
         self.assertEqual(self.course.time_slots.count(), 0)
@@ -256,11 +247,10 @@ class ManageTimeSlotTests(TestCase):
         self.client.force_login(self.teacher)
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1)),
-             'repeat_until': (start.date() + timedelta(days=14)).isoformat(),
-             'extra_days': [str(start.weekday())]})
+            self._session_post(
+                start,
+                repeat_until=(start.date() + timedelta(days=14)).isoformat(),
+                extra_days=[str(start.weekday())]))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'overlaps an existing time slot')
         self.assertEqual(self.course.time_slots.count(), 1)
@@ -293,8 +283,9 @@ class ManageTimeSlotTests(TestCase):
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
             {'capacity': 1,
-             'start_time': f'{day.isoformat()}T10:00',
-             'end_time': f'{day.isoformat()}T11:00',
+             'session_date': day.isoformat(),
+             'start_time': '10:00',
+             'end_time': '11:00',
              'slot_timezone': 'Asia/Taipei'})
         self.assertEqual(response.status_code, 302)
         slot = self.course.time_slots.get()
@@ -312,8 +303,9 @@ class ManageTimeSlotTests(TestCase):
         response = self.client.post(
             reverse('course:timeslot_add', args=[self.course.pk]),
             {'capacity': 1,
-             'start_time': f'{day.isoformat()}T10:00',
-             'end_time': f'{day.isoformat()}T11:00',
+             'session_date': day.isoformat(),
+             'start_time': '10:00',
+             'end_time': '11:00',
              'slot_timezone': 'Asia/Taipei',
              'repeat_until': (day + timedelta(days=14)).isoformat()})
         self.assertEqual(response.status_code, 302)
@@ -360,9 +352,7 @@ class ManageTimeSlotTests(TestCase):
         self.assertGreater(start.date(), original_end_date)
         response = self.client.post(
             reverse('course:timeslot_add', args=[course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1))})
+            self._session_post(start))
         self.assertEqual(response.status_code, 302)
         slot = course.time_slots.get()
         self.assertEqual(timezone.localtime(slot.start_time), start)
@@ -378,10 +368,7 @@ class ManageTimeSlotTests(TestCase):
         self.assertGreater(monday.date(), course.end_date)
         response = self.client.post(
             reverse('course:timeslot_add', args=[course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(monday),
-             'end_time': self._form_value(monday + timedelta(hours=1)),
-             'extra_days': ['2', '4']})
+            self._session_post(monday, extra_days=['2', '4']))
         self.assertEqual(response.status_code, 302)
         dates = sorted(
             timezone.localtime(s.start_time).date()
@@ -397,10 +384,9 @@ class ManageTimeSlotTests(TestCase):
         self.assertGreater(start.date(), course.end_date)
         response = self.client.post(
             reverse('course:timeslot_add', args=[course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1)),
-             'repeat_until': (start.date() + timedelta(days=14)).isoformat()})
+            self._session_post(
+                start,
+                repeat_until=(start.date() + timedelta(days=14)).isoformat()))
         self.assertEqual(response.status_code, 302)
         slots = list(course.time_slots.order_by('start_time'))
         self.assertEqual(len(slots), 3)
@@ -415,9 +401,7 @@ class ManageTimeSlotTests(TestCase):
         start = timezone.localtime(existing.start_time) + timedelta(minutes=30)
         response = self.client.post(
             reverse('course:timeslot_add', args=[course.pk]),
-            {'capacity': 1,
-             'start_time': self._form_value(start),
-             'end_time': self._form_value(start + timedelta(hours=1))})
+            self._session_post(start))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'overlaps an existing time slot')
         self.assertEqual(course.time_slots.count(), 1)
@@ -435,6 +419,48 @@ class ManageTimeSlotTests(TestCase):
             course=course)
         self.assertFalse(form.is_valid())
         self.assertIn('must be on or before', str(form.errors))
+
+    # --- Session date + separate start/end time fields -----------------------
+
+    def test_merged_form_renders_date_and_separate_time_fields(self):
+        self.client.force_login(self.teacher)
+        response = self.client.get(
+            reverse('course:timeslot_add', args=[self.course.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="session_date"')
+        self.assertContains(response, 'Session date')
+        self.assertContains(response, 'name="start_time"')
+        self.assertContains(response, 'name="end_time"')
+        self.assertContains(response, 'Same day as the session date above')
+        body = response.content.decode()
+        self.assertLess(
+            body.index('name="session_date"'), body.index('name="start_time"'))
+        self.assertLess(
+            body.index('name="start_time"'), body.index('name="end_time"'))
+
+    def test_date_and_times_combine_in_selected_zone(self):
+        # 07:00 in Taipei is 23:00 UTC the previous day — if the date and
+        # times were combined in the wrong zone, the stored slot would
+        # land on a different local date/time.
+        self.client.force_login(self.teacher)
+        taipei = ZoneInfo('Asia/Taipei')
+        day = (timezone.now() + timedelta(days=7)).astimezone(taipei).date()
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'session_date': day.isoformat(),
+             'start_time': '07:00',
+             'end_time': '08:30',
+             'slot_timezone': 'Asia/Taipei'})
+        self.assertEqual(response.status_code, 302)
+        slot = self.course.time_slots.get()
+        self.assertEqual(
+            slot.start_time, datetime.combine(day, time(7, 0), tzinfo=taipei))
+        self.assertEqual(
+            slot.end_time, datetime.combine(day, time(8, 30), tzinfo=taipei))
+        local = slot.start_time.astimezone(taipei)
+        self.assertEqual(local.date(), day)
+        self.assertEqual(local.time(), time(7, 0))
 
     # --- Generate slots across a date range --------------------------------
 
