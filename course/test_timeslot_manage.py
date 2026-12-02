@@ -1,0 +1,212 @@
+"""Tests for managing time slots on existing tutoring courses.
+
+Covers the Manage Tutoring Classes additions: adding a single time slot to
+an existing course, generating slots across a date range, and extending an
+existing slot's end time — owner-only, with overlap protection and bookings
+left intact.
+"""
+from datetime import timedelta
+
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from account.models import CustomUser
+
+from .models import Booking, Course, TimeSlot
+
+
+class ManageTimeSlotTests(TestCase):
+    def setUp(self):
+        self.teacher = CustomUser.objects.create_user(
+            email='teacher@example.com', password='pw', first_name='Tess',
+            last_name='Teacher', is_teacher=True)
+        self.other_teacher = CustomUser.objects.create_user(
+            email='other@example.com', password='pw', first_name='Otto',
+            last_name='Other', is_teacher=True)
+        self.student = CustomUser.objects.create_user(
+            email='amy@example.com', password='pw', first_name='Amy',
+            last_name='Chen')
+        self.course = Course.objects.create(
+            teacher=self.teacher, title='Private Chinese', description='d',
+            price=2000, duration_minutes=60, session_type='private',
+            teacher_timezone='America/Chicago')
+        self.other_course = Course.objects.create(
+            teacher=self.other_teacher, title='Not Yours', description='d',
+            price=2000, duration_minutes=60, session_type='private',
+            teacher_timezone='America/Chicago')
+
+    def _future_local(self, days=7, hour=10, minute=0):
+        base = timezone.localtime(timezone.now() + timedelta(days=days))
+        return base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+    def _slot(self, course=None, start=None, minutes=60, capacity=1):
+        course = course or self.course
+        start = start or self._future_local()
+        return TimeSlot.objects.create(
+            course=course, start_time=start,
+            end_time=start + timedelta(minutes=minutes), capacity=capacity)
+
+    def _form_value(self, dt):
+        return dt.strftime('%Y-%m-%dT%H:%M')
+
+    # --- Add a single time slot -------------------------------------------
+
+    def test_teacher_adds_slot_to_own_course(self):
+        self.client.force_login(self.teacher)
+        start = self._future_local()
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1))})
+        self.assertEqual(response.status_code, 302)
+        slot = self.course.time_slots.get()
+        self.assertEqual(
+            timezone.localtime(slot.start_time).strftime('%Y-%m-%dT%H:%M'),
+            self._form_value(start))
+
+    def test_add_slot_from_manage_page_redirects_back_there(self):
+        self.client.force_login(self.teacher)
+        start = self._future_local()
+        manage_url = reverse('teacher_course_bookings')
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1)),
+             'next': manage_url})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, manage_url)
+
+    def test_teacher_cannot_add_slot_to_another_teachers_course(self):
+        self.client.force_login(self.teacher)
+        start = self._future_local()
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.other_course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1))})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.other_course.time_slots.count(), 0)
+
+    def test_overlapping_slot_is_rejected(self):
+        existing = self._slot()
+        self.client.force_login(self.teacher)
+        start = timezone.localtime(existing.start_time) + timedelta(minutes=30)
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': self._form_value(start),
+             'end_time': self._form_value(start + timedelta(hours=1))})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'overlaps an existing time slot')
+        self.assertEqual(self.course.time_slots.count(), 1)
+
+    # --- Generate slots across a date range --------------------------------
+
+    def test_generate_more_timeslots_creates_slots(self):
+        self.client.force_login(self.teacher)
+        day = (timezone.localtime(timezone.now()) + timedelta(days=7)).date()
+        response = self.client.post(
+            reverse('course:generate_more_timeslots', args=[self.course.pk]),
+            {'start_date': day.isoformat(), 'end_date': day.isoformat(),
+             'available_days': [str(day.weekday())],
+             'daily_start_time': '09:00', 'daily_end_time': '11:00',
+             'capacity': 1})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.course.time_slots.count(), 2)
+
+    def test_generate_more_timeslots_other_teacher_404(self):
+        self.client.force_login(self.teacher)
+        response = self.client.get(
+            reverse('course:generate_more_timeslots', args=[self.other_course.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    # --- Extend an existing slot -------------------------------------------
+
+    def test_extend_slot_pushes_end_time_later(self):
+        slot = self._slot()
+        original_start, original_end = slot.start_time, slot.end_time
+        self.client.force_login(self.teacher)
+        response = self.client.post(
+            reverse('course:timeslot_extend', args=[slot.pk]),
+            {'extra_minutes': 30})
+        self.assertEqual(response.status_code, 302)
+        slot.refresh_from_db()
+        self.assertEqual(slot.start_time, original_start)
+        self.assertEqual(slot.end_time, original_end + timedelta(minutes=30))
+
+    def test_extend_booked_slot_keeps_booking_intact(self):
+        slot = self._slot()
+        booking = Booking.objects.create(
+            student=self.student, timeslot=slot, status='confirmed')
+        self.client.force_login(self.teacher)
+        response = self.client.post(
+            reverse('course:timeslot_extend', args=[slot.pk]),
+            {'extra_minutes': 45})
+        self.assertEqual(response.status_code, 302)
+        booking.refresh_from_db()
+        slot.refresh_from_db()
+        self.assertEqual(booking.status, 'confirmed')
+        self.assertEqual(booking.timeslot_id, slot.pk)
+        self.assertEqual(
+            slot.end_time - slot.start_time, timedelta(minutes=105))
+
+    def test_extend_another_teachers_slot_404(self):
+        slot = self._slot(course=self.other_course)
+        original_end = slot.end_time
+        self.client.force_login(self.teacher)
+        response = self.client.post(
+            reverse('course:timeslot_extend', args=[slot.pk]),
+            {'extra_minutes': 30})
+        self.assertEqual(response.status_code, 404)
+        slot.refresh_from_db()
+        self.assertEqual(slot.end_time, original_end)
+
+    def test_extend_into_next_slot_is_rejected(self):
+        start = self._future_local()
+        first = self._slot(start=start)
+        self._slot(start=start + timedelta(hours=1))
+        self.client.force_login(self.teacher)
+        response = self.client.post(
+            reverse('course:timeslot_extend', args=[first.pk]),
+            {'extra_minutes': 30})
+        self.assertEqual(response.status_code, 302)
+        first.refresh_from_db()
+        self.assertEqual(first.end_time, start + timedelta(hours=1))
+
+    def test_extend_finished_slot_is_rejected(self):
+        past_start = timezone.now() - timedelta(days=1)
+        slot = self._slot(start=past_start)
+        original_end = slot.end_time
+        self.client.force_login(self.teacher)
+        response = self.client.post(
+            reverse('course:timeslot_extend', args=[slot.pk]),
+            {'extra_minutes': 30})
+        self.assertEqual(response.status_code, 302)
+        slot.refresh_from_db()
+        self.assertEqual(slot.end_time, original_end)
+
+    def test_extend_rejects_invalid_minutes(self):
+        slot = self._slot()
+        original_end = slot.end_time
+        self.client.force_login(self.teacher)
+        response = self.client.post(
+            reverse('course:timeslot_extend', args=[slot.pk]),
+            {'extra_minutes': 'abc'})
+        self.assertEqual(response.status_code, 302)
+        slot.refresh_from_db()
+        self.assertEqual(slot.end_time, original_end)
+
+    # --- Manage Tutoring Classes page ---------------------------------------
+
+    def test_manage_page_shows_slot_controls(self):
+        self._slot()
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse('teacher_course_bookings'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Add Time Slot')
+        self.assertContains(response, 'Add Slots by Date Range')
+        self.assertContains(response, 'Upcoming Time Slots')
+        self.assertContains(response, 'Extend')

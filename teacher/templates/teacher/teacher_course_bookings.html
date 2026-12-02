@@ -101,14 +101,56 @@
                     {{ course.title }}
                 </h5>
 
-                {% if course.has_bookings %}
-                <p class="text-muted mb-0">
-                    This class has booking history and cannot be deleted.
-                </p>
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <a href="{% url 'course:timeslot_add' course.id %}?next={% url 'teacher_course_bookings' %}"
+                        class="btn btn-primary rounded-pill">
+                        <i class="bi bi-plus-circle"></i> Add Time Slot
+                    </a>
+                    <a href="{% url 'course:generate_more_timeslots' course.id %}?next={% url 'teacher_course_bookings' %}"
+                        class="btn btn-outline-primary rounded-pill">
+                        <i class="bi bi-calendar-plus"></i> Add Slots by Date Range
+                    </a>
+                    {% if course.has_bookings %}
+                    <span class="text-muted align-self-center">
+                        This class has booking history and cannot be deleted.
+                    </span>
+                    {% else %}
+                    <a href="{% url 'delete_teacher_course' course.id %}" class="btn btn-danger rounded-pill">
+                        Delete Class
+                    </a>
+                    {% endif %}
+                </div>
+
+                <h6 class="mb-2">Upcoming Time Slots <small class="text-muted">({{ course.timezone_name }})</small></h6>
+                {% if course.upcoming_slots %}
+                <ul class="list-group list-group-flush">
+                    {% for slot in course.upcoming_slots %}
+                    <li class="list-group-item d-flex flex-wrap align-items-center gap-2 px-0">
+                        <span>
+                            <strong>{{ slot.local_start|date:"D, M d, Y" }}</strong>
+                            {{ slot.local_start|date:"g:i A" }} – {{ slot.local_end|date:"g:i A" }}
+                            <span class="text-muted">· Booked: {{ slot.booked_count }}/{{ slot.capacity }}</span>
+                        </span>
+                        <form method="post" action="{% url 'course:timeslot_extend' slot.id %}"
+                            class="d-flex align-items-center gap-1 ms-auto">
+                            {% csrf_token %}
+                            <label class="visually-hidden" for="extend-minutes-{{ slot.id }}">Extend by minutes</label>
+                            <select id="extend-minutes-{{ slot.id }}" name="extra_minutes"
+                                class="form-select form-select-sm" style="width:auto;">
+                                <option value="15">+15 min</option>
+                                <option value="30" selected>+30 min</option>
+                                <option value="45">+45 min</option>
+                                <option value="60">+60 min</option>
+                                <option value="90">+90 min</option>
+                                <option value="120">+120 min</option>
+                            </select>
+                            <button type="submit" class="btn btn-warning btn-sm rounded-pill">Extend</button>
+                        </form>
+                    </li>
+                    {% endfor %}
+                </ul>
                 {% else %}
-                <a href="{% url 'delete_teacher_course' course.id %}" class="btn btn-danger rounded-pill">
-                    Delete Class
-                </a>
+                <p class="text-muted mb-0">No upcoming time slots. Use “Add Time Slot” to add one.</p>
                 {% endif %}
             </div>
         </div>

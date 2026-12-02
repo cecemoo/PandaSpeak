@@ -17,6 +17,7 @@ from course.forms import StudentGroupForm
 from django.urls import reverse
 from account.push import send_push_to_user
 from django.utils import timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 
@@ -294,6 +295,22 @@ def teacher_course_bookings(request):
         timeslot__course=OuterRef("pk")
     )
     courses = Course.objects.filter(teacher=request.user).annotate(has_bookings=Exists(booking_exists))
+    now = timezone.now()
+    for course in courses:
+        timezone_name = course.teacher_timezone or settings.TIME_ZONE
+        try:
+            teacher_tz = ZoneInfo(timezone_name)
+        except ZoneInfoNotFoundError:
+            teacher_tz = ZoneInfo(settings.TIME_ZONE)
+            timezone_name = settings.TIME_ZONE
+        upcoming_slots = []
+        for slot in course.time_slots.filter(end_time__gte=now).order_by("start_time"):
+            slot.local_start = timezone.localtime(slot.start_time, teacher_tz)
+            slot.local_end = timezone.localtime(slot.end_time, teacher_tz)
+            slot.booked_count = slot.bookings.filter(status="confirmed").count()
+            upcoming_slots.append(slot)
+        course.upcoming_slots = upcoming_slots
+        course.timezone_name = timezone_name
     bookings = Booking.objects.filter(timeslot__course__teacher=request.user).select_related(
         "student",
         "timeslot",

@@ -381,6 +381,15 @@ class WeeklyScheduleView(LoginRequiredMixin, TemplateView):
 
 
 
+def _safe_manage_next(request):
+    """Return the Manage Tutoring Classes URL when the request carries it as
+    its ``next`` target, so slot add/generate flows launched from that page
+    return there. Any other value is ignored (no open redirects)."""
+    manage_url = reverse('teacher_course_bookings')
+    candidate = request.POST.get('next') or request.GET.get('next')
+    return manage_url if candidate == manage_url else None
+
+
 class TimeSlotCreateView(LoginRequiredMixin, CreateView):
     model = TimeSlot
     form_class = TimeSlotForm
@@ -389,7 +398,7 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
     def dispatch(self, request, *args, **kwargs):
         self.course = get_object_or_404(Course, pk=kwargs['pk'], teacher=request.user)
         return super().dispatch(request, *args, **kwargs)
-    
+
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs['course'] = self.course
@@ -401,11 +410,16 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
         return super().form_valid(form)
 
     def get_success_url(self):
-        return reverse('course:course_detail', args=[self.course.pk])
-    
+        return _safe_manage_next(self.request) or reverse('course:course_detail', args=[self.course.pk])
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['course'] = self.course
+        ctx['form_action'] = reverse('course:timeslot_add', args=[self.course.pk])
+        ctx['page_heading'] = 'Add Time Slot'
+        ctx['page_intro'] = 'Fill in the time slot details below to add a new time slot to this course:'
+        ctx['submit_label'] = 'Add Time Slot'
+        ctx['next_url'] = _safe_manage_next(self.request)
         return ctx
 
 
@@ -413,10 +427,12 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
 @login_required(login_url='my_login')
 def generate_more_timeslots(request, pk):
     course = get_object_or_404(Course, pk=pk, teacher=request.user)
+    next_url = _safe_manage_next(request)
     if request.method == 'POST':
         form = GenerateMoreTimeSlotsForm(request.POST)
         if form.is_valid():
-            generate_timeslots_for_course(
+            existing_ids = set(course.time_slots.values_list('pk', flat=True))
+            CourseCreateView().generate_timeslots_for_course(
                 course,
                 capacity=form.cleaned_data.get('capacity') or 1,
                 start_date=form.cleaned_data['start_date'],
@@ -425,7 +441,12 @@ def generate_more_timeslots(request, pk):
                 daily_start_time=form.cleaned_data['daily_start_time'],
                 daily_end_time=form.cleaned_data['daily_end_time'],
             )
-            return redirect('course:course_detail', pk=course.pk)
+            created_count = course.time_slots.exclude(pk__in=existing_ids).count()
+            if created_count:
+                messages.success(request, f'{created_count} new time slot(s) added to "{course.title}".')
+            else:
+                messages.info(request, 'No new time slots were added — that schedule already exists for this course.')
+            return redirect(next_url or reverse('course:course_detail', args=[course.pk]))
     else:
         form = GenerateMoreTimeSlotsForm(initial={
             'start_date': course.start_date,
@@ -437,7 +458,57 @@ def generate_more_timeslots(request, pk):
     return render(request, 'course/timeslot_form.html', {
         'form': form,
         'course': course,
+        'form_action': reverse('course:generate_more_timeslots', args=[course.pk]),
+        'page_heading': 'Add More Time Slots',
+        'page_intro': 'Generate time slots for this course across a date range:',
+        'submit_label': 'Generate Time Slots',
+        'next_url': next_url,
     })
+
+
+@login_required(login_url='my_login')
+@require_POST
+def extend_timeslot(request, pk):
+    """Extend one of the teacher's own time slots by pushing its end time
+    later. Bookings on the slot are untouched — the session simply runs
+    longer. Rejected when the slot already ended or the new end would
+    overlap another slot of the same course."""
+    slot = get_object_or_404(TimeSlot, pk=pk, course__teacher=request.user)
+    manage_url = reverse('teacher_course_bookings')
+    try:
+        extra_minutes = int(request.POST.get('extra_minutes', ''))
+    except (TypeError, ValueError):
+        extra_minutes = None
+    if extra_minutes is None or extra_minutes < 5 or extra_minutes > 240:
+        messages.error(request, 'Please choose an extension between 5 and 240 minutes.')
+        return redirect(manage_url)
+    if slot.end_time <= timezone.now():
+        messages.error(request, 'This time slot has already ended and cannot be extended.')
+        return redirect(manage_url)
+    new_end = slot.end_time + timedelta(minutes=extra_minutes)
+    conflict = (
+        slot.course.time_slots
+        .exclude(pk=slot.pk)
+        .filter(start_time__lt=new_end, end_time__gt=slot.start_time)
+        .order_by('start_time')
+        .first()
+    )
+    _tz_name, teacher_tz = get_teacher_timezone(slot.course)
+    if conflict:
+        conflict_start = timezone.localtime(conflict.start_time, teacher_tz).strftime('%b %d, %Y %I:%M %p')
+        messages.error(
+            request,
+            f'Cannot extend this time slot by {extra_minutes} minutes — it would overlap the slot starting {conflict_start}.',
+        )
+        return redirect(manage_url)
+    slot.end_time = new_end
+    slot.save(update_fields=['end_time'])
+    new_end_local = timezone.localtime(new_end, teacher_tz).strftime('%b %d, %Y %I:%M %p')
+    messages.success(
+        request,
+        f'Time slot for "{slot.course.title}" extended by {extra_minutes} minutes — it now ends at {new_end_local}.',
+    )
+    return redirect(manage_url)
 
 
 # for students to view their bookings

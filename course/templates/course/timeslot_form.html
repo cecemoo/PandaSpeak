@@ -35,16 +35,17 @@
 
         <!-- Section Title -->
         <div class="container section-title" data-aos="fade-up">
-            <h2>Add Time Slot</h2>
-            <p>Fill in the time slot details below to add more time slots:</p>
+            <h2>{{ page_heading|default:"Add Time Slot" }}</h2>
+            <p>{{ page_intro|default:"Fill in the time slot details below to add more time slots:" }}</p>
         </div><!-- End Section Title -->
 
         <div class="container" data-aos="fade-up">
-            <form method="post" action="{% url 'course:timeslot_add' course.id %}">
+            <form method="post" action="{{ form_action }}">
                 {% csrf_token %}
+                {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
                 {{ form|crispy }}
-                <button class="btn btn-primary" type="submit">Add Time Slot</button>
-            </form> 
+                <button class="btn btn-primary" type="submit">{{ submit_label|default:"Add Time Slot" }}</button>
+            </form>
         </div>
         
        

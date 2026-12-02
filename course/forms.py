@@ -128,6 +128,9 @@ class TimeSlotForm(forms.ModelForm):
                 capacity=cleaned.get('capacity') or course.max_students
                 if capacity<2:self.add_error('capacity','A group session must allow at least 2 students.')
                 if capacity>course.max_students:self.add_error('capacity',f'Capacity cannot exceed the course maximum of {course.max_students} students.')
+            overlapping=TimeSlot.objects.filter(course=course,start_time__lt=end,end_time__gt=start)
+            if self.instance and self.instance.pk:overlapping=overlapping.exclude(pk=self.instance.pk)
+            if overlapping.exists():raise ValidationError("This time slot overlaps an existing time slot for this course. Please choose a different time.")
         return cleaned
 TimeSlotFormSet=inlineformset_factory(Course,TimeSlot,form=TimeSlotForm,extra=5,can_delete=True)
 
