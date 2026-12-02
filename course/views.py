@@ -13,7 +13,7 @@ import json
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 from .models import Course, TimeSlot, Booking
-from .forms import AddTimeSlotsForm, CourseForm, GenerateMoreTimeSlotsForm, TimeSlotFormSet
+from .forms import AddTimeSlotsForm, CourseForm, EditTimeSlotForm, GenerateMoreTimeSlotsForm, TimeSlotFormSet
 from django.contrib import messages
 from django.views import View
 from datetime import datetime, timedelta, time
@@ -588,6 +588,61 @@ def extend_timeslot(request, pk):
         f'Time slot for "{slot.course.title}" extended by {extra_minutes} minutes — it now ends at {new_end_local}.',
     )
     return redirect(manage_url)
+
+
+@login_required(login_url='my_login')
+def edit_timeslot(request, pk):
+    """Edit one of the teacher's own upcoming time slots: its date,
+    start/end times, the time zone those are read in, and its capacity.
+    Bookings stay attached to the slot — only the slot's time/capacity
+    change, and booked students see the new time. A slot that has
+    already ended can no longer be edited."""
+    slot = get_object_or_404(TimeSlot, pk=pk, course__teacher=request.user)
+    course = slot.course
+    manage_url = reverse('teacher_course_bookings')
+    if slot.end_time <= timezone.now():
+        messages.error(request, 'This time slot has already ended and cannot be edited.')
+        return redirect(manage_url)
+    next_url = _safe_manage_next(request)
+    booked_count = slot.bookings.filter(status='confirmed').count()
+    tz_name, teacher_tz = get_teacher_timezone(course)
+    local_start = timezone.localtime(slot.start_time, teacher_tz)
+    local_end = timezone.localtime(slot.end_time, teacher_tz)
+    current_when = (
+        f'{local_start.strftime("%a, %b %d, %Y %I:%M %p")} – '
+        f'{local_end.strftime("%I:%M %p")} ({tz_name})')
+    if request.method == 'POST':
+        form = EditTimeSlotForm(request.POST, instance=slot, course=course)
+        if form.is_valid():
+            saved = form.save()
+            zone_name = form.cleaned_data.get('slot_timezone') or tz_name
+            zone = get_valid_timezone(zone_name)
+            new_start = timezone.localtime(saved.start_time, zone)
+            new_end = timezone.localtime(saved.end_time, zone)
+            zone_label = zone_name.replace('_', ' ').split('/')[-1]
+            messages.success(
+                request,
+                f'Time slot for "{course.title}" updated — '
+                f'{new_start.strftime("%a, %b %d, %Y %I:%M %p")} – '
+                f'{new_end.strftime("%I:%M %p")} ({zone_label}).',
+            )
+            return redirect(next_url or manage_url)
+    else:
+        form = EditTimeSlotForm(instance=slot, course=course, initial={
+            'session_date': local_start.date(),
+            'start_time': local_start.strftime('%H:%M'),
+            'end_time': local_end.strftime('%H:%M'),
+            'slot_timezone': tz_name,
+        })
+    return render(request, 'course/timeslot_edit_form.html', {
+        'form': form,
+        'course': course,
+        'slot': slot,
+        'booked_count': booked_count,
+        'current_when': current_when,
+        'form_action': reverse('course:timeslot_edit', args=[slot.pk]),
+        'next_url': next_url,
+    })
 
 
 # for students to view their bookings

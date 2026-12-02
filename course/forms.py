@@ -166,40 +166,26 @@ class TimeSlotForm(forms.ModelForm):
                 raise ValidationError(f"This time slot overlaps an existing time slot for this course ({when}). Please choose a different time.")
         return cleaned
 
-class AddTimeSlotsForm(TimeSlotForm):
-    """One form for adding time slots to an existing course. A session is
-    described by THREE separate inputs — one Session date plus start and
-    end clock times on that date — so a teacher can never accidentally
-    pick different dates for the start and the end. clean() combines
-    them, in the form's Time zone, into the start_time/end_time
-    datetimes everything downstream (single-slot save, same-week extra
-    days, repeat-until generation, overlap checks) already works with.
-    Two optional extras build on the session:
-
-    - "Also add this session on these days of the same week": the same
-      session is also created on each checked weekday of the week (Monday
-      to Sunday) containing the session date — only on days on or after the
-      session date, and never duplicating the session's own day.
-    - "Repeat weekly until": with this date set, the weekly pattern (the
-      session's own day plus any checked extra days) repeats every week
-      through that date, via the usual slot-generation path.
-
-    Both empty = just the single slot.
+class SessionTimeSlotForm(TimeSlotForm):
+    """Base for the forms that describe ONE session with three separate
+    inputs — one Session date plus start and end clock times on that
+    date — so a teacher can never accidentally pick different dates for
+    the start and the end. clean() combines them, in the form's Time
+    zone, into the start_time/end_time datetimes everything downstream
+    (saving, overlap checks) already works with.
 
     The Time zone field (defaulting to the course's teacher_timezone)
-    governs only the slots being added — it never changes the course's
-    stored teacher_timezone.
+    governs only how the entered date/times are interpreted — it never
+    changes the course's stored teacher_timezone.
 
     Slots here are deliberately NOT confined to the course's stored
-    start/end dates: adding new sessions after the course's original
-    end date is exactly what this form is for."""
+    start/end dates: managing sessions on an existing course must work
+    beyond the course's original end date."""
     enforce_course_date_range=False
     session_date=forms.DateField(widget=forms.DateInput(attrs={'type':'date'}),label='Session date',help_text='The day of the session. The start and end times below are on this date.')
     start_time=forms.TimeField(widget=forms.TimeInput(attrs={'type':'time'}),label='Start time')
     end_time=forms.TimeField(widget=forms.TimeInput(attrs={'type':'time'}),label='End time',help_text='Same day as the session date above.')
     slot_timezone=forms.ChoiceField(choices=COMMON_TIMEZONE_CHOICES,required=False,label='Time zone',help_text='The start and end times are in this time zone. Students will see the session time converted to their local time.')
-    extra_days=forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=False,label='Also add this session on these days of the same week (optional)',help_text='The same session is also added on each checked day later in the same week. Days before the session date above are not added, and the session\'s own day is never added twice.')
-    repeat_until=forms.DateField(required=False,widget=forms.DateInput(attrs={'type':'date'}),label='Repeat weekly until (optional)',help_text='If set, the session — plus any extra days checked above — repeats every week through this date. This date is the last day of the pattern.')
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         if self.course and self.course.teacher_timezone:
@@ -214,7 +200,7 @@ class AddTimeSlotsForm(TimeSlotForm):
         # parent validation (end-after-start, overlap) compares them
         # against the stored, aware slots — and before ModelForm's
         # _post_clean copies them onto the TimeSlot instance. Start and
-        # end always share the one session date, so a series session
+        # end always share the one session date, so a session
         # automatically ends the same day it starts.
         tz_name=self.cleaned_data.get('slot_timezone')
         if not tz_name and self.course is not None:
@@ -228,11 +214,47 @@ class AddTimeSlotsForm(TimeSlotForm):
                 if value is not None:
                     combined=datetime.combine(session_date,value)
                     self.cleaned_data[field_name]=django_timezone.make_aware(combined,tz)
+        return super().clean()
+
+class AddTimeSlotsForm(SessionTimeSlotForm):
+    """One form for adding time slots to an existing course: the session
+    described by the shared Session date / Start time / End time / Time
+    zone fields, plus two optional extras that build on the session:
+
+    - "Also add this session on these days of the same week": the same
+      session is also created on each checked weekday of the week (Monday
+      to Sunday) containing the session date — only on days on or after the
+      session date, and never duplicating the session's own day.
+    - "Repeat weekly until": with this date set, the weekly pattern (the
+      session's own day plus any checked extra days) repeats every week
+      through that date, via the usual slot-generation path.
+
+    Both empty = just the single slot."""
+    extra_days=forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=False,label='Also add this session on these days of the same week (optional)',help_text='The same session is also added on each checked day later in the same week. Days before the session date above are not added, and the session\'s own day is never added twice.')
+    repeat_until=forms.DateField(required=False,widget=forms.DateInput(attrs={'type':'date'}),label='Repeat weekly until (optional)',help_text='If set, the session — plus any extra days checked above — repeats every week through this date. This date is the last day of the pattern.')
+    def clean(self):
         cleaned=super().clean(); start=cleaned.get('start_time'); until=cleaned.get('repeat_until')
         # Extra days on their own are fine (same-week additions). A
         # repeat-until date turns the session into a weekly series.
         if until and start:
             if until<start.date():self.add_error('repeat_until','The "Repeat weekly until" date must be on or after the session date.')
+        return cleaned
+
+class EditTimeSlotForm(SessionTimeSlotForm):
+    """Edit ONE existing time slot: its Session date, Start time, End
+    time, Time zone interpretation, and Capacity. The parent overlap
+    check already excludes the slot being edited, so saving a slot with
+    its times unchanged never flags it against itself. One extra guard
+    on top of the shared validation: the capacity cannot be set below
+    the number of students already booked (confirmed) on the slot —
+    their bookings stay attached to the slot whatever time it moves to."""
+    def clean(self):
+        cleaned=super().clean()
+        if self.instance and self.instance.pk:
+            booked=self.instance.bookings.filter(status='confirmed').count()
+            capacity=cleaned.get('capacity')
+            if capacity is not None and capacity<booked:
+                self.add_error('capacity',f'Capacity cannot be less than the {booked} student(s) already booked on this time slot.')
         return cleaned
 TimeSlotFormSet=inlineformset_factory(Course,TimeSlot,form=TimeSlotForm,extra=5,can_delete=True)
 

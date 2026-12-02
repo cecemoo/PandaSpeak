@@ -127,8 +127,10 @@
                             {{ slot.local_start|date:"g:i A" }} – {{ slot.local_end|date:"g:i A" }}
                             <span class="text-muted">· Booked: {{ slot.booked_count }}/{{ slot.capacity }}</span>
                         </span>
+                        <a href="{% url 'course:timeslot_edit' slot.id %}?next={% url 'teacher_course_bookings' %}"
+                            class="btn btn-outline-primary btn-sm rounded-pill ms-auto">Edit</a>
                         <form method="post" action="{% url 'course:timeslot_extend' slot.id %}"
-                            class="d-flex align-items-center gap-1 ms-auto">
+                            class="d-flex align-items-center gap-1">
                             {% csrf_token %}
                             <label class="visually-hidden" for="extend-minutes-{{ slot.id }}">Extend by minutes</label>
                             <select id="extend-minutes-{{ slot.id }}" name="extra_minutes"

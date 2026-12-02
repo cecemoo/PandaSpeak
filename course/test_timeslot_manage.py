@@ -3,9 +3,9 @@
 Covers the Manage Tutoring Classes additions: the single merged "Add Time
 Slots" form (one slot; the same session on extra weekdays of the same week
 when days are checked; a weekly series when a repeat-until date is set),
-the standalone date-range generate endpoint, and extending an existing
-slot's end time — owner-only, with overlap protection and bookings left
-intact.
+the standalone date-range generate endpoint, extending an existing
+slot's end time, and editing an existing slot — owner-only, with overlap
+protection and bookings left intact.
 """
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -627,10 +627,191 @@ class ManageTimeSlotTests(TestCase):
         slot.refresh_from_db()
         self.assertEqual(slot.end_time, original_end)
 
+    # --- Edit an existing slot ----------------------------------------------
+
+    def _edit_post(self, slot, start, end=None, **extra):
+        """POST data in the Edit Time Slot form's shape: one session date
+        plus separate start/end clock times. ``start``/``end`` are aware
+        local datetimes whose date and wall times fill the three fields
+        (interpreted in the course's zone, or in ``slot_timezone`` when
+        passed via extra)."""
+        end = end or start + timedelta(hours=1)
+        data = {'capacity': slot.capacity,
+                'session_date': start.date().isoformat(),
+                'start_time': start.strftime('%H:%M'),
+                'end_time': end.strftime('%H:%M')}
+        data.update(extra)
+        return data
+
+    def test_edit_slot_changes_date_and_times_in_selected_zone(self):
+        slot = self._slot()
+        self.client.force_login(self.teacher)
+        taipei = ZoneInfo('Asia/Taipei')
+        day = (timezone.now() + timedelta(days=10)).astimezone(taipei).date()
+        manage_url = reverse('teacher_course_bookings')
+        response = self.client.post(
+            reverse('course:timeslot_edit', args=[slot.pk]),
+            {'capacity': 1,
+             'session_date': day.isoformat(),
+             'start_time': '15:00',
+             'end_time': '16:30',
+             'slot_timezone': 'Asia/Taipei',
+             'next': manage_url})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, manage_url)
+        slot.refresh_from_db()
+        self.assertEqual(
+            slot.start_time, datetime.combine(day, time(15, 0), tzinfo=taipei))
+        self.assertEqual(
+            slot.end_time, datetime.combine(day, time(16, 30), tzinfo=taipei))
+        msgs = [str(m) for m in get_messages(response.wsgi_request)]
+        self.assertTrue(any('updated' in m for m in msgs), msgs)
+
+    def test_edit_page_prefills_current_values(self):
+        start = self._future_local()  # 10:00 in the course's zone, +7 days
+        slot = self._slot(start=start)
+        self.client.force_login(self.teacher)
+        response = self.client.get(
+            reverse('course:timeslot_edit', args=[slot.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Edit Time Slot')
+        self.assertContains(response, f'value="{start.date().isoformat()}"')
+        self.assertContains(response, 'value="10:00"')
+        self.assertContains(response, 'value="11:00"')
+        self.assertContains(response, 'name="slot_timezone"')
+
+    def test_edit_another_teachers_slot_404(self):
+        slot = self._slot(course=self.other_course)
+        original_start, original_end = slot.start_time, slot.end_time
+        self.client.force_login(self.teacher)
+        response = self.client.get(
+            reverse('course:timeslot_edit', args=[slot.pk]))
+        self.assertEqual(response.status_code, 404)
+        response = self.client.post(
+            reverse('course:timeslot_edit', args=[slot.pk]),
+            self._edit_post(slot, self._future_local(days=9)))
+        self.assertEqual(response.status_code, 404)
+        slot.refresh_from_db()
+        self.assertEqual(slot.start_time, original_start)
+        self.assertEqual(slot.end_time, original_end)
+
+    def test_edit_into_another_slot_rejected_with_named_conflict(self):
+        first = self._slot()  # 10:00–11:00 in the course's zone
+        second = self._slot(start=self._future_local(hour=13))  # 13:00–14:00
+        original_start, original_end = second.start_time, second.end_time
+        self.client.force_login(self.teacher)
+        # Move the second slot to 10:30 — inside the first slot.
+        response = self.client.post(
+            reverse('course:timeslot_edit', args=[second.pk]),
+            self._edit_post(
+                second,
+                timezone.localtime(first.start_time) + timedelta(minutes=30)))
+        self.assertEqual(response.status_code, 200)
+        chicago = ZoneInfo('America/Chicago')
+        local_start = first.start_time.astimezone(chicago)
+        local_end = first.end_time.astimezone(chicago)
+        clock = '%I:%M %p'
+        expected = (
+            'overlaps an existing time slot for this course '
+            f"({local_start.strftime('%a, %b')} {local_start.day}, "
+            f"{local_start.year}, {local_start.strftime(clock).lstrip('0')} – "
+            f"{local_end.strftime(clock).lstrip('0')} Chicago)")
+        self.assertContains(response, expected)
+        second.refresh_from_db()
+        self.assertEqual(second.start_time, original_start)
+        self.assertEqual(second.end_time, original_end)
+
+    def test_edit_with_unchanged_times_does_not_flag_self_overlap(self):
+        start = self._future_local()
+        slot = self._slot(start=start)
+        self.client.force_login(self.teacher)
+        response = self.client.post(
+            reverse('course:timeslot_edit', args=[slot.pk]),
+            self._edit_post(slot, start))
+        self.assertEqual(response.status_code, 302)
+        slot.refresh_from_db()
+        self.assertEqual(slot.start_time, start)
+        self.assertEqual(slot.end_time, start + timedelta(hours=1))
+
+    def test_edit_capacity_below_booked_count_is_rejected(self):
+        group_course = Course.objects.create(
+            teacher=self.teacher, title='Group Chinese', description='d',
+            price=2000, duration_minutes=60, session_type='group',
+            max_students=6, teacher_timezone='America/Chicago')
+        slot = self._slot(course=group_course, capacity=5)
+        for i in range(3):
+            student = CustomUser.objects.create_user(
+                email=f'groupstudent{i}@example.com', password='pw')
+            Booking.objects.create(
+                student=student, timeslot=slot, status='confirmed')
+        self.client.force_login(self.teacher)
+        start = timezone.localtime(slot.start_time)
+        # Capacity 2 passes the form's group minimum but is below the 3
+        # students already booked — the booked-count guard must reject it.
+        response = self.client.post(
+            reverse('course:timeslot_edit', args=[slot.pk]),
+            self._edit_post(slot, start, capacity=2))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'already booked on this time slot')
+        slot.refresh_from_db()
+        self.assertEqual(slot.capacity, 5)
+        # Capacity equal to the booked count is fine.
+        response = self.client.post(
+            reverse('course:timeslot_edit', args=[slot.pk]),
+            self._edit_post(slot, start, capacity=3))
+        self.assertEqual(response.status_code, 302)
+        slot.refresh_from_db()
+        self.assertEqual(slot.capacity, 3)
+
+    def test_booked_slot_edit_keeps_booking_attached(self):
+        slot = self._slot()
+        booking = Booking.objects.create(
+            student=self.student, timeslot=slot, status='confirmed')
+        self.client.force_login(self.teacher)
+        # The edit page warns that a booked student will see the new time.
+        response = self.client.get(
+            reverse('course:timeslot_edit', args=[slot.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'booked this time slot')
+        self.assertContains(response, 'will see the new time')
+        new_start = self._future_local(days=8, hour=14)
+        response = self.client.post(
+            reverse('course:timeslot_edit', args=[slot.pk]),
+            self._edit_post(slot, new_start))
+        self.assertEqual(response.status_code, 302)
+        booking.refresh_from_db()
+        slot.refresh_from_db()
+        self.assertEqual(booking.timeslot_id, slot.pk)
+        self.assertEqual(booking.status, 'confirmed')
+        self.assertEqual(timezone.localtime(slot.start_time), new_start)
+
+    def test_edit_ended_slot_is_rejected(self):
+        past_start = timezone.now() - timedelta(days=1)
+        slot = self._slot(start=past_start)
+        original_start, original_end = slot.start_time, slot.end_time
+        self.client.force_login(self.teacher)
+        manage_url = reverse('teacher_course_bookings')
+        response = self.client.get(
+            reverse('course:timeslot_edit', args=[slot.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, manage_url)
+        response = self.client.post(
+            reverse('course:timeslot_edit', args=[slot.pk]),
+            self._edit_post(slot, self._future_local()))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, manage_url)
+        msgs = [str(m) for m in get_messages(response.wsgi_request)]
+        self.assertTrue(
+            any('already ended and cannot be edited' in m for m in msgs),
+            msgs)
+        slot.refresh_from_db()
+        self.assertEqual(slot.start_time, original_start)
+        self.assertEqual(slot.end_time, original_end)
+
     # --- Manage Tutoring Classes page ---------------------------------------
 
     def test_manage_page_shows_slot_controls(self):
-        self._slot()
+        slot = self._slot()
         self.client.force_login(self.teacher)
         response = self.client.get(reverse('teacher_course_bookings'))
         self.assertEqual(response.status_code, 200)
@@ -638,3 +819,6 @@ class ManageTimeSlotTests(TestCase):
         self.assertNotContains(response, 'Add Slots by Date Range')
         self.assertContains(response, 'Upcoming Time Slots')
         self.assertContains(response, 'Extend')
+        self.assertContains(response, '>Edit</a>')
+        self.assertContains(
+            response, reverse('course:timeslot_edit', args=[slot.pk]))

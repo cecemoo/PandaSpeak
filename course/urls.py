@@ -29,6 +29,7 @@ urlpatterns = [
     path('<int:pk>/timeslot/add/', views.TimeSlotCreateView.as_view(), name='timeslot_add'),
     path('courses/<int:pk>/timeslots/generate/', views.generate_more_timeslots, name='generate_more_timeslots'),
     path('timeslot/<int:pk>/extend/', views.extend_timeslot, name='timeslot_extend'),
+    path('timeslot/<int:pk>/edit/', views.edit_timeslot, name='timeslot_edit'),
     path('timeslot/<int:pk>/add-to-cart/', views.add_to_cart, name='add_to_cart'),
     path('cart/', views.view_cart, name='view_cart'),
     path('cart/remove/<int:pk>/', views.remove_from_cart, name='remove_from_cart'),

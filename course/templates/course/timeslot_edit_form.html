@@ -1,0 +1,76 @@
+{% extends 'account/base.html' %}
+{% load static %}
+{% load crispy_forms_tags %}
+
+{% block content %}
+
+<style>
+/* Bootstrap's muted/help text (.text-muted, .form-text) uses its light-mode
+   secondary color, which is near-black on this theme's black background —
+   the same fix course_form.html already carries. The section intro <p> only
+   inherits the theme's dim grey, so brighten it to match. */
+#starter-section .form-text,#starter-section small.text-muted,#starter-section .text-muted{color:rgba(255,255,255,.88)!important;font-size:.95rem;line-height:1.45}
+#starter-section .section-title p{color:rgba(255,255,255,.88)}
+</style>
+
+<main class="main">
+
+    <!-- Page Title -->
+    <div class="page-title">
+        <div class="heading">
+            <div class="container">
+                <div class="row d-flex justify-content-center text-center">
+                    <div class="col-lg-8">
+                        <h1 class="heading-title">Edit Time Slot</h1>
+                        <p class="mb-0">
+                            Hello, {{ request.user.first_name }}, update the details below to change this time slot.
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <nav class="breadcrumbs">
+            <div class="container">
+                <ol>
+                    <li><a href="{% url 'home' %}">Home</a></li>
+                    <li class="current">Edit Time Slot</li>
+                </ol>
+            </div>
+        </nav>
+    </div><!-- End Page Title -->
+
+    <!-- slotform Section -->
+    <section id="starter-section" class="starter-section section">
+
+        <!-- Section Title -->
+        <div class="container section-title" data-aos="fade-up">
+            <h2>Edit Time Slot</h2>
+            <p>Change the date, start and end times, time zone, or capacity of this time slot for &ldquo;{{ course.title }}&rdquo;. It is currently scheduled for {{ current_when }}.</p>
+        </div><!-- End Section Title -->
+
+        <div class="container" data-aos="fade-up">
+            {% if booked_count %}
+            <div class="alert alert-warning">
+                {{ booked_count }} student{{ booked_count|pluralize }} {{ booked_count|pluralize:"has,have" }} booked this time slot.
+                Their bookings stay attached to this slot — if you change the time, booked students will see the new time.
+            </div>
+            {% endif %}
+            <form method="post" action="{{ form_action }}">
+                {% csrf_token %}
+                {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+                {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors }}</div>{% endif %}
+                {{ form.capacity|as_crispy_field }}
+                {{ form.session_date|as_crispy_field }}
+                {{ form.start_time|as_crispy_field }}
+                {{ form.end_time|as_crispy_field }}
+                {{ form.slot_timezone|as_crispy_field }}
+                <button class="btn btn-primary" type="submit">Save Changes</button>
+                <a href="{% url 'teacher_course_bookings' %}" class="btn btn-link">Cancel</a>
+            </form>
+        </div>
+
+    </section><!-- slotform Section -->
+
+</main>
+
+{% endblock %}
