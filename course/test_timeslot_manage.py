@@ -6,7 +6,8 @@ are filled), the standalone date-range generate endpoint, and extending an
 existing slot's end time — owner-only, with overlap protection and bookings
 left intact.
 """
-from datetime import timedelta
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from django.test import TestCase
 from django.urls import reverse
@@ -175,6 +176,59 @@ class ManageTimeSlotTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Add Time Slots')
         self.assertContains(response, 'Repeat this session (optional)')
+
+    # --- Time zone field -----------------------------------------------------
+
+    def test_add_slot_with_selected_timezone_stores_correct_instant(self):
+        self.client.force_login(self.teacher)
+        taipei = ZoneInfo('Asia/Taipei')
+        day = (timezone.now() + timedelta(days=7)).astimezone(taipei).date()
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': f'{day.isoformat()}T10:00',
+             'end_time': f'{day.isoformat()}T11:00',
+             'slot_timezone': 'Asia/Taipei'})
+        self.assertEqual(response.status_code, 302)
+        slot = self.course.time_slots.get()
+        expected_start = datetime.combine(day, time(10, 0), tzinfo=taipei)
+        self.assertEqual(slot.start_time, expected_start)
+        self.assertEqual(slot.end_time, expected_start + timedelta(hours=1))
+        # The field governs the added slots only — the course keeps its zone.
+        self.course.refresh_from_db()
+        self.assertEqual(self.course.teacher_timezone, 'America/Chicago')
+
+    def test_series_respects_selected_timezone(self):
+        self.client.force_login(self.teacher)
+        taipei = ZoneInfo('Asia/Taipei')
+        day = (timezone.now() + timedelta(days=7)).astimezone(taipei).date()
+        response = self.client.post(
+            reverse('course:timeslot_add', args=[self.course.pk]),
+            {'capacity': 1,
+             'start_time': f'{day.isoformat()}T10:00',
+             'end_time': f'{day.isoformat()}T11:00',
+             'slot_timezone': 'Asia/Taipei',
+             'repeat_until': (day + timedelta(days=14)).isoformat(),
+             'repeat_days': [str(day.weekday())]})
+        self.assertEqual(response.status_code, 302)
+        slots = list(self.course.time_slots.order_by('start_time'))
+        self.assertEqual(len(slots), 3)
+        for i, slot in enumerate(slots):
+            expected = datetime.combine(
+                day + timedelta(days=7 * i), time(10, 0), tzinfo=taipei)
+            self.assertEqual(slot.start_time, expected)
+            self.assertEqual(slot.end_time, expected + timedelta(hours=1))
+
+    def test_merged_form_renders_timezone_field_and_repeat_section(self):
+        self.client.force_login(self.teacher)
+        response = self.client.get(
+            reverse('course:timeslot_add', args=[self.course.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="slot_timezone"')
+        self.assertContains(response, 'Time zone')
+        self.assertContains(response, 'Repeat this session (optional)')
+        self.assertContains(
+            response, 'Leave these empty to add just the one time slot above')
 
     # --- Generate slots across a date range --------------------------------
 

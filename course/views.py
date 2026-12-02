@@ -152,6 +152,7 @@ class CourseCreateView(LoginRequiredMixin, View):
         available_days=None,
         daily_start_time=None,
         daily_end_time=None,
+        tz_name=None,
     ):
         start_date = start_date or course.start_date
         end_date = end_date or course.end_date
@@ -207,7 +208,7 @@ class CourseCreateView(LoginRequiredMixin, View):
             return
         try:
             teacher_tz = ZoneInfo(
-                course.teacher_timezone
+                tz_name or course.teacher_timezone
             )
         except (
             ZoneInfoNotFoundError,
@@ -424,6 +425,7 @@ class TimeSlotCreateView(LoginRequiredMixin, CreateView):
                 available_days=repeat_days,
                 daily_start_time=start.time(),
                 daily_end_time=end.time(),
+                tz_name=form.cleaned_data.get('slot_timezone'),
             )
             created_count = course.time_slots.exclude(pk__in=existing_ids).count()
             if created_count:

@@ -4,6 +4,15 @@
 
 {% block content %}
 
+<style>
+/* Bootstrap's muted/help text (.text-muted, .form-text) uses its light-mode
+   secondary color, which is near-black on this theme's black background —
+   the same fix course_form.html already carries. The section intro <p> only
+   inherits the theme's dim grey, so brighten it to match. */
+#starter-section .form-text,#starter-section small.text-muted,#starter-section .text-muted{color:rgba(255,255,255,.88)!important;font-size:.95rem;line-height:1.45}
+#starter-section .section-title p{color:rgba(255,255,255,.88)}
+</style>
+
 <main class="main">
 
     <!-- Page Title -->
@@ -48,6 +57,7 @@
                 {{ form.capacity|as_crispy_field }}
                 {{ form.start_time|as_crispy_field }}
                 {{ form.end_time|as_crispy_field }}
+                {{ form.slot_timezone|as_crispy_field }}
                 <fieldset class="border rounded p-3 mb-3">
                     <legend class="float-none w-auto px-2 fs-6 fw-bold">Repeat this session (optional)</legend>
                     <p class="text-muted">Leave these empty to add just the one time slot above. Fill them in and this session is repeated on each chosen day, from the session date through the date below.</p>

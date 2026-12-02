@@ -1,10 +1,12 @@
 from datetime import time
-from zoneinfo import available_timezones
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from django import forms
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.forms import inlineformset_factory
+from django.utils import timezone as django_timezone
 
 from .models import Course, StudentGroup, TimeSlot, WEEKDAY_CHOICES
 
@@ -21,6 +23,12 @@ COMMON_TIMEZONE_CHOICES = [
     ("Australia/Sydney", "Sydney"),
 ]
 HOUR_CHOICES = [(f"{h:02d}:00", f"{h:02d}:00") for h in range(24)]
+
+def _zoneinfo_or_default(name):
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, TypeError, ValueError):
+        return ZoneInfo(settings.TIME_ZONE)
 
 class CourseForm(forms.ModelForm):
     available_days = forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=True,label='Teaching days')
@@ -139,10 +147,41 @@ class AddTimeSlotsForm(TimeSlotForm):
     into a series — the session is generated on each chosen weekday from the
     session date through the repeat-until date, filling the daily window
     (session start to session end) with slots of the course's session
-    length. Both repeat fields empty = just the single slot."""
+    length. Both repeat fields empty = just the single slot.
+
+    The datetime inputs carry no zone of their own: the entered start/end
+    are interpreted in the form's Time zone field (defaulting to the
+    course's teacher_timezone). The field governs only the slots being
+    added — it never changes the course's stored teacher_timezone."""
+    slot_timezone=forms.ChoiceField(choices=COMMON_TIMEZONE_CHOICES,required=False,label='Time zone',help_text='The start and end times are in this time zone. Students will see the session time converted to their local time.')
     repeat_until=forms.DateField(required=False,widget=forms.DateInput(attrs={'type':'date'}),label='Repeat until (optional)')
     repeat_days=forms.MultipleChoiceField(choices=WEEKDAY_CHOICES,widget=forms.CheckboxSelectMultiple,required=False,label='Repeat on these days (optional)')
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        if self.course and self.course.teacher_timezone:
+            tz_name=self.course.teacher_timezone
+            choices=list(self.fields['slot_timezone'].choices)
+            if tz_name not in {value for value,_label in choices}:
+                choices.append((tz_name,tz_name)); self.fields['slot_timezone'].choices=choices
+            self.fields['slot_timezone'].initial=tz_name
     def clean(self):
+        # Attach the chosen zone to the naive entered times BEFORE the
+        # parent validation (end-after-start, overlap, course date range)
+        # compares them against the stored, aware slots.
+        tz_name=self.cleaned_data.get('slot_timezone')
+        if not tz_name and self.course is not None:
+            tz_name=self.course.teacher_timezone
+        if tz_name:
+            self.cleaned_data['slot_timezone']=tz_name
+            tz=_zoneinfo_or_default(tz_name)
+            for field_name in ('start_time','end_time'):
+                value=self.cleaned_data.get(field_name)
+                if value is not None:
+                    # Field cleaning already attached the *current* zone to
+                    # the entered wall-clock time; keep the wall time and
+                    # re-attach the zone the teacher actually selected.
+                    wall=value.replace(tzinfo=None)
+                    self.cleaned_data[field_name]=django_timezone.make_aware(wall,tz)
         cleaned=super().clean(); start=cleaned.get('start_time'); end=cleaned.get('end_time'); until=cleaned.get('repeat_until'); days=cleaned.get('repeat_days')
         if until and not days:self.add_error('repeat_days','Choose at least one day to repeat on, or clear the "Repeat until" date to add a single time slot.')
         if days and not until:self.add_error('repeat_until','Set the date to repeat until, or clear the repeat days to add a single time slot.')
