@@ -210,6 +210,71 @@ def access_learning_materials(request):
 
 
 
+# --- Learning-material search helpers -------------------------------------
+# Stored Pinyin carries tone marks (e.g. "chuàngzào"), but students usually
+# type it without them ("chuangzao"). Search therefore also matches Pinyin
+# through a tone-insensitive pattern (each typed vowel also matches its
+# tone-marked forms, spaces optional), and against the BoPoMoFo (Zhuyin)
+# rendering of the Pinyin, so every associated word and expression is found
+# however the student types it.
+import re as _re
+import unicodedata as _unicodedata
+
+from .bopomofo import pinyin_to_zhuyin as _pinyin_to_zhuyin
+
+_PINYIN_CHAR_CLASSES = {
+    'a': '[aāáǎà]', 'e': '[eēéěè]', 'i': '[iīíǐì]', 'o': '[oōóǒò]',
+    'u': '[uūúǔùǖǘǚǜüv]', 'v': '[uūúǔùǖǘǚǜüv]',
+    'n': '[nńňǹ]', 'm': '[mḿ]',
+}
+
+
+def _plain_pinyin(text):
+    """'Chuàng zào' -> 'chuangzao': lowercase, no tone marks, no spaces."""
+    decomposed = _unicodedata.normalize('NFKD', text or '')
+    base = ''.join(c for c in decomposed if not _unicodedata.combining(c))
+    return _re.sub(r"[\s'’\-]", '', base.lower())
+
+
+def _pinyin_regex(query):
+    """Tone-insensitive regex for matching a typed Pinyin query against a
+    stored (tone-marked) Pinyin field, or None if the query is not Pinyin-like
+    (e.g. it is Chinese characters or pure punctuation)."""
+    skeleton = _plain_pinyin(_re.sub(r'\d', '', query or ''))
+    if not skeleton or not skeleton.isascii() or not skeleton.isalpha():
+        return None
+    parts = [_PINYIN_CHAR_CLASSES.get(c, _re.escape(c)) for c in skeleton]
+    return '(?i)' + r'\s*'.join(parts)
+
+
+def _zhuyin_key(text):
+    """BoPoMoFo string with spaces and tone marks removed, for matching."""
+    return _re.sub(r"[ˊˇˋ˙\s]", '', text or '')
+
+
+def _zhuyin_match_ids(base_qs, query, pinyin_fields):
+    """Ids in base_qs whose Pinyin, written in BoPoMoFo, contains the query.
+
+    BoPoMoFo is derived from Pinyin at display time (there is no database
+    column), so this runs in Python over the visible items only.
+    """
+    query_key = _zhuyin_key(query)
+    if not query_key or not any('\u3105' <= c <= '\u3129' for c in query_key):
+        return []
+    ids = []
+    fields = ['id'] + list(pinyin_fields)
+    for row in base_qs.values(*fields):
+        for field in pinyin_fields:
+            try:
+                rendered = _pinyin_to_zhuyin(row.get(field) or '')
+            except Exception:
+                continue
+            if query_key in _zhuyin_key(rendered):
+                ids.append(row['id'])
+                break
+    return ids
+
+
 @login_required(login_url='my_login')
 @subscription_required
 def learning_material_search(request):
@@ -218,45 +283,67 @@ def learning_material_search(request):
     sentences = Sentence.objects.none()
     idioms = Idiom.objects.none()
     if query:
-        vocabularies = Vocabulary.objects.filter(
+        visibility_q = (
+            Q(visibility='all') |
+            Q(
+                visibility='groups',
+                allowed_groups__students=request.user
+            )
+        )
+        # Tone-insensitive Pinyin matching: the pattern is None when the
+        # query is not Pinyin-like, in which case these terms match nothing.
+        pinyin_pattern = _pinyin_regex(query)
+        if pinyin_pattern:
+            vocab_plain_q = (
+                Q(pinyin__regex=pinyin_pattern) |
+                Q(example_pinyin__regex=pinyin_pattern)
+            )
+            sentence_plain_q = Q(pinyin__regex=pinyin_pattern)
+            idiom_plain_q = vocab_plain_q
+        else:
+            vocab_plain_q = sentence_plain_q = idiom_plain_q = Q(pk__in=[])
+
+        vocab_base = Vocabulary.objects.filter(visibility_q)
+        vocabularies = vocab_base.filter(
             Q(word__icontains=query) |
             Q(pinyin__icontains=query) |
+            Q(english_translation__icontains=query) |
             Q(meaning__icontains=query) |
             Q(example_sentence__icontains=query) |
-            Q(example_translation__icontains=query)
-        ).filter(
-            Q(visibility='all') |
-            Q(
-                visibility='groups',
-                allowed_groups__students=request.user
-            )
+            Q(example_pinyin__icontains=query) |
+            Q(example_translation__icontains=query) |
+            Q(category__category_name__icontains=query) |
+            Q(subcategory__icontains=query) |
+            vocab_plain_q |
+            Q(id__in=_zhuyin_match_ids(
+                vocab_base, query, ['pinyin', 'example_pinyin']))
         ).distinct().select_related('category')
 
-        sentences = Sentence.objects.filter(
+        sentence_base = Sentence.objects.filter(visibility_q)
+        sentences = sentence_base.filter(
             Q(text__icontains=query) |
             Q(pinyin__icontains=query) |
-            Q(translation__icontains=query)
-        ).filter(
-            Q(visibility='all') |
-            Q(
-                visibility='groups',
-                allowed_groups__students=request.user
-            )
+            Q(translation__icontains=query) |
+            Q(category__category_name__icontains=query) |
+            Q(subcategory__icontains=query) |
+            sentence_plain_q |
+            Q(id__in=_zhuyin_match_ids(sentence_base, query, ['pinyin']))
         ).distinct().select_related('category')
 
-
-        idioms = Idiom.objects.filter(
+        idiom_base = Idiom.objects.filter(visibility_q)
+        idioms = idiom_base.filter(
             Q(idiom__icontains=query) |
             Q(pinyin__icontains=query) |
+            Q(english_translation__icontains=query) |
             Q(meaning__icontains=query) |
             Q(example_sentence__icontains=query) |
-            Q(example_translation__icontains=query)
-        ).filter(
-            Q(visibility='all') |
-            Q(
-                visibility='groups',
-                allowed_groups__students=request.user
-            )
+            Q(example_pinyin__icontains=query) |
+            Q(example_translation__icontains=query) |
+            Q(category__category_name__icontains=query) |
+            Q(subcategory__icontains=query) |
+            idiom_plain_q |
+            Q(id__in=_zhuyin_match_ids(
+                idiom_base, query, ['pinyin', 'example_pinyin']))
         ).distinct().select_related('category')
 
     context = {
