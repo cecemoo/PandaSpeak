@@ -81,39 +81,6 @@
         {% endfor %}
       </div>
 
-      <!-- Sentences -->
-      <div class="mb-5">
-        <h4>Sentences</h4>
-        {% for item in sentences %}
-        <div class="card mb-3">
-          <div class="card-body text-dark">
-            <h5>
-              {{ item.text }}
-            </h5>
-            <p>
-              <strong>Pinyin:</strong>
-              {{ item.pinyin }}
-            </p>
-            <p>
-              <strong>Translation:</strong>
-              {{ item.translation }}
-            </p>
-            <p>
-              <strong>Category:</strong>
-              {{ item.category.category_name }}
-            </p>
-            <a href="{% url 'sentence_category_page' item.category.id %}?level=all&item={{ item.id }}"
-              class="btn btn-outline-success btn-sm">
-              View Sentence
-            </a>
-
-          </div>
-        </div>
-        {% empty %}
-        <p>No matching sentences.</p>
-        {% endfor %}
-      </div>
-
       <!-- Chinese Expressions -->
       <div class="mb-5">
         <h4>Chinese Expressions</h4>

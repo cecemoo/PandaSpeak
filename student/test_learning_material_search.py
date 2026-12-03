@@ -5,6 +5,13 @@ expressions for what a student searches. The search originally missed
 associated items when the student typed Pinyin without tone marks, typed a
 term that appears only in an item's English translation field, searched by
 category name, or typed BoPoMoFo. These tests pin the widened behaviour.
+
+Cece's clarified specification (2026-12-03): "Only show associated words
+and expressions. For example, if user types eat, it will display all
+materials associated with eat." Results are therefore Vocabulary words and
+Chinese Expressions only (no Sentence results), and association includes
+topic association: items sharing the directly matched item's topic set
+(its subcategory within its category) are shown too.
 """
 from decimal import Decimal
 
@@ -140,11 +147,14 @@ class LearningMaterialSearchTests(TestCase):
         self.assertIn(
             self.vocab, list(self.search('ziji')['vocabularies']))
 
-    def test_sentence_still_found(self):
-        self.assertIn(
-            self.sentence, list(self.search('weather')['sentences']))
-        self.assertIn(
-            self.sentence, list(self.search('jintiantianqi')['sentences']))
+    def test_sentences_are_not_a_result_type(self):
+        # Cece's clarified spec (2026-12-03): only associated words and
+        # expressions are shown. A sentence mentioning the term must no
+        # longer appear as its own result.
+        response = self.client.get(
+            reverse('learning_material_search'), {'q': 'weather'})
+        self.assertNotIn('sentences', response.context)
+        self.assertNotContains(response, self.sentence.text)
 
     def test_no_result_cap(self):
         ctx = self.search('zebra')
@@ -160,4 +170,79 @@ class LearningMaterialSearchTests(TestCase):
         ctx = self.search("''")
         self.assertEqual(list(ctx['vocabularies']), [])
         self.assertEqual(list(ctx['idioms']), [])
-        self.assertEqual(list(ctx['sentences']), [])
+
+
+class AssociatedSearchEatScenarioTests(TestCase):
+    """End-to-end check of Cece's example: typing "eat" displays all
+    materials associated with eat — and only those."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = _subscriber('eater@example.com')
+        vcat = VocabularyCategory.objects.create(
+            category_name='Food and Dining')
+        icat = IdiomCategory.objects.create(category_name='Food and Dining')
+        # (Category named so it cannot itself contain the substring
+        # "eat" — e.g. "Weather" would direct-match via category name.)
+        wcat = VocabularyCategory.objects.create(category_name='Nature')
+        scat = SentenceCategory.objects.create(category_name='Daily Life')
+        topic = 'Eating & Appetite'
+        # Direct match: "eat" appears in its English translation.
+        cls.eat = Vocabulary.objects.create(
+            word='吃', pinyin='chī', english_translation='to eat',
+            meaning='to consume food',
+            example_sentence='我吃米飯。', example_pinyin='Wǒ chī mǐfàn.',
+            example_translation='I consume rice.',
+            category=vcat, subcategory=topic)
+        # Topic set-mates: no "eat" text anywhere, same category +
+        # subcategory, so they can only appear via topic association.
+        cls.restaurant = Vocabulary.objects.create(
+            word='餐廳', pinyin='cāntīng', english_translation='restaurant',
+            meaning='a place where meals are served',
+            category=vcat, subcategory=topic)
+        cls.hungry = Vocabulary.objects.create(
+            word='餓', pinyin='è', english_translation='hungry',
+            meaning='feeling the need for food',
+            category=vcat, subcategory=topic)
+        cls.feast = Idiom.objects.create(
+            idiom='大快朵頤', pinyin='dà kuài duǒ yí',
+            english_translation='to feast heartily',
+            meaning='enjoying a hearty feast to the full',
+            category=icat, subcategory=topic)
+        # Same topic set but group-restricted: the searching student is
+        # not in the group, so topic association must not leak it.
+        cls.hidden_kitchen = Vocabulary.objects.create(
+            word='廚房', pinyin='chúfáng', english_translation='kitchen',
+            meaning='a room for cooking',
+            category=vcat, subcategory=topic, visibility='groups')
+        # Unrelated topic, no "eat" text: must stay out.
+        cls.rain = Vocabulary.objects.create(
+            word='下雨', pinyin='xià yǔ', english_translation='to rain',
+            meaning='water falling from clouds',
+            category=wcat, subcategory='Rain')
+        # A standalone sentence mentioning eating: no longer a result.
+        cls.sentence = Sentence.objects.create(
+            text='我喜歡吃飯。', pinyin='Wǒ xǐhuan chī fàn.',
+            translation='I like to eat rice.', category=scat)
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def test_eat_shows_all_and_only_associated_materials(self):
+        response = self.client.get(
+            reverse('learning_material_search'), {'q': 'eat'})
+        self.assertEqual(response.status_code, 200)
+        vocabularies = list(response.context['vocabularies'])
+        idioms = list(response.context['idioms'])
+        # Direct match and topic set-mates (words and expressions).
+        self.assertIn(self.eat, vocabularies)
+        self.assertIn(self.restaurant, vocabularies)
+        self.assertIn(self.hungry, vocabularies)
+        self.assertIn(self.feast, idioms)
+        # Only associated materials: unrelated topic stays out, the
+        # group-restricted set-mate stays hidden, and the sentence is
+        # not shown as a result anywhere on the page.
+        self.assertNotIn(self.rain, vocabularies)
+        self.assertNotIn(self.hidden_kitchen, vocabularies)
+        self.assertNotIn('sentences', response.context)
+        self.assertNotContains(response, self.sentence.text)

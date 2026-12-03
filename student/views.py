@@ -278,9 +278,27 @@ def _zhuyin_match_ids(base_qs, query, pinyin_fields):
 @login_required(login_url='my_login')
 @subscription_required
 def learning_material_search(request):
+    """Search showing ONLY the words and expressions associated with a term.
+
+    Cece's specification (2026-12-03): "Only show associated words and
+    expressions. For example, if user types eat, it will display all
+    materials associated with eat." An item is associated when:
+
+    - it matches the term directly (its characters, Pinyin — tone-marked,
+      plain or BoPoMoFo — English translation, meaning, example fields, or
+      its category/subcategory name), or
+    - it belongs to the same topic set as a directly matched item. The
+      topic set is the finest grouping on Vocabulary/Idiom: the item's
+      subcategory within its category. So 吃 (Food and Dining /
+      "Eating & Appetite") also surfaces set-mates like 餐廳 or 餓 even
+      though they contain no "eat" text.
+
+    Sentences are NOT a result type here any more, and nothing outside
+    those two association rules is shown. Visibility rules apply to both
+    direct and topic-associated results alike.
+    """
     query = request.GET.get('q', '').strip()
     vocabularies = Vocabulary.objects.none()
-    sentences = Sentence.objects.none()
     idioms = Idiom.objects.none()
     if query:
         visibility_q = (
@@ -294,18 +312,14 @@ def learning_material_search(request):
         # query is not Pinyin-like, in which case these terms match nothing.
         pinyin_pattern = _pinyin_regex(query)
         if pinyin_pattern:
-            vocab_plain_q = (
+            plain_q = (
                 Q(pinyin__regex=pinyin_pattern) |
                 Q(example_pinyin__regex=pinyin_pattern)
             )
-            sentence_plain_q = Q(pinyin__regex=pinyin_pattern)
-            idiom_plain_q = vocab_plain_q
         else:
-            vocab_plain_q = sentence_plain_q = idiom_plain_q = Q(pk__in=[])
+            plain_q = Q(pk__in=[])
 
-        vocab_base = Vocabulary.objects.filter(visibility_q)
-        vocabularies = vocab_base.filter(
-            Q(word__icontains=query) |
+        direct_q = (
             Q(pinyin__icontains=query) |
             Q(english_translation__icontains=query) |
             Q(meaning__icontains=query) |
@@ -314,42 +328,55 @@ def learning_material_search(request):
             Q(example_translation__icontains=query) |
             Q(category__category_name__icontains=query) |
             Q(subcategory__icontains=query) |
-            vocab_plain_q |
+            plain_q
+        )
+
+        vocab_base = Vocabulary.objects.filter(visibility_q)
+        direct_vocabularies = vocab_base.filter(
+            Q(word__icontains=query) |
+            direct_q |
             Q(id__in=_zhuyin_match_ids(
                 vocab_base, query, ['pinyin', 'example_pinyin']))
         ).distinct().select_related('category')
 
-        sentence_base = Sentence.objects.filter(visibility_q)
-        sentences = sentence_base.filter(
-            Q(text__icontains=query) |
-            Q(pinyin__icontains=query) |
-            Q(translation__icontains=query) |
-            Q(category__category_name__icontains=query) |
-            Q(subcategory__icontains=query) |
-            sentence_plain_q |
-            Q(id__in=_zhuyin_match_ids(sentence_base, query, ['pinyin']))
-        ).distinct().select_related('category')
-
         idiom_base = Idiom.objects.filter(visibility_q)
-        idioms = idiom_base.filter(
+        direct_idioms = idiom_base.filter(
             Q(idiom__icontains=query) |
-            Q(pinyin__icontains=query) |
-            Q(english_translation__icontains=query) |
-            Q(meaning__icontains=query) |
-            Q(example_sentence__icontains=query) |
-            Q(example_pinyin__icontains=query) |
-            Q(example_translation__icontains=query) |
-            Q(category__category_name__icontains=query) |
-            Q(subcategory__icontains=query) |
-            idiom_plain_q |
+            direct_q |
             Q(id__in=_zhuyin_match_ids(
                 idiom_base, query, ['pinyin', 'example_pinyin']))
+        ).distinct().select_related('category')
+
+        # Topic association: every topic set (category + subcategory) a
+        # directly matched item belongs to pulls in its visible set-mates,
+        # across both words and expressions. Items without a subcategory
+        # have no finer topic set and do not expand.
+        topic_keys = set()
+        for item in list(direct_vocabularies) + list(direct_idioms):
+            subcategory = (item.subcategory or '').strip()
+            if not subcategory or item.category_id is None:
+                continue
+            topic_keys.add((
+                item.category.category_name.strip().lower(),
+                subcategory.lower(),
+            ))
+        topic_q = Q(pk__in=[])
+        for category_name, subcategory in topic_keys:
+            topic_q |= Q(
+                category__category_name__iexact=category_name,
+                subcategory__iexact=subcategory,
+            )
+
+        vocabularies = vocab_base.filter(
+            Q(id__in=direct_vocabularies.values('id')) | topic_q
+        ).distinct().select_related('category')
+        idioms = idiom_base.filter(
+            Q(id__in=direct_idioms.values('id')) | topic_q
         ).distinct().select_related('category')
 
     context = {
         'query': query,
         'vocabularies': vocabularies,
-        'sentences': sentences,
         'idioms': idioms,
     }
     return render(
