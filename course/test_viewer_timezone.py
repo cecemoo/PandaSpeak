@@ -7,6 +7,7 @@ session value) — not in the course's teacher_timezone. Fallback order:
 detected zone, then (on course-scoped pages) the course's zone, then
 the project TIME_ZONE. Stored slot instants never change.
 """
+import json
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -245,3 +246,90 @@ class ViewerTimezoneDisplayTests(TestCase):
         self.client.force_login(self.teacher)
         response = self.client.get(reverse('teacher_course_bookings'))
         self.assertEqual(response.status_code, 200)
+
+
+class TimezoneSelfCorrectionTests(TestCase):
+    """The detected zone must follow the viewer when they travel: a
+    ``viewer_timezone`` cookie written in one city is replaced as soon
+    as the browser reports another zone, the fresh cookie outranks a
+    stale session value, and the set-timezone endpoint re-stamps the
+    cookie from the server side so the correction sticks."""
+
+    def setUp(self):
+        self.teacher = CustomUser.objects.create_user(
+            email='tess@example.com', password='<redacted>', first_name='Tess',
+            last_name='Teacher', is_teacher=True)
+        self.student = CustomUser.objects.create_user(
+            email='bob@example.com', password='<redacted>', first_name='Bob',
+            last_name='Chen')
+        self.course = Course.objects.create(
+            teacher=self.teacher, title='Private Chinese', description='d',
+            price=2000, duration_minutes=60, session_type='private',
+            teacher_timezone='America/Chicago')
+        today_chicago = timezone.now().astimezone(CHICAGO).date()
+        days_until_sunday = (6 - today_chicago.weekday()) % 7 + 14
+        sunday = today_chicago + timedelta(days=days_until_sunday)
+        self.slot_start = datetime.combine(sunday, time(19, 0), tzinfo=CHICAGO)
+        self.slot = TimeSlot.objects.create(
+            course=self.course, start_time=self.slot_start,
+            end_time=self.slot_start + timedelta(hours=1), capacity=1)
+
+    def test_get_viewer_timezone_prefers_changed_cookie_to_stale_session(self):
+        from django.test import RequestFactory
+
+        from .timezone_utils import get_viewer_timezone
+
+        request = RequestFactory().get('/')
+        # Cookie already corrected to the travel destination; the
+        # session still holds the zone from home.
+        request.COOKIES['viewer_timezone'] = 'Asia/Taipei'
+        request.session = {'student_timezone': 'America/Chicago'}
+        name, zone = get_viewer_timezone(request)
+        self.assertEqual(name, 'Asia/Taipei')
+        self.assertEqual(zone, TAIPEI)
+
+    def test_schedule_uses_changed_cookie_over_stale_session(self):
+        self.client.force_login(self.student)
+        session = self.client.session
+        session['student_timezone'] = 'America/Chicago'
+        session.save()
+        self.client.cookies['viewer_timezone'] = 'Asia/Taipei'
+        taipei_start = self.slot_start.astimezone(TAIPEI)
+        monday = taipei_start.date() - timedelta(
+            days=taipei_start.date().weekday())
+        response = self.client.get(
+            reverse('course:weekly_schedule', args=[self.course.pk]),
+            {'start': monday.isoformat()})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context['student_timezone'], 'Asia/Taipei')
+        self.assertContains(response, 'local time:</strong> Asia/Taipei')
+
+    def test_set_timezone_endpoint_sets_session_and_cookie(self):
+        self.client.force_login(self.student)
+        response = self.client.post(
+            reverse('course:set_student_timezone'),
+            data=json.dumps({'timezone': 'Asia/Taipei'}),
+            content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.client.session['student_timezone'], 'Asia/Taipei')
+        cookie = response.cookies['viewer_timezone']
+        self.assertEqual(cookie.value, 'Asia/Taipei')
+        self.assertEqual(cookie['path'], '/')
+        # And the stamped cookie is honoured on the next request.
+        response = self.client.get(
+            reverse('course:weekly_schedule', args=[self.course.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context['student_timezone'], 'Asia/Taipei')
+
+    def test_detector_snippet_ships_self_correction_logic(self):
+        # The base template (which every page extends) must carry the
+        # update-on-change detector: per-transition reload guard, and
+        # no trace of the old zone-keyed guard.
+        response = self.client.get(reverse('home'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'pandaspeak_tz_reload_guard')
+        self.assertContains(response, 'Intl.DateTimeFormat')
+        self.assertNotContains(response, 'pandaspeak_tz_reloaded')

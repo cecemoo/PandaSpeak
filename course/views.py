@@ -726,7 +726,16 @@ def set_student_timezone(request):
             status=400
         )
     request.session["student_timezone"] = timezone_name
-    return JsonResponse({"success": True, "timezone": timezone_name})
+    response = JsonResponse({"success": True, "timezone": timezone_name})
+    # Stamp the detected zone into the viewer_timezone cookie from the
+    # server side too, so a correction reported by the browser detector
+    # sticks even if the page's own cookie write was shadowed by a
+    # duplicate cookie or blocked — the server readers (middleware and
+    # timezone_utils) prefer this cookie over the session value.
+    response.set_cookie(
+        "viewer_timezone", timezone_name,
+        max_age=365 * 24 * 60 * 60, path="/", samesite="Lax")
+    return response
 
 
 

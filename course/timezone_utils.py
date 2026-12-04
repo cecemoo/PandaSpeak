@@ -3,8 +3,12 @@
 Detection: a script in the base template reads the browser's zone via
 ``Intl.DateTimeFormat().resolvedOptions().timeZone`` and stores it in a
 ``viewer_timezone`` cookie (and, through the set_student_timezone
-endpoint, in the session as ``student_timezone``). These helpers
-resolve, per request, the zone a page should render slot times in:
+endpoint, in the session as ``student_timezone``). The script re-checks
+on every page load and overwrites a stale cookie when the browser's
+current zone differs — and the endpoint re-stamps the cookie from the
+server side — so the detected zone follows the viewer when they
+travel. These helpers resolve, per request, the zone a page should
+render slot times in:
 
 1. the detected zone (cookie first, then session);
 2. for course-scoped pages, the course's ``teacher_timezone``;

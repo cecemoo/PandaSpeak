@@ -155,22 +155,48 @@
   /* Show times in the viewer's own time zone: detect the browser's zone,
      remember it in a cookie the server reads on every request (and in the
      session, via the set-timezone endpoint), then reload once when it
-     changed so this page re-renders in the viewer's zone. */
+     changed so this page re-renders in the viewer's zone.
+     The zone SELF-CORRECTS: this runs on every page load and compares the
+     cookie against the browser's CURRENT zone, so a cookie written in
+     another city (or by an earlier visit) is overwritten — and the page
+     reloaded once — as soon as the browser reports a different zone. The
+     reload is guarded per transition (stale zone -> detected zone): if a
+     cookie write does not stick, the same transition never reloads twice
+     in one tab session, so there is no reload loop; the guard clears as
+     soon as the cookie matches again, so the next trip re-corrects the
+     same way. Storage access is wrapped so a browser that blocks
+     sessionStorage can never stop the cookie update or the reload. */
   document.addEventListener('DOMContentLoaded',function(){
-    var detectedTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+    var detectedTimezone=null;
+    try{detectedTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone;}catch(e){}
     if(!detectedTimezone)return;
+    function storeGet(key){try{return sessionStorage.getItem(key);}catch(e){return null;}}
+    function storeSet(key,value){try{sessionStorage.setItem(key,value);}catch(e){}}
+    function storeRemove(key){try{sessionStorage.removeItem(key);}catch(e){}}
     var cookieMatch=document.cookie.match(/(?:^|; )viewer_timezone=([^;]*)/);
-    var cookieTimezone=cookieMatch?decodeURIComponent(cookieMatch[1]):null;
-    if(cookieTimezone!==detectedTimezone){
+    var cookieTimezone=null;
+    if(cookieMatch){try{cookieTimezone=decodeURIComponent(cookieMatch[1]);}catch(e){cookieTimezone=null;}}
+    var changed=cookieTimezone!==detectedTimezone;
+    if(changed){
+      /* Overwrite the stale cookie. Written twice — once for the whole
+         site (path=/) and once without a path (the current directory) —
+         so a duplicate cookie left at a narrower path by an older
+         script is replaced too, not left shadowing the fresh value. */
       document.cookie='viewer_timezone='+encodeURIComponent(detectedTimezone)+'; path=/; max-age=31536000; SameSite=Lax';
+      document.cookie='viewer_timezone='+encodeURIComponent(detectedTimezone)+'; max-age=31536000; SameSite=Lax';
     }
-    if(sessionStorage.getItem('pandaspeak_timezone')!==detectedTimezone){
-      sessionStorage.setItem('pandaspeak_timezone',detectedTimezone);
+    if(changed||storeGet('pandaspeak_timezone')!==detectedTimezone){
+      storeSet('pandaspeak_timezone',detectedTimezone);
       fetch("{% url 'course:set_student_timezone' %}",{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':'{{ csrf_token }}'},body:JSON.stringify({timezone:detectedTimezone}),keepalive:true}).catch(function(){});
     }
-    if(cookieTimezone!==detectedTimezone&&sessionStorage.getItem('pandaspeak_tz_reloaded')!==detectedTimezone){
-      sessionStorage.setItem('pandaspeak_tz_reloaded',detectedTimezone);
-      location.reload();
+    if(changed){
+      var transition=(cookieTimezone||'')+'>'+detectedTimezone;
+      if(storeGet('pandaspeak_tz_reload_guard')!==transition){
+        storeSet('pandaspeak_tz_reload_guard',transition);
+        location.reload();
+      }
+    }else{
+      storeRemove('pandaspeak_tz_reload_guard');
     }
   });
   </script>
