@@ -33,6 +33,12 @@ from django.views.decorators.http import require_GET, require_POST
 from . import ai_teacher
 from .models import AITeacherClass
 
+def _is_privileged(user):
+    """Staff/superusers (the site's manager check) may see the recorded
+    generation error and preflight diagnostics; students never do."""
+    return bool(user.is_staff or user.is_superuser)
+
+
 STALE_GENERATION = timedelta(minutes=3)
 MAX_ATTEMPTS = 2
 TIMEOUT_ERROR_MESSAGE = (
@@ -181,6 +187,9 @@ def ai_teacher_page(request):
         start_generation(record)
         record.refresh_from_db()
     context['record'] = record
+    if record.status == 'error' and _is_privileged(request.user):
+        context['staff_error'] = record.error_message
+        context['staff_preflight'] = record.preflight_info
     context['items'] = record.snapshot.get('items', [])
     context['quiz'] = record.snapshot.get('quiz', [])
     context['video_url'] = (
@@ -205,6 +214,9 @@ def ai_teacher_status(request, pk):
         data['duration'] = record.duration_seconds
     if record.status == 'error':
         data['message'] = 'The teacher could not prepare this class. Please try again in a little while.'
+        if _is_privileged(request.user):
+            data['error_detail'] = record.error_message
+            data['preflight'] = record.preflight_info
     return JsonResponse(data)
 
 

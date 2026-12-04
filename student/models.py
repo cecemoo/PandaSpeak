@@ -490,6 +490,10 @@ class AITeacherClass(models.Model):
     duration_seconds = models.FloatField(null=True, blank=True)
     snapshot = models.JSONField(default=dict, blank=True)
     error_message = models.TextField(blank=True, default='')
+    # Environment preflight from the latest generation attempt
+    # (ffmpeg / CJK font / media dir / TTS backend checks). Staff-only
+    # diagnostics: shown to staff on the page, never to students.
+    preflight_info = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

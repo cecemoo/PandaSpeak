@@ -462,3 +462,109 @@ class AITeacherRecoveryTests(TestCase):
         self.assertEqual(record.status, 'generating')
         self.assertEqual(record.attempts, 1)  # reset to 0, then claimed
         self.assertEqual(len(_FakeThread.instances), 1)
+
+
+@override_settings(MEDIA_ROOT=MEDIA_TMP)
+class AITeacherDiagnosticsTests(TestCase):
+    """Staff-visible generation diagnostics (2026-12-04): the recorded
+    error + environment preflight are shown to staff/superusers only,
+    and every failed generation records WHAT in the environment is
+    broken (ffmpeg, CJK font, media dir, TTS)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.teacher = CustomUser.objects.create_user(
+            email='teacher4@example.com', password='<redacted>')
+        cls.user = _subscriber('learner4@example.com')
+        cls.staff = _subscriber('boss@example.com')
+        cls.staff.is_staff = True
+        cls.staff.is_superuser = True
+        cls.staff.save()
+        _seed_materials(cls.teacher)
+
+    def _errored_record(self):
+        self.client.force_login(self.user)
+        with mock.patch.object(ai_teacher_views, 'start_generation', lambda record: None):
+            self.client.get(reverse('ai_teacher'))
+        record = AITeacherClass.objects.get()
+        AITeacherClass.objects.filter(pk=record.pk).update(
+            status='error', attempts=2,
+            error_message='ffmpeg exploded || Preflight: ffmpeg: NOT FOUND on PATH',
+            preflight_info='ffmpeg: NOT FOUND on PATH\nfont: NONE FOUND')
+        record.refresh_from_db()
+        return record
+
+    def test_student_never_sees_recorded_error(self):
+        record = self._errored_record()
+        self.client.force_login(self.user)
+        response = self.client.get(reverse('ai_teacher'))
+        self.assertContains(response, 'could not prepare this class')
+        self.assertNotContains(response, 'NOT FOUND on PATH')
+        self.assertNotContains(response, 'Staff only')
+        status = self.client.get(reverse('ai_teacher_status', args=[record.pk]))
+        self.assertEqual(status.json()['status'], 'error')
+        self.assertNotIn('error_detail', status.json())
+        self.assertNotIn('preflight', status.json())
+
+    def test_staff_sees_recorded_error_and_preflight(self):
+        record = self._errored_record()
+        self.client.force_login(self.staff)
+        response = self.client.get(reverse('ai_teacher'))
+        self.assertContains(response, 'Staff only')
+        self.assertContains(response, 'ffmpeg: NOT FOUND on PATH')
+        status = self.client.get(reverse('ai_teacher_status', args=[record.pk]))
+        data = status.json()
+        self.assertEqual(data['status'], 'error')
+        self.assertIn('ffmpeg exploded', data['error_detail'])
+        self.assertIn('font: NONE FOUND', data['preflight'])
+
+    def test_preflight_report_covers_all_checks(self):
+        report = ai_teacher.preflight_report()
+        for label in ('ffmpeg:', 'ffprobe:', 'font:', 'media dir:', 'tts:'):
+            self.assertIn(label, report)
+
+    def test_preflight_is_recorded_on_failure(self):
+        record = AITeacherClass.objects.create(
+            cache_key='gen-preflight', class_date=TODAY, level='level1',
+            content_type='words', category_name='Food and Dining',
+            subcategory='Eating & Appetite',
+            topic_label='Food and Dining · Eating & Appetite',
+            snapshot={'items': [], 'quiz': [], 'narration': ['你好。']},
+            status='generating', attempts=1)
+        with mock.patch.object(ai_teacher, 'generate_video',
+                               side_effect=RuntimeError('ffmpeg exploded')):
+            ai_teacher.run_generation(record.pk, 1)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'error')
+        self.assertIn('ffmpeg exploded', record.error_message)
+        self.assertIn('Preflight:', record.error_message)
+        self.assertIn('ffmpeg:', record.error_message)
+        self.assertIn('ffmpeg:', record.preflight_info)
+        self.assertIn('font:', record.preflight_info)
+        self.assertIn('media dir:', record.preflight_info)
+
+    def test_font_search_finds_shipped_or_system_font(self):
+        # This sandbox has Noto CJK installed; the search must find a
+        # regular font and stand the regular in for bold if needed.
+        path = ai_teacher._find_font_path(False)
+        self.assertIsNotNone(path)
+        self.assertTrue(os.path.isfile(path))
+        self.assertEqual(ai_teacher._find_font(False), path)
+
+    def test_font_search_reports_searched_dirs_when_missing(self):
+        with mock.patch.object(ai_teacher, '_font_search_roots',
+                               return_value=['/nonexistent-font-dir']):
+            self.assertIsNone(ai_teacher._find_font_path(False))
+            with self.assertRaises(RuntimeError) as ctx:
+                ai_teacher._find_font(False)
+        self.assertIn('/nonexistent-font-dir', str(ctx.exception))
+
+    def test_font_bold_falls_back_to_regular(self):
+        tmpdir = tempfile.mkdtemp(prefix='ai-teacher-fonts-')
+        regular = os.path.join(tmpdir, 'NotoSansCJK-Regular.ttc')
+        with open(regular, 'wb') as fh:
+            fh.write(b'not-a-real-font')
+        with mock.patch.object(ai_teacher, '_font_search_roots',
+                               return_value=[tmpdir]):
+            self.assertEqual(ai_teacher._find_font_path(False), regular)
+            self.assertEqual(ai_teacher._find_font_path(True), regular)

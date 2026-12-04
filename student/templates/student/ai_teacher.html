@@ -116,6 +116,13 @@
             {% csrf_token %}
             <button type="submit" class="btn btn-success rounded-pill px-4">Try again</button>
           </form>
+          {% if staff_error or staff_preflight %}
+          <div class="ait-debug mt-4">
+            {% if staff_error %}<div><strong>Staff only — recorded error:</strong> {{ staff_error }}</div>{% endif %}
+            {% if staff_preflight %}<div class="mt-2" style="white-space:pre-line"><strong>Preflight:</strong>
+{{ staff_preflight }}</div>{% endif %}
+          </div>
+          {% endif %}
         </div>
 
         {% else %}
@@ -168,6 +175,7 @@
 .ait-option.wrong{background:#b91c1c!important;border-color:#ef4444}
 .ait-option:disabled{opacity:.85}
 .ait-score{font-size:1.15rem;font-weight:800;color:#fde68a}
+.ait-debug{font-size:.72rem;line-height:1.5;color:#94a3b8;text-align:left;word-break:break-word;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:10px 12px}
 </style>
 
 {% if record and record.status != 'ready' and record.status != 'error' %}

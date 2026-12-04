@@ -354,30 +354,78 @@ def build_snapshot(items, content_type, topic, on_date):
 # ---------------------------------------------------------------------------
 
 _FONT_DIRS = [
-    '/usr/share/fonts/opentype/noto',
-    '/usr/share/fonts/truetype/noto',
-    '/usr/share/fonts/truetype/wqy',
-    '/usr/share/fonts/opentype',
-    '/usr/share/fonts/truetype',
+    '/usr/share/fonts',
+    '/usr/local/share/fonts',
+    os.path.expanduser('~/.fonts'),
+    os.path.expanduser('~/.local/share/fonts'),
+]
+
+# Well-known CJK font file names, most preferred first.
+_FONT_PREFERRED = {
+    False: ['NotoSansCJK-Regular.ttc', 'NotoSansCJK-Regular.otf',
+            'NotoSerifCJK-Regular.ttc', 'NotoSerifCJK-Regular.otf'],
+    True: ['NotoSansCJK-Bold.ttc', 'NotoSansCJK-Bold.otf',
+           'NotoSerifCJK-Bold.ttc', 'NotoSerifCJK-Bold.otf'],
+}
+# Name fragments of other CJK-capable fonts (WenQuanYi, AR PL, Droid,
+# Source Han, per-language Noto) accepted when no NotoSansCJK exists.
+_FONT_GENERIC_PATTERNS = [
+    '*CJK*', '*cjk*', '*WenQuanYi*', '*wqy*', '*uming*', '*ukai*',
+    '*DroidSansFallback*', '*SourceHan*', '*NotoSansSC*', '*NotoSansTC*',
+    '*NotoSansHK*', '*NotoSansJP*', '*NotoSansKR*',
 ]
 
 
-def _find_font(bold=False):
+def _font_search_roots():
+    """Directories searched for a CJK font: the system font trees plus
+    the repo's static dirs (so a font shipped with the site would be
+    found too — none currently is)."""
+    roots = list(_FONT_DIRS)
+    roots.append(os.path.join(settings.BASE_DIR, 'static'))
+    for entry in getattr(settings, 'STATICFILES_DIRS', []) or []:
+        roots.append(entry[1] if isinstance(entry, (tuple, list)) else entry)
+    return [str(root) for root in roots]
+
+
+def _find_font_path(bold=False):
+    """Path of a usable CJK font, or None. Searches the preferred Noto
+    file names first, then any CJK-capable font under the search
+    roots; as a last resort the other weight stands in (a regular font
+    is better than no bold)."""
     import glob
-    patterns = (
-        ['NotoSansCJK-Bold.ttc', 'NotoSerifCJK-Bold.ttc'] if bold
-        else ['NotoSansCJK-Regular.ttc', 'NotoSerifCJK-Regular.ttc']
-    )
-    for directory in _FONT_DIRS:
-        for name in patterns:
-            path = os.path.join(directory, name)
-            if os.path.exists(path):
+    roots = _font_search_roots()
+    preferred = _FONT_PREFERRED[bold]
+    for root in roots:
+        for name in preferred:
+            path = os.path.join(root, name)
+            if os.path.isfile(path):
                 return path
-    for directory in _FONT_DIRS:
-        for path in sorted(glob.glob(os.path.join(directory, '*CJK*'))):
-            if ('Bold' in path) == bold:
-                return path
-    raise RuntimeError('No CJK font available for slide rendering')
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for name in preferred:
+            matches = sorted(glob.glob(os.path.join(root, '**', name), recursive=True))
+            if matches:
+                return matches[0]
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for pattern in _FONT_GENERIC_PATTERNS:
+            for path in sorted(glob.glob(os.path.join(root, '**', pattern), recursive=True)):
+                if os.path.isfile(path) and ('Bold' in os.path.basename(path)) == bold:
+                    return path
+    if bold:
+        return _find_font_path(False)
+    return None
+
+
+def _find_font(bold=False):
+    path = _find_font_path(bold)
+    if path is None:
+        raise RuntimeError(
+            'No CJK font available for slide rendering (searched: {})'.format(
+                ', '.join(_font_search_roots())))
+    return path
 
 
 def _font(size, bold=False):
@@ -629,7 +677,12 @@ def _openai_synthesize(lines, out_paths, deadline=None):
             json={'model': model, 'voice': 'coral', 'input': text,
                   'instructions': instructions, 'response_format': 'mp3'},
             timeout=OPENAI_TTS_LINE_TIMEOUT)
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            # Carry the API's real error (auth, quota, unknown model…)
+            # into the record instead of a bare status line.
+            detail = resp.content.decode('utf-8', 'replace').strip()[:300]
+            raise RuntimeError('OpenAI TTS HTTP {}: {}'.format(
+                resp.status_code, detail or resp.reason))
         with open(path, 'wb') as fh:
             fh.write(resp.content)
 
@@ -762,6 +815,60 @@ def generate_video(snapshot, level_label, type_label, out_path, deadline=None):
 
 
 # ---------------------------------------------------------------------------
+# Environment preflight (recorded with every generation so a failure
+# names the broken piece instead of a generic "could not prepare")
+# ---------------------------------------------------------------------------
+
+def preflight_report():
+    """One check per line: ffmpeg, ffprobe, CJK font, media dir, TTS
+    backends. Never raises — a failed check is recorded as text."""
+    lines = []
+
+    ffmpeg = shutil.which('ffmpeg')
+    if ffmpeg:
+        try:
+            proc = subprocess.run([ffmpeg, '-version'], capture_output=True,
+                                  text=True, timeout=10)
+            first = (proc.stdout or '').splitlines()
+            version = first[0].strip() if first else 'no version output'
+            lines.append('ffmpeg: {} ({})'.format(ffmpeg, version))
+        except Exception as exc:
+            lines.append('ffmpeg: {} found but -version failed: {}: {}'.format(
+                ffmpeg, type(exc).__name__, exc))
+    else:
+        lines.append('ffmpeg: NOT FOUND on PATH')
+
+    ffprobe = shutil.which('ffprobe')
+    lines.append('ffprobe: {}'.format(ffprobe or 'NOT FOUND on PATH'))
+
+    regular = _find_font_path(False)
+    bold = _find_font_path(True)
+    if regular:
+        lines.append('font: regular={} bold={}'.format(regular, bold or regular))
+    else:
+        lines.append('font: NONE FOUND (searched: {})'.format(
+            ', '.join(_font_search_roots())))
+
+    try:
+        directory = cache_dir()
+        fd, probe = tempfile.mkstemp(dir=directory, prefix='.preflight-')
+        os.close(fd)
+        os.remove(probe)
+        lines.append('media dir: {} exists and is writable'.format(directory))
+    except Exception as exc:
+        lines.append('media dir: FAILED: {}: {}'.format(type(exc).__name__, exc))
+
+    key_state = 'set' if os.environ.get('OPENAI_API_KEY') else 'NOT set'
+    try:
+        import edge_tts  # noqa: F401
+        edge_state = 'importable'
+    except Exception as exc:
+        edge_state = 'NOT importable: {}: {}'.format(type(exc).__name__, exc)
+    lines.append('tts: OPENAI_API_KEY={}; edge-tts={}'.format(key_state, edge_state))
+    return '\n'.join(lines)
+
+
+# ---------------------------------------------------------------------------
 # Background generation entry point
 # ---------------------------------------------------------------------------
 
@@ -808,6 +915,21 @@ def run_generation(record_id, attempt=None):
         return
     if attempt is None:
         attempt = record.attempts
+    # Environment preflight: recorded on the row before any real work,
+    # so when generation fails the staff-visible error names the
+    # broken piece (missing ffmpeg, no CJK font, unwritable media
+    # dir, unconfigured TTS) instead of a generic message.
+    try:
+        report = preflight_report()
+    except Exception as exc:  # preflight itself must never break generation
+        report = 'preflight failed: {}: {}'.format(type(exc).__name__, exc)
+    try:
+        AITeacherClass.objects.filter(
+            pk=record_id, status='generating', attempts=attempt,
+        ).update(preflight_info=report)
+    except Exception:
+        logger.exception(
+            'AI Teacher could not record preflight for record %s', record_id)
     deadline = time.monotonic() + GENERATION_DEADLINE_SECONDS
     try:
         snapshot = dict(record.snapshot)
@@ -829,9 +951,11 @@ def run_generation(record_id, attempt=None):
                 record_id, attempt)
     except Exception as exc:  # surfaced to the student as a friendly state
         logger.warning('AI Teacher generation failed for record %s: %s', record_id, exc)
+        one_line = ' | '.join(report.splitlines())
+        message = '{} || Preflight: {}'.format(str(exc)[:400], one_line[:700])
         try:
             _write_result(record_id, attempt, status='error',
-                          error_message=str(exc)[:500])
+                          error_message=message[:1200])
         except Exception:
             logger.exception(
                 'AI Teacher could not record the failure for record %s', record_id)
