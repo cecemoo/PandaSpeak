@@ -507,3 +507,70 @@ class AITeacherClass(models.Model):
 
     def __str__(self):
         return f'AI Teacher {self.class_date} {self.level}/{self.content_type}/{self.topic_label} [{self.status}]'
+
+
+class AITeacherCompletion(models.Model):
+    """A student finished a Panda Teacher video class.
+
+    Recorded by the class page (POST to the completion endpoint when
+    the video ends or the end-of-class quiz is fully answered). One row
+    per student and class — feeds the Weekly Adventure mission.
+    """
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='ai_teacher_completions')
+    class_record = models.ForeignKey(AITeacherClass, on_delete=models.CASCADE, related_name='completions')
+    completed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['student', 'class_record'], name='unique_student_ai_teacher_completion')]
+        ordering = ['-completed_at']
+
+    def __str__(self):
+        return f'{self.student} - completed {self.class_record}'
+
+
+class AITeacherLearnedItem(models.Model):
+    """One learning-material item a student marked as learned via the
+    Panda Teacher "I've got this" button (Cece, 2026-12-04).
+
+    Item selection for every future class excludes these, so a student
+    is never re-taught content they said they know. ``item_type``
+    matches AITeacherClass.content_type ('words' / 'sentences' /
+    'expressions') and ``item_id`` is the pk in the matching teacher
+    model (Vocabulary / Sentence / Idiom).
+    """
+    ITEM_TYPE_CHOICES = [
+        ('words', 'Word'),
+        ('sentences', 'Sentence'),
+        ('expressions', 'Expression'),
+    ]
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='ai_teacher_learned_items')
+    item_type = models.CharField(max_length=20, choices=ITEM_TYPE_CHOICES)
+    item_id = models.PositiveIntegerField()
+    learned_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['student', 'item_type', 'item_id'], name='unique_student_ai_teacher_learned_item')]
+        indexes = [models.Index(fields=['student', 'item_type'])]
+        ordering = ['-learned_at']
+
+    def __str__(self):
+        return f'{self.student} - learned {self.item_type} #{self.item_id}'
+
+
+class FamousSpotQuizCompletion(models.Model):
+    """A student finished the quiz at one Famous Spots & Food map stop.
+
+    The stop quizzes are answered in the browser; the page reports back
+    here once every question in a stop's quiz has been answered. One
+    row per student and stop — feeds the Weekly Adventure mission.
+    """
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='famous_spot_quiz_completions')
+    spot_slug = models.SlugField(max_length=100)
+    completed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['student', 'spot_slug'], name='unique_student_famous_spot_completion')]
+        ordering = ['-completed_at']
+
+    def __str__(self):
+        return f'{self.student} - Famous Spot quiz {self.spot_slug}'

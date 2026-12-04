@@ -155,8 +155,50 @@ def topic_options(user, level, content_type):
     return options
 
 
+def learned_item_ids(user, content_type):
+    """Pks of items of this type the student marked learned ("I've got
+    this"). Learned items are never taught to that student again."""
+    from .models import AITeacherLearnedItem
+    return set(AITeacherLearnedItem.objects.filter(
+        student=user, item_type=content_type).values_list('item_id', flat=True))
+
+
+def viewed_item_ids(user, content_type):
+    """Pks of items of this type taught in classes the student already
+    finished (the completion records' snapshots). Used to prefer fresh
+    items so the daily class does not re-serve yesterday's content."""
+    from .models import AITeacherCompletion
+    ids = set()
+    snapshots = AITeacherCompletion.objects.filter(
+        student=user, class_record__content_type=content_type,
+    ).values_list('class_record__snapshot', flat=True)
+    for snapshot in snapshots:
+        for item in (snapshot or {}).get('items', []):
+            if item.get('id') is not None:
+                ids.add(item['id'])
+    return ids
+
+
+def _daily_window(pool, needed, on_date):
+    """A stable daily rotation window of ``needed`` items from pool."""
+    if len(pool) <= needed:
+        return list(pool)
+    start = on_date.toordinal() % len(pool)
+    window = pool[start:start + needed]
+    if len(window) < needed:
+        window += pool[:needed - len(window)]
+    return window
+
+
 def select_items(user, level, content_type, category_id, subcategory, on_date):
-    """The class's items: a stable daily rotation through the topic."""
+    """The class's items: a stable daily rotation through the topic.
+
+    Per-student no-repeat rules (Cece, 2026-12-04): items the student
+    marked learned are excluded entirely; items already taught in a
+    class the student finished are used only when not enough unseen
+    items remain. Returns [] when every visible item in the topic is
+    learned, so the caller can say so instead of repeating content.
+    """
     model = TYPE_MODELS[content_type]
     qs = visible_queryset(user, model).filter(level__in=LEVEL_FILTER[level])
     if category_id:
@@ -165,14 +207,39 @@ def select_items(user, level, content_type, category_id, subcategory, on_date):
         qs = qs.filter(category_id__isnull=True)
     qs = qs.filter(subcategory=subcategory or '')
     items = list(qs.order_by('id').select_related('category'))
+    learned = learned_item_ids(user, content_type)
+    fresh = [item for item in items if item.pk not in learned]
+    if not fresh:
+        return []
     needed = PAGE_SIZE[content_type]
-    if len(items) <= needed:
-        return items
-    start = on_date.toordinal() % len(items)
-    window = items[start:start + needed]
-    if len(window) < needed:
-        window += items[:needed - len(window)]
-    return window
+    if len(fresh) <= needed:
+        return fresh
+    viewed = viewed_item_ids(user, content_type)
+    unviewed = [item for item in fresh if item.pk not in viewed]
+    if len(unviewed) >= needed:
+        return _daily_window(unviewed, needed, on_date)
+    if unviewed:
+        seen = [item for item in fresh if item.pk in viewed]
+        return unviewed + seen[:needed - len(unviewed)]
+    return _daily_window(fresh, needed, on_date)
+
+
+def topics_with_unlearned(user, level, content_type, topics):
+    """Filter topic_options entries to topics that still hold at least
+    one item this student has not marked learned."""
+    learned = learned_item_ids(user, content_type)
+    if not learned:
+        return topics
+    model = TYPE_MODELS[content_type]
+    rows = (
+        visible_queryset(user, model)
+        .filter(level__in=LEVEL_FILTER[level])
+        .exclude(pk__in=learned)
+        .values('category_id', 'subcategory')
+    )
+    available = {topic_key(row['category_id'], row['subcategory'] or '')
+                 for row in rows}
+    return [topic for topic in topics if topic['key'] in available]
 
 
 def default_selection(user, on_date):
@@ -186,7 +253,12 @@ def default_selection(user, on_date):
     type_order = [TYPE_VALUES[(ordinal + i) % len(TYPE_VALUES)] for i in range(len(TYPE_VALUES))]
     for level in level_order:
         for content_type in type_order:
-            topics = topic_options(user, level, content_type)
+            # Skip topics the student has fully learned: the default
+            # class moves on to another topic with new items instead
+            # of repeating content.
+            topics = topics_with_unlearned(
+                user, level, content_type,
+                topic_options(user, level, content_type))
             if topics:
                 return {
                     'level': level,

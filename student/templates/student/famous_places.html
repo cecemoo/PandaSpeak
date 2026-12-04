@@ -156,8 +156,25 @@
   document.querySelectorAll('.fp-pin,.fp-card').forEach(function(el){
     el.addEventListener('click', function(){ selectSpot(el.getAttribute('data-spot')); });
   });
+  function csrf(){
+    var m = document.cookie.match(/csrftoken=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
   document.querySelectorAll('.fp-quiz').forEach(function(quiz){
     var questions = quiz.querySelectorAll('.fp-q');
+    var reported = false;
+    function reportCompletion(){
+      // Every question answered: record the finished stop quiz on the
+      // server (idempotent per student and stop) for the Weekly
+      // Adventure "Explore a Famous Spot" mission.
+      if (reported) return;
+      reported = true;
+      fetch("{% url 'famous_places_complete' %}", {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+        body: JSON.stringify({slug: quiz.getAttribute('data-quiz')})
+      }).catch(function(){ reported = false; });
+    }
     function refreshScore(){
       var answered = 0, correct = 0;
       questions.forEach(function(q){
@@ -165,6 +182,7 @@
       });
       var box = quiz.querySelector('.fp-score');
       if (answered === questions.length) {
+        reportCompletion();
         box.style.display = '';
         box.textContent = correct === questions.length
           ? '🎉 Perfect! You got ' + correct + ' of ' + questions.length + '. You know ' + 'this place well!'

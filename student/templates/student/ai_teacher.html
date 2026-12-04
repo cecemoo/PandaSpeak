@@ -74,6 +74,10 @@
       <div class="ait-panel mb-4">
         <h3 class="ait-heading">{{ record.topic_label }} — {{ today|date:"F j, Y" }}</h3>
 
+        {% if just_learned %}
+        <p class="ait-learned-banner">✅ Marked as learned — those items won't repeat. Here's your next class with new items. 🎉</p>
+        {% endif %}
+
         {% if record.status == 'ready' %}
         <video id="ait-video" class="ait-video" controls playsinline preload="metadata"
                src="{{ video_url }}"></video>
@@ -108,6 +112,14 @@
         {{ quiz|json_script:"ait-quiz-data" }}
         {% endif %}
 
+        <div class="ait-learned">
+          <form method="post" action="{% url 'ai_teacher_mark_learned' record.pk %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-success rounded-pill px-4">✅ I've got this — don't repeat this content</button>
+          </form>
+          <p class="ait-note mt-2 mb-0">Marks every item in this class as learned, so your next classes teach new items instead.</p>
+        </div>
+
         {% elif record.status == 'error' %}
         <div class="text-center py-4">
           <p class="ait-big">😢 Panda Teacher could not prepare this class.</p>
@@ -138,6 +150,12 @@
         {% endif %}
       </div>
 
+      {% elif topic_exhausted %}
+      <div class="ait-panel text-center py-4">
+        {% if just_learned %}<p class="ait-learned-banner">✅ Marked as learned!</p>{% endif %}
+        <p class="ait-big">🎉 You've learned everything in this topic!</p>
+        <p class="ait-note">Every item here is marked as learned, so Panda Teacher won't repeat it. Pick another topic above to keep learning new things.</p>
+      </div>
       {% elif selection %}
       <div class="ait-panel text-center py-4">
         <p class="ait-big">No class is available for this choice yet.</p>
@@ -145,8 +163,13 @@
       </div>
       {% else %}
       <div class="ait-panel text-center py-4">
+        {% if all_learned %}
+        <p class="ait-big">🎉 You've learned everything available right now!</p>
+        <p class="ait-note">Every class item is marked as learned. New learning materials are on the way — please check back soon.</p>
+        {% else %}
         <p class="ait-big">No classes are available yet.</p>
         <p class="ait-note">New learning materials are on the way — please check back soon.</p>
+        {% endif %}
       </div>
       {% endif %}
     </div>
@@ -167,6 +190,8 @@
 .ait-item-english{font-weight:600}
 .ait-item-example{color:#d8e3ec;font-size:.9rem;margin-top:6px}
 .ait-quiz{margin-top:26px;border-top:1px solid rgba(255,255,255,.18);padding-top:6px}
+.ait-learned{margin-top:26px;border-top:1px solid rgba(255,255,255,.18);padding-top:20px;text-align:center}
+.ait-learned-banner{background:rgba(34,197,94,.18);border:1px solid rgba(34,197,94,.55);color:#bbf7d0;border-radius:12px;padding:10px 14px;font-weight:600}
 .ait-question{margin-bottom:20px}
 .ait-question p{font-weight:700;margin-bottom:8px}
 .ait-option{display:block;width:100%;text-align:left;margin-bottom:8px;padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff}
@@ -227,6 +252,32 @@
 </script>
 {% endif %}
 
+{% if record and record.status == 'ready' %}
+<script>
+(function () {
+  // Tell the server this student finished the class — the video ending
+  // or the last quiz answer both count. The endpoint is idempotent
+  // (one record per student and class); feeds the Weekly Adventure
+  // "Watch a Panda Teacher class" mission.
+  var pinged = false;
+  function csrf() {
+    var m = document.cookie.match(/csrftoken=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+  window.__aitMarkComplete = function () {
+    if (pinged) return;
+    pinged = true;
+    fetch("{% url 'ai_teacher_complete' record.pk %}", {
+      method: 'POST',
+      headers: {'X-CSRFToken': csrf(), 'X-Requested-With': 'XMLHttpRequest'}
+    }).catch(function () { pinged = false; });
+  };
+  var video = document.getElementById('ait-video');
+  if (video) video.addEventListener('ended', window.__aitMarkComplete);
+})();
+</script>
+{% endif %}
+
 {% if record and record.status == 'ready' and quiz %}
 <script>
 (function () {
@@ -259,6 +310,7 @@
         }
         answered += 1;
         if (answered === quizData.length) {
+          if (window.__aitMarkComplete) window.__aitMarkComplete();
           scoreLine.hidden = false;
           scoreLine.textContent = 'You scored ' + score + ' / ' + quizData.length + '. ' +
             (score === quizData.length ? 'Perfect — great job! 🎉' : 'Good try — watch the class again to catch the ones you missed!');

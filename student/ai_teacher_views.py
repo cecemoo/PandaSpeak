@@ -31,7 +31,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from . import ai_teacher
-from .models import AITeacherClass
+from .models import AITeacherClass, AITeacherCompletion, AITeacherLearnedItem
 
 def _is_privileged(user):
     """Privileged users may see the recorded generation error and
@@ -166,8 +166,14 @@ def ai_teacher_page(request):
         'today': today,
         'selection': selection,
         'record': None,
+        'just_learned': request.GET.get('learned') == '1',
     }
     if selection is None:
+        # No class can be built. When the student has marked items
+        # learned before, the honest reason is that everything
+        # available is already learned — the template says so.
+        context['all_learned'] = AITeacherLearnedItem.objects.filter(
+            student=request.user).exists()
         return render(request, 'student/ai_teacher.html', context)
 
     topic = selection['topic']
@@ -175,6 +181,11 @@ def ai_teacher_page(request):
         request.user, selection['level'], selection['content_type'],
         topic['category_id'], topic['subcategory'], today)
     if not items:
+        # The topic exists (it passed the topic_options size check)
+        # but every visible item in it is marked learned by this
+        # student: show the "learned everything in this topic" state
+        # instead of silently repeating content.
+        context['topic_exhausted'] = True
         return render(request, 'student/ai_teacher.html', context)
 
     cache_key = ai_teacher.make_cache_key(
@@ -247,6 +258,49 @@ def ai_teacher_retry(request, pk):
         start_generation(record)
     topic = ai_teacher.topic_key(record.category_id, record.subcategory)
     url = '{}?level={}&type={}&topic={}'.format(
+        reverse('ai_teacher'), record.level, record.content_type, topic)
+    return redirect(url)
+
+
+@login_required(login_url='my_login')
+@require_POST
+def ai_teacher_complete(request, pk):
+    """Record that this student finished a ready class.
+
+    The page pings here when the video ends or when the end-of-class
+    quiz has been fully answered. Idempotent: one completion row per
+    student and class, so repeat pings are harmless. Feeds the Weekly
+    Adventure "Watch a Panda Teacher class" mission.
+    """
+    record = get_object_or_404(AITeacherClass, pk=pk, status='ready')
+    _completion, created = AITeacherCompletion.objects.get_or_create(
+        student=request.user, class_record=record)
+    return JsonResponse({'ok': True, 'recorded': created})
+
+
+@login_required(login_url='my_login')
+@require_POST
+def ai_teacher_mark_learned(request, pk):
+    """The "I've got this — don't repeat this content" button.
+
+    Marks every item taught in this ready class as learned for this
+    student (idempotent) and records the class as completed — saying
+    "I've got this" is the strongest finish signal there is. Redirects
+    back to the same level / type / topic, where item selection now
+    excludes the learned items, so the student lands on their next
+    class with new content (or the "learned everything in this topic"
+    note when the topic is exhausted).
+    """
+    record = get_object_or_404(AITeacherClass, pk=pk, status='ready')
+    for item in (record.snapshot or {}).get('items', []):
+        if item.get('id') is not None:
+            AITeacherLearnedItem.objects.get_or_create(
+                student=request.user, item_type=record.content_type,
+                item_id=item['id'])
+    AITeacherCompletion.objects.get_or_create(
+        student=request.user, class_record=record)
+    topic = ai_teacher.topic_key(record.category_id, record.subcategory)
+    url = '{}?level={}&type={}&topic={}&learned=1'.format(
         reverse('ai_teacher'), record.level, record.content_type, topic)
     return redirect(url)
 

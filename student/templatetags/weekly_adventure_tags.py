@@ -1,11 +1,19 @@
 from datetime import timedelta
 
 from django import template
+from django.db.models import Q
 from django.utils import timezone
 
 from student.culture_views import CULTURE_PREVIEW_CARDS
 from student.history_lessons import HISTORY_CARDS
-from student.models import AIConversationUsage, CulturalInsightCompletion, HistoryLessonCompletion, LearnedItem, PersonalFlashcard, StudentTestSubmission
+from student.models import (
+    AIConversationUsage, AITeacherCompletion, BuddyInvitation, BuddyPair,
+    CulturalInsightCompletion, FamousSpotQuizCompletion,
+    HistoryLessonCompletion, LearnedItem, PersonalFlashcard,
+    StudentTestSubmission, StudyBuddyProfile, WeeklyStudentPoints,
+    WeeklyTeamPoints,
+)
+from student.study_buddy import current_iso_week, current_pair
 from teacher.bingo_models import BingoCard
 
 register = template.Library()
@@ -16,13 +24,38 @@ LEVEL2_HISTORY = {card['slug'] for card in HISTORY_CARDS if card.get('level') ==
 LEVEL3_HISTORY = {card['slug'] for card in HISTORY_CARDS if card.get('level') == 'level3'}
 
 
-@register.inclusion_tag('student/_weekly_adventure.html', takes_context=True)
-def weekly_adventure(context):
-    """Build weekly missions plus the student's permanent Panda Chest collection."""
+def _adventure_data(context):
+    """The shared Weekly Adventure payload (missions + Panda Chest
+    collection), built at most once per request even though the
+    dashboard renders it through two inclusion tags."""
     request = context.get('request')
     user = getattr(request, 'user', None)
     if not user or not user.is_authenticated:
         return {}
+    cached = getattr(request, '_weekly_adventure_data', None)
+    if cached is not None:
+        return cached
+    data = _build_adventure_data(user)
+    request._weekly_adventure_data = data
+    return data
+
+
+@register.inclusion_tag('student/_weekly_adventure.html', takes_context=True)
+def weekly_adventure(context):
+    """The Weekly Adventure missions card."""
+    return _adventure_data(context)
+
+
+@register.inclusion_tag('student/_weekly_collection.html', takes_context=True)
+def weekly_collection(context):
+    """The permanent Panda Chest collection panel, rendered as its own
+    block under the missions card so the dashboard's left column can
+    balance against the right-hand cards."""
+    return _adventure_data(context)
+
+
+def _build_adventure_data(user):
+    """Build weekly missions plus the student's permanent Panda Chest collection."""
 
     now = timezone.localtime()
     week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -35,6 +68,32 @@ def weekly_adventure(context):
     test_week = StudentTestSubmission.objects.filter(student=user, submitted_at__gte=week_start, submitted_at__lt=week_end).exists()
     culture_week = CulturalInsightCompletion.objects.filter(student=user, completed_at__gte=week_start, completed_at__lt=week_end).exists()
     history_week = HistoryLessonCompletion.objects.filter(student=user, completed_at__gte=week_start, completed_at__lt=week_end).exists()
+
+    # Missions for the recently added features (Dec 2026). Each is wired
+    # to a real recorded signal, never a page view:
+    # - Panda Teacher: a completion row recorded when the class video
+    #   ends or its quiz is fully answered.
+    # - Treasure Hunt: hunt points actually earned this ISO week, solo
+    #   (WeeklyStudentPoints) or with a buddy (WeeklyTeamPoints) — the
+    #   same rows that feed the Study Buddy weekly goal and rankings.
+    # - Famous Spots: a stop-quiz completion row reported by the map
+    #   page once every question in a stop's quiz is answered.
+    # - Study Buddy: the student opted in / refreshed their buddy
+    #   profile this week, sent an invitation this week, or gained a
+    #   buddy this week — all actions any subscriber can take alone.
+    teacher_week = AITeacherCompletion.objects.filter(student=user, completed_at__gte=week_start, completed_at__lt=week_end).exists()
+    spots_week = FamousSpotQuizCompletion.objects.filter(student=user, completed_at__gte=week_start, completed_at__lt=week_end).exists()
+    iso_year, iso_week = current_iso_week()
+    hunt_week = WeeklyStudentPoints.objects.filter(student=user, iso_year=iso_year, iso_week=iso_week, points__gt=0).exists()
+    if not hunt_week:
+        pair = current_pair(user)
+        if pair is not None:
+            hunt_week = WeeklyTeamPoints.objects.filter(pair=pair, iso_year=iso_year, iso_week=iso_week, points__gt=0).exists()
+    buddy_week = (
+        StudyBuddyProfile.objects.filter(student=user, opted_in=True, updated_at__gte=week_start, updated_at__lt=week_end).exists()
+        or BuddyInvitation.objects.filter(sender=user, created_at__gte=week_start, created_at__lt=week_end).exists()
+        or BuddyPair.objects.filter(Q(user_a=user) | Q(user_b=user), created_at__gte=week_start, created_at__lt=week_end).exists()
+    )
 
     all_culture = set(CulturalInsightCompletion.objects.filter(student=user).values_list('lesson_slug', flat=True))
     level2_count = len(all_culture & LEVEL2_CULTURE)
@@ -59,6 +118,10 @@ def weekly_adventure(context):
         {'icon':'🤖','label':'Practice an AI conversation','done':ai_week,'detail':'Done' if ai_week else '0 / 1'},
         {'icon':'🎯','label':'Complete a Bingo','done':bingo_done,'detail':'Done' if bingo_done else '0 / 1'},
         {'icon':'📋','label':'Complete a test','done':test_week,'detail':'Done' if test_week else '0 / 1'},
+        {'icon':'🎬','label':'Watch a Panda Teacher class','done':teacher_week,'detail':'Done' if teacher_week else 'Watch 1 video class'},
+        {'icon':'🧭','label':'Play Treasure Hunt','done':hunt_week,'detail':'Done' if hunt_week else 'Earn points in a hunt'},
+        {'icon':'🗺️','label':'Explore a Famous Spot','done':spots_week,'detail':'Done' if spots_week else 'Finish 1 stop quiz'},
+        {'icon':'🤝','label':'Find a Study Buddy','done':buddy_week,'detail':'Done' if buddy_week else 'Opt in or send an invitation'},
     ]
     learning_level = getattr(user, 'learning_level', 'level1') or 'level1'
     if learning_level in ('level2','level3'):
