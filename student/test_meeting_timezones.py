@@ -3,11 +3,14 @@
 Cece, Dec 4, 2026 (in Taipei): the meetings page showed her
 "Your time: Fri, Dec 4, 2026, 8:00 PM (America/Chicago)", and the
 manager list / dashboard strip paired times converted into the
-viewer's zone with the SCHEDULED zone's label. These tests pin the
-fixed behaviour: every surface formats the scheduled line in the
-scheduled zone and the "your time" line in the viewer's detected
-zone (the shared viewer_timezone cookie mechanism), and every
-meeting page carries the base template's timezone detector.
+viewer's zone with the SCHEDULED zone's label. The first fix showed
+two correctly labelled lines everywhere; Cece then asked for the
+scheduled-time line to be removed entirely — "Just show user's
+local time." These tests pin the current behaviour: every surface
+shows ONE time, the meeting start in the viewer's detected zone
+(the shared viewer_timezone cookie mechanism), the scheduled-zone
+rendering appears nowhere, and every meeting page carries the base
+template's timezone detector.
 """
 import uuid
 from datetime import datetime
@@ -23,8 +26,12 @@ from subscription.models import Subscription
 from .models import MeetingOptIn, VirtualMeeting
 
 # The trial meeting Cece scheduled: Sat Dec 5, 2026, 10:00 AM Taipei.
+# SCHEDULED_RENDERING is how the start reads in its scheduled zone —
+# after the Dec 4 change it must never be displayed as a second line;
+# it only legitimately appears when it IS the viewer's own zone
+# rendering (the Taipei-cookie case, where the two strings coincide).
 START = datetime(2026, 12, 5, 10, 0, tzinfo=ZoneInfo('Asia/Taipei'))
-SCHEDULED_LINE = 'Sat, Dec 5, 2026, 10:00 AM (Asia/Taipei)'
+SCHEDULED_RENDERING = 'Sat, Dec 5, 2026, 10:00 AM (Asia/Taipei)'
 TAIPEI_LINE = 'Sat, Dec 5, 2026, 10:00 AM (Asia/Taipei)'
 CHICAGO_LINE = 'Fri, Dec 4, 2026, 8:00 PM (America/Chicago)'
 NEW_YORK_LINE = 'Fri, Dec 4, 2026, 9:00 PM (America/New_York)'
@@ -79,15 +86,20 @@ class MeetingTimezoneTests(TestCase):
         # Until detection lands, the fallback is the project zone.
         self.assertContains(response, 'Your time: <strong>{}</strong>'
                             .format(CHICAGO_LINE))
+        self.assertNotContains(response, 'Scheduled time')
 
     def test_your_time_matches_a_taipei_cookie(self):
         self.client.force_login(self.student)
         self._set_zone('Asia/Taipei')
         response = self.client.get(self.home_url)
-        self.assertContains(response, 'Scheduled time: <strong>{}</strong>'
-                            .format(SCHEDULED_LINE))
         self.assertContains(response, 'Your time: <strong>{}</strong>'
                             .format(TAIPEI_LINE))
+        self.assertNotContains(response, 'Scheduled time')
+        # Only ONE time is shown: the start renders exactly once,
+        # in the viewer's zone (previously it appeared twice — the
+        # scheduled line plus the viewer line).
+        self.assertEqual(
+            response.content.decode().count(TAIPEI_LINE), 1)
 
     def test_your_time_converts_to_the_viewers_zone(self):
         self.client.force_login(self.student)
@@ -95,9 +107,10 @@ class MeetingTimezoneTests(TestCase):
         response = self.client.get(self.home_url)
         self.assertContains(response, 'Your time: <strong>{}</strong>'
                             .format(NEW_YORK_LINE))
-        # The scheduled line never moves.
-        self.assertContains(response, 'Scheduled time: <strong>{}</strong>'
-                            .format(SCHEDULED_LINE))
+        # No scheduled line, and the scheduled-zone rendering of the
+        # start appears nowhere on the page.
+        self.assertNotContains(response, 'Scheduled time')
+        self.assertNotContains(response, SCHEDULED_RENDERING)
 
     def test_teacher_on_meetings_page_gets_the_same_fix(self):
         # Cece's report: a teacher account in Taipei saw Chicago too.
@@ -106,6 +119,7 @@ class MeetingTimezoneTests(TestCase):
         response = self.client.get(self.home_url)
         self.assertContains(response, 'Your time: <strong>{}</strong>'
                             .format(TAIPEI_LINE))
+        self.assertNotContains(response, 'Scheduled time')
 
     # -- meeting room / waiting page ----------------------------------------
 
@@ -117,20 +131,22 @@ class MeetingTimezoneTests(TestCase):
             reverse('meeting_room', args=[self.meeting.pk]))
         self.assertContains(response, 'Your time: <strong>{}</strong>'
                             .format(TAIPEI_LINE))
+        self.assertNotContains(response, 'Scheduled time')
         self.assertContains(response, 'Intl.DateTimeFormat')
 
     # -- manager list + scheduling form --------------------------------------
 
-    def test_manager_list_labels_both_zones_correctly(self):
+    def test_manager_list_shows_only_the_viewer_time(self):
         self.client.force_login(self.manager)
         self._set_zone('America/Chicago')
         response = self.client.get(reverse('manager_meetings'))
-        # Scheduled line is the meeting's own zone wall time...
-        self.assertContains(response, 'Scheduled time: <strong>{}</strong>'
-                            .format(SCHEDULED_LINE))
-        # ...and the viewer's line is the conversion, in their zone.
+        # The single time shown is the conversion, in the viewer's zone.
         self.assertContains(response, 'Your time: <strong>{}</strong>'
                             .format(CHICAGO_LINE))
+        # No scheduled line, and the scheduled-zone rendering of the
+        # start appears nowhere on the page.
+        self.assertNotContains(response, 'Scheduled time')
+        self.assertNotContains(response, SCHEDULED_RENDERING)
         # The old bug: a Chicago-converted time labelled as Taipei.
         self.assertNotContains(response, '8:00 p.m. (Asia/Taipei)')
 
@@ -143,13 +159,14 @@ class MeetingTimezoneTests(TestCase):
 
     # -- dashboards -----------------------------------------------------------
 
-    def test_student_dashboard_strip_labels_both_zones(self):
+    def test_student_dashboard_strip_shows_only_the_viewer_time(self):
         self.client.force_login(self.student)
         self._set_zone('America/Chicago')
         response = self.client.get(reverse('student_dashboard'))
         self.assertContains(response, 'Virtual Meetings with Panda Teacher')
-        self.assertContains(response, SCHEDULED_LINE)
         self.assertContains(response, 'Your time: {}'.format(CHICAGO_LINE))
+        # The scheduled-zone rendering is not shown on the strip.
+        self.assertNotContains(response, SCHEDULED_RENDERING)
 
     def test_teacher_dashboard_card_shows_next_meeting_in_viewer_zone(self):
         self.client.force_login(self.teacher)
@@ -158,6 +175,9 @@ class MeetingTimezoneTests(TestCase):
         self.assertContains(response, 'Virtual Meetings')
         self.assertContains(response, 'Next meeting:')
         self.assertContains(response, 'Introduce yourself')
-        self.assertContains(response, SCHEDULED_LINE)
         self.assertContains(response, 'Your time: {}'.format(TAIPEI_LINE))
+        # Only ONE time is shown on the card: the start renders
+        # exactly once, in the viewer's zone.
+        self.assertEqual(
+            response.content.decode().count(TAIPEI_LINE), 1)
         self.assertContains(response, 'Intl.DateTimeFormat')

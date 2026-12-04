@@ -2,7 +2,6 @@
 <p class="mb-1" style="font-size:.92rem">
   {% if row.state == 'open' %}🔴 <strong>LIVE now:</strong>{% else %}🗓️ <strong>Next meeting:</strong>{% endif %}
   {{ row.meeting.topic }}<br>
-  🕒 {{ row.times.scheduled }}<br>
   🌍 Your time: {{ row.times.viewer }}
   {% if row.opted_in %}<br>✅ You're opted in{% endif %}
 </p>

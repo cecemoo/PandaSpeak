@@ -4,9 +4,9 @@ Shows the soonest live/upcoming meetings (with the viewer's opt-in
 state) under the student dashboard's top section. Renders nothing
 when no meeting is coming up, so the dashboard stays clean.
 
-Times come from ``student.meetings.meeting_times`` — the scheduled
-zone line and the viewer's own-zone line, each formatted in the zone
-it is labelled with (the shared viewer-timezone mechanism).
+Times come from ``student.meetings.meeting_times`` — only the
+viewer's own-zone line is displayed (the shared viewer-timezone
+mechanism); the scheduled-zone line is not shown (Cece, Dec 4, 2026).
 """
 from django import template
 from django.utils import timezone

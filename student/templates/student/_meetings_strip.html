@@ -5,8 +5,8 @@
   <div style="flex:1;min-width:220px">
     <h4>Virtual Meetings with Panda Teacher</h4>
     {% for row in rows %}
-    <p>{% if row.state == 'open' %}🔴 <strong>LIVE now:</strong>{% else %}🕒{% endif %}
-      {{ row.meeting.topic }} — {{ row.times.scheduled }}
+    <p>{% if row.state == 'open' %}🔴 <strong>LIVE now:</strong>{% else %}📅{% endif %}
+      {{ row.meeting.topic }}
       <br>🌍 Your time: {{ row.times.viewer }}
       {% if row.opted_in %}· ✅ you're opted in{% endif %}</p>
     {% endfor %}
