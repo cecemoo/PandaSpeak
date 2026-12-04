@@ -111,14 +111,22 @@
         {% elif record.status == 'error' %}
         <div class="text-center py-4">
           <p class="ait-big">😢 Panda Teacher could not prepare this class.</p>
-          <p class="ait-note">Please come back in a little while, or pick a different topic above.</p>
+          <p class="ait-note">Please try again, or pick a different topic above.</p>
+          <form method="post" action="{% url 'ai_teacher_retry' record.pk %}" class="mt-3">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-success rounded-pill px-4">Try again</button>
+          </form>
         </div>
 
         {% else %}
         <div class="text-center py-4" id="ait-preparing">
           <p class="ait-big">🐼 Your teacher is preparing the class…</p>
           <p class="ait-note">This takes about a minute the first time. The video will appear here automatically.</p>
-          <div class="spinner-border text-info" role="status"><span class="visually-hidden">Preparing…</span></div>
+          <div class="spinner-border text-info" role="status" id="ait-spinner"><span class="visually-hidden">Preparing…</span></div>
+          <div id="ait-poll-error" hidden>
+            <p class="ait-note mt-3">This is taking longer than usual — the preparing step may have been interrupted.</p>
+            <button type="button" class="btn btn-success rounded-pill px-4" onclick="window.location.reload()">Check again</button>
+          </div>
         </div>
         {% endif %}
       </div>
@@ -166,17 +174,45 @@
 <script>
 (function () {
   var statusUrl = "{{ status_url }}";
+  // Bounded polling: never spin forever. Give up after ~3 minutes in
+  // total, or after several failed checks in a row, and show the
+  // "taking longer than usual" state with a Check again button.
+  var deadline = Date.now() + 200000;
+  var failures = 0;
+  var MAX_FAILURES = 5;
+
+  function showStuck() {
+    var box = document.getElementById('ait-poll-error');
+    if (box) box.hidden = false;
+    var spinner = document.getElementById('ait-spinner');
+    if (spinner) spinner.style.display = 'none';
+  }
+
   function poll() {
+    if (Date.now() > deadline) { showStuck(); return; }
     fetch(statusUrl, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (!r.ok) throw new Error('status check failed: ' + r.status);
+        return r.json();
+      })
       .then(function (data) {
+        failures = 0;
         if (data.status === 'ready' || data.status === 'error') {
           window.location.reload();
+        } else if (Date.now() > deadline) {
+          showStuck();
         } else {
           setTimeout(poll, 3000);
         }
       })
-      .catch(function () { setTimeout(poll, 5000); });
+      .catch(function () {
+        failures += 1;
+        if (failures >= MAX_FAILURES || Date.now() > deadline) {
+          showStuck();
+        } else {
+          setTimeout(poll, 5000);
+        }
+      });
   }
   setTimeout(poll, 3000);
 })();

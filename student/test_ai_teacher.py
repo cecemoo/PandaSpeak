@@ -8,13 +8,16 @@ pipeline is exercised separately in a manual end-to-end run.
 """
 import os
 import tempfile
+import time
 from datetime import date, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from unittest import mock
 
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from account.models import CustomUser
 from course.models import StudentGroup
@@ -249,3 +252,213 @@ class AITeacherPageTests(TestCase):
         self.assertEqual(record.content_type, 'expressions')
         self.assertEqual(record.topic_label, 'Friendship · Friends')
         self.assertEqual(len(record.snapshot['items']), 4)
+
+
+def _write_fake_audio(lines, paths, deadline=None):
+    for path in paths:
+        with open(path, 'wb') as fh:
+            fh.write(b'fake-mp3')
+
+
+class AITeacherTimeoutTests(TestCase):
+    """Hard timeouts and backend fallback in the TTS layer (the
+    2026-12-04 stuck-on-'preparing' fix)."""
+
+    def test_run_with_timeout_returns_value(self):
+        self.assertEqual(ai_teacher._run_with_timeout(lambda: 42, 5, 'fast'), 42)
+
+    def test_run_with_timeout_raises_on_stall(self):
+        with self.assertRaises(TimeoutError):
+            ai_teacher._run_with_timeout(lambda: time.sleep(2), 0.2, 'slow')
+
+    def test_run_with_timeout_reraises_errors(self):
+        def boom():
+            raise ValueError('nope')
+        with self.assertRaises(ValueError):
+            ai_teacher._run_with_timeout(boom, 5, 'boom')
+
+    def test_edge_timeout_falls_back_to_openai(self):
+        # No API key -> edge-tts is primary; it times out (the stall
+        # that stuck Cece's class), so the OpenAI backend must be used.
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(ai_teacher, '_edge_synthesize_sync',
+                                  side_effect=TimeoutError('edge-tts stalled')), \
+                mock.patch.object(ai_teacher, '_openai_synthesize',
+                                  side_effect=_write_fake_audio):
+            paths = ai_teacher.synthesize_lines(['你好。'], MEDIA_TMP)
+        self.assertTrue(os.path.getsize(paths[0]) > 0)
+
+    def test_openai_timeout_falls_back_to_edge(self):
+        # Key configured -> OpenAI is primary; on its timeout the
+        # edge-tts backend must take over.
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-test'}), \
+                mock.patch.object(ai_teacher, '_openai_synthesize',
+                                  side_effect=TimeoutError('openai stalled')), \
+                mock.patch.object(ai_teacher, '_edge_synthesize_sync',
+                                  side_effect=_write_fake_audio):
+            paths = ai_teacher.synthesize_lines(['你好。'], MEDIA_TMP)
+        self.assertTrue(os.path.getsize(paths[0]) > 0)
+
+    def test_openai_is_primary_when_key_configured(self):
+        edge = mock.Mock(side_effect=AssertionError('edge must not run'))
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-test'}), \
+                mock.patch.object(ai_teacher, '_openai_synthesize',
+                                  side_effect=_write_fake_audio), \
+                mock.patch.object(ai_teacher, '_edge_synthesize_sync', edge):
+            ai_teacher.synthesize_lines(['你好。'], MEDIA_TMP)
+        edge.assert_not_called()
+
+    def test_all_backends_failing_raises(self):
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(ai_teacher, '_edge_synthesize_sync',
+                                  side_effect=TimeoutError('stalled')), \
+                mock.patch.object(ai_teacher, '_openai_synthesize',
+                                  side_effect=RuntimeError('no key')):
+            with self.assertRaises(RuntimeError) as ctx:
+                ai_teacher.synthesize_lines(['你好。'], MEDIA_TMP)
+        self.assertIn('All TTS backends failed', str(ctx.exception))
+
+
+@override_settings(MEDIA_ROOT=MEDIA_TMP)
+class AITeacherGenerationTests(TestCase):
+    """run_generation must record every failure on the row and never
+    let a stale attempt overwrite a newer one."""
+
+    def _record(self, cache_key, **overrides):
+        defaults = dict(
+            cache_key=cache_key, class_date=TODAY, level='level1',
+            content_type='words', category_name='Food and Dining',
+            subcategory='Eating & Appetite',
+            topic_label='Food and Dining · Eating & Appetite',
+            snapshot={'items': [], 'quiz': [], 'narration': ['你好。']},
+            status='generating', attempts=1)
+        defaults.update(overrides)
+        return AITeacherClass.objects.create(**defaults)
+
+    def test_exception_is_recorded_as_error(self):
+        record = self._record('gen-error')
+        with mock.patch.object(ai_teacher, 'generate_video',
+                               side_effect=RuntimeError('ffmpeg exploded')):
+            ai_teacher.run_generation(record.pk, 1)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'error')
+        self.assertIn('ffmpeg exploded', record.error_message)
+
+    def test_success_marks_ready(self):
+        record = self._record('gen-ready')
+        with mock.patch.object(ai_teacher, 'generate_video', return_value=60.0):
+            ai_teacher.run_generation(record.pk, 1)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'ready')
+        self.assertEqual(record.duration_seconds, 60.0)
+        self.assertEqual(record.video_path, 'ai_teacher/gen-ready.mp4')
+        self.assertEqual(record.error_message, '')
+
+    def test_stale_attempt_cannot_overwrite_newer_attempt(self):
+        record = self._record('gen-fenced', attempts=2)
+        with mock.patch.object(ai_teacher, 'generate_video', return_value=60.0):
+            ai_teacher.run_generation(record.pk, 1)  # attempt 1 is stale
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'generating')
+        self.assertEqual(record.attempts, 2)
+        self.assertEqual(record.video_path, '')
+
+    def test_missing_record_is_a_noop(self):
+        self.assertIsNone(ai_teacher.run_generation(999999, 1))
+
+
+class _FakeThread:
+    instances = []
+
+    def __init__(self, target=None, args=(), daemon=None):
+        self.target = target
+        self.args = args
+        _FakeThread.instances.append(self)
+
+    def start(self):
+        pass
+
+
+@override_settings(MEDIA_ROOT=MEDIA_TMP)
+class AITeacherRecoveryTests(TestCase):
+    """Stale 'generating' records: retried once via the status flow,
+    then surfaced as an error with a Try again button."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.teacher = CustomUser.objects.create_user(
+            email='teacher3@example.com', password='<redacted>')
+        cls.user = _subscriber('learner3@example.com')
+        _seed_materials(cls.teacher)
+
+    def setUp(self):
+        _FakeThread.instances = []
+        self.client.force_login(self.user)
+
+    def _make_record(self):
+        with mock.patch.object(ai_teacher_views, 'start_generation', lambda record: None):
+            self.client.get(reverse('ai_teacher'))
+        return AITeacherClass.objects.get()
+
+    def _age(self, record, **fields):
+        fields.setdefault('updated_at', timezone.now() - timedelta(minutes=10))
+        AITeacherClass.objects.filter(pk=record.pk).update(**fields)
+        record.refresh_from_db()
+
+    def _fake_threading(self):
+        return mock.patch.object(
+            ai_teacher_views, 'threading',
+            SimpleNamespace(Thread=_FakeThread))
+
+    def test_fresh_generating_record_is_not_reclaimed(self):
+        record = self._make_record()
+        self._age(record, status='generating', attempts=1,
+                  updated_at=timezone.now())
+        with self._fake_threading():
+            response = self.client.get(reverse('ai_teacher_status', args=[record.pk]))
+        self.assertEqual(response.json()['status'], 'generating')
+        record.refresh_from_db()
+        self.assertEqual(record.attempts, 1)
+        self.assertEqual(_FakeThread.instances, [])
+
+    def test_stale_generating_retries_once_then_errors(self):
+        record = self._make_record()
+        self._age(record, status='generating', attempts=1)
+        # First stale check (via the status endpoint): one retry.
+        with self._fake_threading():
+            response = self.client.get(reverse('ai_teacher_status', args=[record.pk]))
+        self.assertEqual(response.json()['status'], 'generating')
+        record.refresh_from_db()
+        self.assertEqual(record.attempts, 2)
+        self.assertEqual(len(_FakeThread.instances), 1)
+        self.assertEqual(_FakeThread.instances[0].args, (record.pk, 2))
+
+        # The retry stalls too and goes stale: now it becomes an error.
+        self._age(record)
+        with self._fake_threading():
+            response = self.client.get(reverse('ai_teacher_status', args=[record.pk]))
+        self.assertEqual(response.json()['status'], 'error')
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'error')
+        self.assertIn('timed out', record.error_message)
+        self.assertEqual(len(_FakeThread.instances), 1)  # no third attempt
+
+        # The page shows the error state with a Try again button and
+        # does not silently start another attempt.
+        response = self.client.get(reverse('ai_teacher'))
+        self.assertContains(response, 'Try again')
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'error')
+        self.assertEqual(record.attempts, 2)
+
+    def test_try_again_resets_attempts_and_regenerates(self):
+        record = self._make_record()
+        self._age(record, status='error', attempts=2,
+                  error_message='Video generation timed out')
+        with self._fake_threading():
+            response = self.client.post(reverse('ai_teacher_retry', args=[record.pk]))
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'generating')
+        self.assertEqual(record.attempts, 1)  # reset to 0, then claimed
+        self.assertEqual(len(_FakeThread.instances), 1)

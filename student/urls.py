@@ -61,6 +61,7 @@ urlpatterns = [
     path('treasure-hunt/state/', treasure_hunt_views.treasure_hunt_state, name='treasure_hunt_state'),
     path('ai-teacher/', subscription_required(ai_teacher_views.ai_teacher_page), name='ai_teacher'),
     path('ai-teacher/status/<int:pk>/', subscription_required(ai_teacher_views.ai_teacher_status), name='ai_teacher_status'),
+    path('ai-teacher/retry/<int:pk>/', subscription_required(ai_teacher_views.ai_teacher_retry), name='ai_teacher_retry'),
     path('ai-teacher/video/<int:pk>.mp4', subscription_required(ai_teacher_views.ai_teacher_video), name='ai_teacher_video'),
     path('treasure-hunt/challenges/', treasure_hunt_views.treasure_hunt_challenges, name='treasure_hunt_challenges'),
     path('treasure-hunt/answer/', treasure_hunt_views.treasure_hunt_answer, name='treasure_hunt_answer'),

@@ -13,24 +13,39 @@ student who would see the same items reuses the same MP4.
 
 Video pipeline (mirrors the PandaSpeak history-video pattern): PIL
 slides (system CJK font — never generative image AI for Chinese text),
-Mandarin TTS sentence-by-sentence (edge-tts zh-TW-HsiaoChenNeural,
-falling back to the site's OpenAI TTS voice when configured), one
-segment per slide, concatenated with ffmpeg (libx264 crf 26, AAC,
--shortest, +faststart). Narration is paced to fill 55-65 seconds: the
-script targets ~190 chars/minute and a measured atempo correction pass
-brings the total into range.
+Mandarin TTS sentence-by-sentence, one segment per slide, concatenated
+with ffmpeg (libx264 crf 26, AAC, -shortest, +faststart). Narration is
+paced to fill 55-65 seconds: the script targets ~190 chars/minute and a
+measured atempo correction pass brings the total into range.
+
+TTS backend order: the site's OpenAI TTS is primary whenever
+OPENAI_API_KEY is configured (its presence in production is confirmed —
+AI Conversation uses it); edge-tts (zh-TW-HsiaoChenNeural) is the
+fallback, and the primary when no key is configured. EVERY backend call
+runs under hard timeouts: edge-tts gets a per-line asyncio timeout plus
+a thread-level overall timeout, because its websocket can stall
+indefinitely without raising (observed 2026-12-04: a class stuck on
+"preparing" forever). A whole generation also has an overall deadline,
+so no failure mode can leave a record in "generating" with a live
+thread that never finishes.
 """
 import asyncio
 import hashlib
 import io
+import logging
 import os
 import random
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 
 from django.conf import settings
 from django.db.models import Count, Q
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 from teacher.models import Idiom, Sentence, Vocabulary
 
@@ -62,6 +77,13 @@ TARGET_SECONDS = 60.0
 MIN_SECONDS = 55.0
 MAX_SECONDS = 65.0
 TTS_VOICE = 'zh-TW-HsiaoChenNeural'
+# Hard timeouts (seconds). edge-tts can stall forever without raising,
+# so its per-line timeout is backed by a thread-level overall timeout.
+EDGE_TTS_LINE_TIMEOUT = 30
+EDGE_TTS_TOTAL_TIMEOUT = 120
+OPENAI_TTS_LINE_TIMEOUT = 45
+# One whole generation (slides + TTS + ffmpeg) must finish within this.
+GENERATION_DEADLINE_SECONDS = 240
 
 _ORDINALS = ['一', '二', '三', '四', '五', '六']
 
@@ -544,11 +566,49 @@ async def _edge_synthesize(lines, out_paths):
     proxy = _proxy_from_env()
     for text, path in zip(lines, out_paths):
         comm = edge_tts.Communicate(
-            text, TTS_VOICE, proxy=proxy, connect_timeout=20, receive_timeout=40)
-        await comm.save(path)
+            text, TTS_VOICE, proxy=proxy, connect_timeout=15, receive_timeout=30)
+        # Per-line hard timeout: a stalled stream raises here instead of
+        # blocking the generation thread forever.
+        await asyncio.wait_for(comm.save(path), timeout=EDGE_TTS_LINE_TIMEOUT)
 
 
-def _openai_synthesize(lines, out_paths):
+def _run_with_timeout(func, timeout, label):
+    """Run ``func`` in a daemon thread and wait at most ``timeout``
+    seconds. Backstop for calls (like the edge-tts websocket) that can
+    stall indefinitely without raising and ignore cancellation: the
+    caller moves on, the stuck daemon thread is abandoned (it dies with
+    the worker and can never write to the class record — results are
+    fenced by attempt number in run_generation)."""
+    box = {}
+
+    def target():
+        try:
+            box['result'] = func()
+        except BaseException as exc:  # ferried back to the caller
+            box['error'] = exc
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        raise TimeoutError('{} did not finish within {}s'.format(label, timeout))
+    if 'error' in box:
+        raise box['error']
+    return box.get('result')
+
+
+def _edge_synthesize_sync(lines, out_paths, deadline=None):
+    _run_with_timeout(
+        lambda: asyncio.run(_edge_synthesize(lines, out_paths)),
+        EDGE_TTS_TOTAL_TIMEOUT, 'edge-tts')
+
+
+def _check_deadline(deadline):
+    if deadline is not None and time.monotonic() > deadline:
+        raise TimeoutError('TTS exceeded the overall generation deadline')
+
+
+def _openai_synthesize(lines, out_paths, deadline=None):
     import requests
     key = os.environ.get('OPENAI_API_KEY', '')
     if not key:
@@ -561,43 +621,52 @@ def _openai_synthesize(lines, out_paths):
         'Do not translate, paraphrase, add, omit, or explain any words.'
     )
     for text, path in zip(lines, out_paths):
+        _check_deadline(deadline)
         resp = requests.post(
             'https://api.openai.com/v1/audio/speech',
             headers={'Authorization': 'Bearer {}'.format(key),
                      'Content-Type': 'application/json'},
             json={'model': model, 'voice': 'coral', 'input': text,
                   'instructions': instructions, 'response_format': 'mp3'},
-            timeout=60)
+            timeout=OPENAI_TTS_LINE_TIMEOUT)
         resp.raise_for_status()
         with open(path, 'wb') as fh:
             fh.write(resp.content)
 
 
-def synthesize_lines(lines, workdir):
+def synthesize_lines(lines, workdir, deadline=None):
     """Narrate each line to line-XX.mp3; returns the file paths.
 
-    Primary backend: edge-tts (free, no key). Fallback: the site's
-    OpenAI TTS, when an API key is configured.
+    Backends, in order: OpenAI TTS first when OPENAI_API_KEY is
+    configured (confirmed present in production), edge-tts otherwise;
+    whichever is not primary is the fallback. Every backend runs under
+    hard timeouts, and a backend that fails or produces no audio falls
+    through to the next one — a hang can no longer block generation.
     """
     paths = [os.path.join(workdir, 'line-{:02d}.mp3'.format(i)) for i in range(len(lines))]
-    try:
-        asyncio.run(_edge_synthesize(lines, paths))
-        if all(os.path.exists(p) and os.path.getsize(p) > 0 for p in paths):
-            return paths
-        raise RuntimeError('edge-tts produced no audio')
-    except Exception:
-        if not os.environ.get('OPENAI_API_KEY'):
-            raise
-        _openai_synthesize(lines, paths)
-        return paths
+    if os.environ.get('OPENAI_API_KEY'):
+        backends = [('openai', _openai_synthesize), ('edge-tts', _edge_synthesize_sync)]
+    else:
+        backends = [('edge-tts', _edge_synthesize_sync), ('openai', _openai_synthesize)]
+    errors = []
+    for name, backend in backends:
+        try:
+            backend(lines, paths, deadline)
+            if all(os.path.exists(p) and os.path.getsize(p) > 0 for p in paths):
+                return paths
+            raise RuntimeError('{} produced no audio'.format(name))
+        except Exception as exc:
+            logger.warning('AI Teacher TTS backend %s failed: %s', name, exc)
+            errors.append('{}: {}'.format(name, exc))
+    raise RuntimeError('All TTS backends failed ({})'.format('; '.join(errors)))
 
 
 # ---------------------------------------------------------------------------
 # Assembly
 # ---------------------------------------------------------------------------
 
-def _run(cmd):
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+def _run(cmd, timeout=180):
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError('command failed: {}\n{}'.format(' '.join(cmd[:3]), proc.stderr[-800:]))
     return proc
@@ -609,10 +678,15 @@ def _duration(path):
     return float(proc.stdout.strip())
 
 
-def generate_video(snapshot, level_label, type_label, out_path):
-    """Render slides + narration into the final MP4. Returns duration."""
+def generate_video(snapshot, level_label, type_label, out_path, deadline=None):
+    """Render slides + narration into the final MP4. Returns duration.
+
+    ``deadline`` (a time.monotonic() value) is checked between steps so
+    a slow step can never stretch the whole generation without bound.
+    """
     if shutil.which('ffmpeg') is None or shutil.which('ffprobe') is None:
         raise RuntimeError('ffmpeg/ffprobe not available on the server')
+    _check_deadline(deadline)
     snapshot = dict(snapshot)
     snapshot['content_type'] = snapshot.get('content_type', '')
     lines = snapshot['narration']
@@ -629,7 +703,8 @@ def generate_video(snapshot, level_label, type_label, out_path):
                 fh.write(png)
             slide_paths.append(path)
 
-        audio_paths = synthesize_lines(lines, workdir)
+        audio_paths = synthesize_lines(lines, workdir, deadline=deadline)
+        _check_deadline(deadline)
         durations = [_duration(p) for p in audio_paths]
         pad = 0.35
         total = sum(durations) + pad * len(durations)
@@ -641,6 +716,7 @@ def generate_video(snapshot, level_label, type_label, out_path):
 
         segment_paths = []
         for idx, (slide, audio, dur) in enumerate(zip(slide_paths, audio_paths, durations)):
+            _check_deadline(deadline)
             seg = os.path.join(workdir, 'seg-{:02d}.mp4'.format(idx))
             seg_dur = dur / factor + pad
             audio_filter = 'atempo={:.3f},apad=whole_dur={:.3f}'.format(factor, seg_dur)
@@ -695,23 +771,67 @@ def cache_dir():
     return path
 
 
-def run_generation(record_id):
-    """Generate the video for an AITeacherClass row (background thread)."""
+def _write_result(record_id, attempt, **fields):
+    """Write a generation outcome ONLY if this attempt still owns the
+    record (status still 'generating' with the same attempt number).
+    A stale thread finishing late — e.g. an abandoned TTS call finally
+    returning after a retry took over — must never clobber the newer
+    attempt's state. Returns True when the write landed."""
     from .models import AITeacherClass
-    record = AITeacherClass.objects.get(pk=record_id)
+    fields['updated_at'] = timezone.now()
+    updated = (
+        AITeacherClass.objects
+        .filter(pk=record_id, status='generating', attempts=attempt)
+        .update(**fields)
+    )
+    return bool(updated)
+
+
+def run_generation(record_id, attempt=None):
+    """Generate the video for an AITeacherClass row (background thread).
+
+    Guarantees: every exception in the generation path is recorded on
+    the row (status='error' + error text), and the result is written
+    only while this attempt still owns the record — so no path can
+    leave a record sitting in 'generating' without a live, bounded
+    thread behind it (the view layer additionally reclaims records
+    whose thread died with the worker).
+    """
+    from .models import AITeacherClass
+    try:
+        record = AITeacherClass.objects.get(pk=record_id)
+    except AITeacherClass.DoesNotExist:
+        logger.warning('AI Teacher generation for missing record %s', record_id)
+        return
+    except Exception:
+        logger.exception('AI Teacher generation could not load record %s', record_id)
+        return
+    if attempt is None:
+        attempt = record.attempts
+    deadline = time.monotonic() + GENERATION_DEADLINE_SECONDS
     try:
         snapshot = dict(record.snapshot)
         snapshot['content_type'] = record.content_type
         level_label = dict(LEVELS).get(record.level, record.level)
         type_label = dict(CONTENT_TYPES).get(record.content_type, record.content_type)
         out_path = os.path.join(cache_dir(), '{}.mp4'.format(record.cache_key))
-        duration = generate_video(snapshot, level_label, type_label, out_path)
-        record.video_path = 'ai_teacher/{}.mp4'.format(record.cache_key)
-        record.duration_seconds = duration
-        record.status = 'ready'
-        record.error_message = ''
+        duration = generate_video(snapshot, level_label, type_label, out_path,
+                                  deadline=deadline)
+        written = _write_result(
+            record_id, attempt,
+            status='ready',
+            video_path='ai_teacher/{}.mp4'.format(record.cache_key),
+            duration_seconds=duration,
+            error_message='')
+        if not written:
+            logger.info(
+                'AI Teacher record %s attempt %s finished late; result discarded',
+                record_id, attempt)
     except Exception as exc:  # surfaced to the student as a friendly state
-        record.status = 'error'
-        record.error_message = str(exc)[:500]
-    record.save(update_fields=['video_path', 'duration_seconds', 'status',
-                               'error_message', 'updated_at'])
+        logger.warning('AI Teacher generation failed for record %s: %s', record_id, exc)
+        try:
+            _write_result(record_id, attempt, status='error',
+                          error_message=str(exc)[:500])
+        except Exception:
+            logger.exception(
+                'AI Teacher could not record the failure for record %s', record_id)

@@ -5,6 +5,16 @@ sentences / expressions) and a topic; with no choices it serves the
 system-generated class of the day. Generation happens in a background
 thread on first request — the page shows a "preparing" state and polls
 the status endpoint until the cached video is ready.
+
+Stuck-proofing (2026-12-04 fix): a record may never sit in
+'generating' forever. Generation itself is time-bounded (see
+ai_teacher.GENERATION_DEADLINE_SECONDS); if a record has nevertheless
+been 'generating' for over STALE_GENERATION (its thread died with a
+recycled worker, or was abandoned), the page AND status flows reclaim
+it and retry — at most MAX_ATTEMPTS automatic attempts in total. Past
+the cap the record becomes 'error' and the page shows the recorded
+state with a "Try again" button (which resets the attempt counter)
+instead of an endless spinner.
 """
 import os
 import threading
@@ -12,38 +22,67 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.db.models import Q
+from django.db.models import F, Q
 from django.db import IntegrityError
 from django.http import FileResponse, Http404, JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 
 from . import ai_teacher
 from .models import AITeacherClass
 
-STALE_GENERATION = timedelta(minutes=10)
+STALE_GENERATION = timedelta(minutes=3)
+MAX_ATTEMPTS = 2
+TIMEOUT_ERROR_MESSAGE = (
+    'Video generation timed out: the preparing step stalled and was '
+    'stopped after several minutes.'
+)
 
 
 def start_generation(record):
     """Claim the record and kick off background generation, unless a
-    fresh attempt is already running."""
+    fresh attempt is already running or the automatic-attempt cap has
+    been reached.
+
+    Also the stale-recovery path: a 'generating' record older than
+    STALE_GENERATION is orphaned (its thread is gone or abandoned), so
+    it is reclaimed for one more attempt — or, when the cap is already
+    reached, converted to 'error' so the student sees the failure state
+    and a Try again button instead of an endless spinner.
+    """
     now = timezone.now()
+    stale_cutoff = now - STALE_GENERATION
+    if record.status == 'generating' and record.updated_at <= stale_cutoff:
+        converted = (
+            AITeacherClass.objects
+            .filter(pk=record.pk, status='generating',
+                    attempts__gte=MAX_ATTEMPTS, updated_at__lte=stale_cutoff)
+            .update(status='error', error_message=TIMEOUT_ERROR_MESSAGE,
+                    updated_at=now)
+        )
+        if converted:
+            record.refresh_from_db()
+            return
     claimable = (
-        Q(status__in=['pending', 'error']) |
-        Q(status='generating', updated_at__lt=now - STALE_GENERATION)
+        Q(status='pending') |
+        Q(status='error', attempts__lt=MAX_ATTEMPTS) |
+        Q(status='generating', updated_at__lt=stale_cutoff,
+          attempts__lt=MAX_ATTEMPTS)
     )
     claimed = (
         AITeacherClass.objects
         .filter(pk=record.pk)
         .filter(claimable)
-        .update(status='generating', error_message='', updated_at=now)
+        .update(status='generating', error_message='', updated_at=now,
+                attempts=F('attempts') + 1)
     )
     if claimed:
-        record.status = 'generating'
+        record.refresh_from_db()
         threading.Thread(
-            target=ai_teacher.run_generation, args=(record.pk,), daemon=True,
+            target=ai_teacher.run_generation,
+            args=(record.pk, record.attempts), daemon=True,
         ).start()
 
 
@@ -154,6 +193,12 @@ def ai_teacher_page(request):
 @require_GET
 def ai_teacher_status(request, pk):
     record = get_object_or_404(AITeacherClass, pk=pk)
+    if record.status != 'ready':
+        # Polling drives recovery too: a stale 'generating' record is
+        # reclaimed/retried (or converted to 'error' past the attempt
+        # cap) here, not only on a full page load.
+        start_generation(record)
+        record.refresh_from_db()
     data = {'status': record.status}
     if record.status == 'ready':
         data['video_url'] = reverse('ai_teacher_video', args=[record.pk])
@@ -161,6 +206,23 @@ def ai_teacher_status(request, pk):
     if record.status == 'error':
         data['message'] = 'The teacher could not prepare this class. Please try again in a little while.'
     return JsonResponse(data)
+
+
+@login_required(login_url='my_login')
+@require_POST
+def ai_teacher_retry(request, pk):
+    """Manual "Try again": reset the attempt counter and regenerate."""
+    record = get_object_or_404(AITeacherClass, pk=pk)
+    if record.status != 'ready':
+        AITeacherClass.objects.filter(pk=record.pk).update(
+            status='pending', attempts=0, error_message='',
+            updated_at=timezone.now())
+        record.refresh_from_db()
+        start_generation(record)
+    topic = ai_teacher.topic_key(record.category_id, record.subcategory)
+    url = '{}?level={}&type={}&topic={}'.format(
+        reverse('ai_teacher'), record.level, record.content_type, topic)
+    return redirect(url)
 
 
 @login_required(login_url='my_login')

@@ -481,6 +481,11 @@ class AITeacherClass(models.Model):
     subcategory = models.CharField(max_length=100, blank=True, default='')
     topic_label = models.CharField(max_length=220, blank=True, default='')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    # Generation attempts for this record. Auto-retry is capped (see
+    # ai_teacher_views.MAX_ATTEMPTS); a manual "Try again" resets it.
+    # Also fences background threads: a thread may only write its
+    # result while the record still carries its attempt number.
+    attempts = models.PositiveSmallIntegerField(default=0)
     video_path = models.CharField(max_length=300, blank=True, default='')
     duration_seconds = models.FloatField(null=True, blank=True)
     snapshot = models.JSONField(default=dict, blank=True)
