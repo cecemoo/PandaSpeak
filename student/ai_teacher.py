@@ -84,6 +84,14 @@ EDGE_TTS_TOTAL_TIMEOUT = 120
 OPENAI_TTS_LINE_TIMEOUT = 45
 # One whole generation (slides + TTS + ffmpeg) must finish within this.
 GENERATION_DEADLINE_SECONDS = 240
+# Automatic generation attempts per record before the failure is
+# final (the view layer's claim/retry logic uses the same cap; a
+# manual "Try again" resets the counter). When the final attempt
+# fails, the full diagnostics are emailed to the support inbox once
+# per record — see notify_failure().
+MAX_GENERATION_ATTEMPTS = 2
+FAILURE_REPORT_RECIPIENT = 'pandaspeaksupport@gmail.com'
+FAILURE_REPORT_SUBJECT = '[PandaSpeak] AI Teacher generation failed'
 
 _ORDINALS = ['一', '二', '三', '四', '五', '六']
 
@@ -878,6 +886,110 @@ def cache_dir():
     return path
 
 
+def _failure_report_body(record):
+    """The complete, self-contained diagnostics email body for a
+    permanently failed class: everything needed to fix the root cause
+    without shelling into the server."""
+    snapshot = record.snapshot or {}
+    items = snapshot.get('items') or []
+    level_label = dict(LEVELS).get(record.level, record.level)
+    type_label = dict(CONTENT_TYPES).get(record.content_type,
+                                         record.content_type)
+    lines = [
+        'Panda AI Teacher video generation failed permanently '
+        '(automatic attempts exhausted).',
+        '',
+        'Class record: #{}'.format(record.pk),
+        'Cache key: {}'.format(record.cache_key),
+        'Date: {}'.format(record.class_date),
+        'Level: {} ({})'.format(level_label, record.level),
+        'Content type: {} ({})'.format(type_label, record.content_type),
+        'Topic: {}'.format(record.topic_label),
+        'Category: {} / Subcategory: {}'.format(
+            record.category_name, record.subcategory),
+        'Items in class: {}'.format(len(items)),
+        'Attempts: {}'.format(record.attempts),
+        'Created: {}'.format(record.created_at),
+        'Last updated: {}'.format(record.updated_at),
+        '',
+        'Recorded error (full):',
+        record.error_message or '(none recorded)',
+        '',
+        'Environment preflight (full):',
+        record.preflight_info or '(none recorded)',
+    ]
+    return '\n'.join(lines)
+
+
+def notify_failure(record_id):
+    """Email the failure diagnostics for a permanently failed class to
+    the support inbox — exactly once per record.
+
+    The send is claimed by atomically flipping
+    ``failure_report_sent_at`` from NULL, so concurrent generation
+    threads, page loads, status polls and manual retries can never
+    send it twice. If the email itself fails, the claim is released
+    (so a later final failure can retry) and the email failure is
+    recorded on the row's diagnostics. Never raises: a broken mail
+    step must not break the error-state flow.
+    """
+    from django.core.mail import send_mail
+
+    from .models import AITeacherClass
+    try:
+        claimed = (
+            AITeacherClass.objects
+            .filter(pk=record_id, status='error',
+                    failure_report_sent_at__isnull=True)
+            .update(failure_report_sent_at=timezone.now())
+        )
+        if not claimed:
+            return False
+        record = AITeacherClass.objects.get(pk=record_id)
+        try:
+            send_mail(
+                FAILURE_REPORT_SUBJECT,
+                _failure_report_body(record),
+                settings.DEFAULT_FROM_EMAIL,
+                [FAILURE_REPORT_RECIPIENT],
+                fail_silently=False,
+            )
+        except Exception as exc:
+            logger.exception(
+                'AI Teacher failure-report email failed for record %s',
+                record_id)
+            note = 'failure-report email: FAILED: {}: {}'.format(
+                type(exc).__name__, exc)
+            preflight = record.preflight_info or ''
+            if 'failure-report email: FAILED' not in preflight:
+                preflight = (preflight + '\n' + note) if preflight else note
+            try:
+                AITeacherClass.objects.filter(pk=record_id).update(
+                    failure_report_sent_at=None, preflight_info=preflight)
+            except Exception:
+                logger.exception(
+                    'AI Teacher could not record the email failure for '
+                    'record %s', record_id)
+            return False
+        logger.info(
+            'AI Teacher failure report emailed for record %s', record_id)
+        return True
+    except Exception:
+        logger.exception(
+            'AI Teacher failure report failed for record %s', record_id)
+        return False
+
+
+def notify_failure_async(record_id):
+    """Fire notify_failure() on a daemon thread (used from request
+    handlers, where an SMTP round-trip must not block the page). Uses
+    this module's own threading so view-layer thread patching in tests
+    is unaffected."""
+    threading.Thread(
+        target=notify_failure, args=(record_id,), daemon=True,
+    ).start()
+
+
 def _write_result(record_id, attempt, **fields):
     """Write a generation outcome ONLY if this attempt still owns the
     record (status still 'generating' with the same attempt number).
@@ -953,9 +1065,21 @@ def run_generation(record_id, attempt=None):
         logger.warning('AI Teacher generation failed for record %s: %s', record_id, exc)
         one_line = ' | '.join(report.splitlines())
         message = '{} || Preflight: {}'.format(str(exc)[:400], one_line[:700])
+        written = False
         try:
-            _write_result(record_id, attempt, status='error',
-                          error_message=message[:1200])
+            written = _write_result(record_id, attempt, status='error',
+                                    error_message=message[:1200])
         except Exception:
             logger.exception(
                 'AI Teacher could not record the failure for record %s', record_id)
+        if written and attempt >= MAX_GENERATION_ATTEMPTS:
+            # Final failure: route the full diagnostics to the support
+            # inbox (once per record). Already inside the generation
+            # thread, so this runs synchronously; notify_failure never
+            # raises and must not disturb the recorded error state.
+            try:
+                notify_failure(record_id)
+            except Exception:
+                logger.exception(
+                    'AI Teacher failure report failed for record %s',
+                    record_id)

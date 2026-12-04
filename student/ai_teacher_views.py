@@ -34,13 +34,17 @@ from . import ai_teacher
 from .models import AITeacherClass
 
 def _is_privileged(user):
-    """Staff/superusers (the site's manager check) may see the recorded
-    generation error and preflight diagnostics; students never do."""
-    return bool(user.is_staff or user.is_superuser)
+    """Privileged users may see the recorded generation error and
+    preflight diagnostics; students never do. The site's manager check
+    is staff/superuser (see account.views.admin_only); teachers are a
+    separate role in this codebase (the ``is_teacher`` flag, not
+    necessarily staff), so they are included explicitly."""
+    return bool(user.is_staff or user.is_superuser
+                or getattr(user, 'is_teacher', False))
 
 
 STALE_GENERATION = timedelta(minutes=3)
-MAX_ATTEMPTS = 2
+MAX_ATTEMPTS = ai_teacher.MAX_GENERATION_ATTEMPTS
 TIMEOUT_ERROR_MESSAGE = (
     'Video generation timed out: the preparing step stalled and was '
     'stopped after several minutes.'
@@ -60,6 +64,13 @@ def start_generation(record):
     """
     now = timezone.now()
     stale_cutoff = now - STALE_GENERATION
+    if record.status == 'error' and record.attempts >= MAX_ATTEMPTS:
+        # Already in its final failed state — possibly since before
+        # the failure-report email existed, or its send failed earlier.
+        # Make sure the diagnostics email has gone out; notify_failure
+        # claims the record's timestamp atomically, so this is a cheap
+        # no-op once the email has been sent.
+        ai_teacher.notify_failure_async(record.pk)
     if record.status == 'generating' and record.updated_at <= stale_cutoff:
         converted = (
             AITeacherClass.objects
@@ -70,6 +81,9 @@ def start_generation(record):
         )
         if converted:
             record.refresh_from_db()
+            # This conversion IS the final failure for the record:
+            # route the diagnostics to the support inbox.
+            ai_teacher.notify_failure_async(record.pk)
             return
     claimable = (
         Q(status='pending') |

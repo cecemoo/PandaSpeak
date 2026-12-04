@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from django.conf import settings
+from django.core import mail
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -480,6 +481,15 @@ class AITeacherDiagnosticsTests(TestCase):
         cls.staff.is_staff = True
         cls.staff.is_superuser = True
         cls.staff.save()
+        cls.staff_only = _subscriber('staffonly@example.com')
+        cls.staff_only.is_staff = True
+        cls.staff_only.save()
+        cls.super_only = _subscriber('superonly@example.com')
+        cls.super_only.is_superuser = True
+        cls.super_only.save()
+        cls.teacher_role = _subscriber('teacherrole@example.com')
+        cls.teacher_role.is_teacher = True
+        cls.teacher_role.save()
         _seed_materials(cls.teacher)
 
     def _errored_record(self):
@@ -517,6 +527,36 @@ class AITeacherDiagnosticsTests(TestCase):
         self.assertEqual(data['status'], 'error')
         self.assertIn('ffmpeg exploded', data['error_detail'])
         self.assertIn('font: NONE FOUND', data['preflight'])
+
+    def test_staff_only_user_sees_recorded_error(self):
+        # is_staff without is_superuser must still get the diagnostics.
+        record = self._errored_record()
+        self.client.force_login(self.staff_only)
+        response = self.client.get(reverse('ai_teacher'))
+        self.assertContains(response, 'Staff only')
+        self.assertContains(response, 'ffmpeg: NOT FOUND on PATH')
+        status = self.client.get(reverse('ai_teacher_status', args=[record.pk]))
+        self.assertIn('ffmpeg exploded', status.json()['error_detail'])
+        self.assertIn('font: NONE FOUND', status.json()['preflight'])
+
+    def test_superuser_only_user_sees_recorded_error(self):
+        # is_superuser without is_staff must still get the diagnostics.
+        self._errored_record()
+        self.client.force_login(self.super_only)
+        response = self.client.get(reverse('ai_teacher'))
+        self.assertContains(response, 'Staff only')
+        self.assertContains(response, 'ffmpeg: NOT FOUND on PATH')
+
+    def test_teacher_role_sees_recorded_error(self):
+        # Teachers are a separate role in this codebase (the
+        # is_teacher flag, not staff/superuser) and are privileged too.
+        record = self._errored_record()
+        self.client.force_login(self.teacher_role)
+        response = self.client.get(reverse('ai_teacher'))
+        self.assertContains(response, 'Staff only')
+        self.assertContains(response, 'ffmpeg: NOT FOUND on PATH')
+        status = self.client.get(reverse('ai_teacher_status', args=[record.pk]))
+        self.assertIn('ffmpeg exploded', status.json()['error_detail'])
 
     def test_preflight_report_covers_all_checks(self):
         report = ai_teacher.preflight_report()
@@ -568,3 +608,118 @@ class AITeacherDiagnosticsTests(TestCase):
                                return_value=[tmpdir]):
             self.assertEqual(ai_teacher._find_font_path(False), regular)
             self.assertEqual(ai_teacher._find_font_path(True), regular)
+
+
+@override_settings(MEDIA_ROOT=MEDIA_TMP)
+class AITeacherFailureReportTests(TestCase):
+    """When a class reaches its FINAL failed state, the full
+    diagnostics (recorded error + environment preflight) are emailed
+    to the support inbox — exactly once per record, however the final
+    state was reached, and a broken mail step never breaks the
+    error-state flow. (Django's test runner uses the locmem backend,
+    so sends land in django.core.mail.outbox.)"""
+
+    def _record(self, cache_key, **overrides):
+        defaults = dict(
+            cache_key=cache_key, class_date=TODAY, level='level1',
+            content_type='words', category_name='Food and Dining',
+            subcategory='Eating & Appetite',
+            topic_label='Food and Dining · Eating & Appetite',
+            snapshot={'items': [{'text': '吃'}, {'text': '餓'}],
+                      'quiz': [], 'narration': ['你好。']},
+            status='generating', attempts=2)
+        defaults.update(overrides)
+        return AITeacherClass.objects.create(**defaults)
+
+    def _fail_generation(self, record, attempt):
+        with mock.patch.object(ai_teacher, 'generate_video',
+                               side_effect=RuntimeError('ffmpeg exploded')):
+            ai_teacher.run_generation(record.pk, attempt)
+
+    def test_final_attempt_failure_emails_full_diagnostics(self):
+        record = self._record('report-final')
+        self._fail_generation(record, 2)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'error')
+        self.assertIsNotNone(record.failure_report_sent_at)
+        self.assertEqual(len(mail.outbox), 1)
+        email = mail.outbox[0]
+        self.assertEqual(email.subject,
+                         '[PandaSpeak] AI Teacher generation failed')
+        self.assertEqual(email.to, ['pandaspeaksupport@gmail.com'])
+        self.assertEqual(email.from_email, settings.DEFAULT_FROM_EMAIL)
+        # Class details.
+        self.assertIn('Food and Dining · Eating & Appetite', email.body)
+        self.assertIn('Level 1', email.body)
+        self.assertIn('Words', email.body)
+        self.assertIn('Items in class: 2', email.body)
+        # The FULL recorded error and the FULL preflight.
+        self.assertIn('ffmpeg exploded', email.body)
+        self.assertIn(record.error_message, email.body)
+        self.assertIn(record.preflight_info, email.body)
+        self.assertIn('ffmpeg:', email.body)
+        self.assertIn('font:', email.body)
+        self.assertIn('media dir:', email.body)
+        self.assertIn('tts:', email.body)
+
+    def test_first_attempt_failure_sends_no_email(self):
+        record = self._record('report-first', attempts=1)
+        self._fail_generation(record, 1)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'error')
+        self.assertIsNone(record.failure_report_sent_at)
+        self.assertEqual(mail.outbox, [])
+
+    def test_no_second_email_on_retries_or_later_loads(self):
+        record = self._record('report-once')
+        self._fail_generation(record, 2)
+        self.assertEqual(len(mail.outbox), 1)
+        # Direct re-entry (as from a later final failure after a
+        # manual Try again cycle): the claim is already taken.
+        self.assertFalse(ai_teacher.notify_failure(record.pk))
+        AITeacherClass.objects.filter(pk=record.pk).update(
+            status='error', attempts=2)
+        self.assertFalse(ai_teacher.notify_failure(record.pk))
+        # The view-layer hook for an already-final record also routes
+        # through the same claim and cannot re-send.
+        record.refresh_from_db()
+        ai_teacher_views.start_generation(record)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_email_failure_keeps_error_state_and_releases_claim(self):
+        record = self._record('report-smtp-down')
+        with mock.patch('django.core.mail.send_mail',
+                        side_effect=Exception('SMTP down')):
+            self._fail_generation(record, 2)
+        record.refresh_from_db()
+        # The error state itself is intact...
+        self.assertEqual(record.status, 'error')
+        self.assertIn('ffmpeg exploded', record.error_message)
+        # ...the claim was released so a later attempt can retry...
+        self.assertIsNone(record.failure_report_sent_at)
+        # ...and the email failure itself was recorded on the row.
+        self.assertIn('failure-report email: FAILED', record.preflight_info)
+        self.assertIn('SMTP down', record.preflight_info)
+        self.assertEqual(mail.outbox, [])
+        # Once mail works again, the report goes out.
+        self.assertTrue(ai_teacher.notify_failure(record.pk))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_stale_conversion_routes_to_failure_report(self):
+        record = self._record('report-stale')
+        AITeacherClass.objects.filter(pk=record.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=10))
+        record.refresh_from_db()
+        with mock.patch.object(ai_teacher, 'notify_failure_async') as notify:
+            ai_teacher_views.start_generation(record)
+        record.refresh_from_db()
+        self.assertEqual(record.status, 'error')
+        self.assertIn('timed out', record.error_message)
+        notify.assert_called_once_with(record.pk)
+
+    def test_already_final_record_routes_to_failure_report(self):
+        record = self._record('report-already-final', status='error',
+                              error_message='ffmpeg exploded')
+        with mock.patch.object(ai_teacher, 'notify_failure_async') as notify:
+            ai_teacher_views.start_generation(record)
+        notify.assert_called_once_with(record.pk)

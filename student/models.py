@@ -494,6 +494,11 @@ class AITeacherClass(models.Model):
     # (ffmpeg / CJK font / media dir / TTS backend checks). Staff-only
     # diagnostics: shown to staff on the page, never to students.
     preflight_info = models.TextField(blank=True, default='')
+    # When the one-per-record failure diagnostics email (full error +
+    # preflight to the support inbox) was sent. Set exactly once: the
+    # send is claimed by atomically flipping this from NULL, so page
+    # loads, status polls and manual retries can never re-send it.
+    failure_report_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
