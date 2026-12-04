@@ -6,7 +6,8 @@
     <h4>Virtual Meetings with Panda Teacher</h4>
     {% for row in rows %}
     <p>{% if row.state == 'open' %}🔴 <strong>LIVE now:</strong>{% else %}🕒{% endif %}
-      {{ row.meeting.topic }} — {{ row.meeting.starts_at|date:"D, M j, g:i a" }} ({{ row.meeting.timezone_name }})
+      {{ row.meeting.topic }} — {{ row.times.scheduled }}
+      <br>🌍 Your time: {{ row.times.viewer }}
       {% if row.opted_in %}· ✅ you're opted in{% endif %}</p>
     {% endfor %}
   </div>

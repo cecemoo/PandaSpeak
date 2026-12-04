@@ -24,7 +24,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from account.views import admin_only
-from course.timezone_utils import get_detected_timezone, get_viewer_timezone
+from course.timezone_utils import get_detected_timezone
 
 from . import meetings as meeting_helpers
 from .models import MeetingOptIn, VirtualMeeting
@@ -41,18 +41,9 @@ def _require_eligible(request):
 
 def _meeting_times(request, meeting):
     """The meeting's start in its scheduled zone and in the viewer's
-    own detected zone (the tutoring-slot display pattern)."""
-    viewer_name, _viewer_zone = get_viewer_timezone(request)
-    return {
-        'scheduled': '{} ({})'.format(
-            meeting_helpers.format_in_zone(
-                meeting.starts_at, meeting.timezone_name),
-            meeting.timezone_name),
-        'viewer': '{} ({})'.format(
-            meeting_helpers.format_in_zone(meeting.starts_at, viewer_name),
-            viewer_name),
-        'viewer_zone': viewer_name,
-    }
+    own detected zone (the tutoring-slot display pattern). Delegates
+    to the shared helper so every surface formats times identically."""
+    return meeting_helpers.meeting_times(request, meeting)
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +99,7 @@ def manager_meetings(request):
         rows.append({
             'meeting': meeting,
             'state': meeting.state(timezone.now()),
+            'times': _meeting_times(request, meeting),
             'participants': meeting_helpers.participants_for(meeting),
         })
     return render(request, 'student/manager_meetings.html', {

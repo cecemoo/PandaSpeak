@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from account.models import CustomUser, Notification
+from course.timezone_utils import get_viewer_timezone
 from subscription.models import Subscription
 
 from .models import MeetingOptIn, TeacherMeetingProfile, VirtualMeeting
@@ -80,6 +81,31 @@ def format_in_zone(dt, zone_name):
     except Exception:
         zone = timezone.get_current_timezone()
     return dt.astimezone(zone).strftime('%a, %b %-d, %Y, %-I:%M %p')
+
+
+def meeting_times(request, meeting):
+    """The meeting's start in its scheduled zone and in the viewer's
+    own zone, resolved through the site's shared viewer-timezone
+    mechanism (the ``viewer_timezone`` cookie / session detection in
+    course.timezone_utils — the same one the tutoring slots use).
+
+    Every surface that shows a meeting time must go through here so
+    the time and its zone label always agree: the scheduled line is
+    formatted IN the scheduled zone, and the "your time" line IN the
+    viewer's detected zone. (Rendering ``starts_at`` with Django's
+    ``|date`` filter instead converts it to the middleware-activated
+    zone while a template may still label it with the scheduled zone —
+    the mismatch behind the Dec 4, 2026 bug reports.)"""
+    viewer_name, _viewer_zone = get_viewer_timezone(request)
+    return {
+        'scheduled': '{} ({})'.format(
+            format_in_zone(meeting.starts_at, meeting.timezone_name),
+            meeting.timezone_name),
+        'viewer': '{} ({})'.format(
+            format_in_zone(meeting.starts_at, viewer_name),
+            viewer_name),
+        'viewer_zone': viewer_name,
+    }
 
 
 def notify_new_meeting(meeting):

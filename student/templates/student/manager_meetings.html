@@ -49,7 +49,8 @@
           <h4 class="mb-1">🐼 {{ row.meeting.topic }}</h4>
           <span class="mt-state {% if row.state == 'open' %}mt-state-open{% else %}mt-state-upcoming{% endif %}">{{ row.state }}</span>
         </div>
-        <p class="mt-muted mb-1">🕒 {{ row.meeting.starts_at|date:"D, M j, Y, g:i a" }} ({{ row.meeting.timezone_name }}) · {{ row.meeting.duration_minutes }} minutes · created by {{ row.meeting.created_by.email }}</p>
+        <p class="mt-muted mb-1">🕒 Scheduled time: <strong>{{ row.times.scheduled }}</strong> · {{ row.meeting.duration_minutes }} minutes · created by {{ row.meeting.created_by.email }}</p>
+        <p class="mt-muted mb-1">🌍 Your time: <strong>{{ row.times.viewer }}</strong></p>
         <p class="mt-muted mb-2">👥 Opted in: {{ row.participants|length }}</p>
         {% include 'student/_meeting_participants.html' with participants=row.participants %}
         {% if row.state != 'ended' %}
