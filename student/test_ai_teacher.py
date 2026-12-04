@@ -197,8 +197,9 @@ class AITeacherPageTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(reverse('student_dashboard'))
         content = response.content.decode()
-        self.assertIn('Panda AI Teacher', content)
-        self.assertLess(content.index('Panda AI Teacher'),
+        self.assertIn('Panda Teacher', content)
+        self.assertNotIn('Panda AI Teacher', content)
+        self.assertLess(content.index('Panda Teacher'),
                         content.index('Learning Materials'))
 
     def test_preparing_state_when_generation_pending(self):
