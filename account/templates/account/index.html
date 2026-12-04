@@ -401,6 +401,122 @@
 
   </section><!-- /Featured Programs Section -->
 
+  <!-- New Dashboard Features Section -->
+  <section id="new-features" class="students-life-block section">
+
+    <!-- Section Title -->
+    <div class="container section-title" data-aos="fade-up">
+      <h2>More Ways to Learn, Play &amp; Practice</h2>
+      <p>Your student dashboard keeps growing: video classes with Panda Teacher, games, a study buddy, and a fresh set of My Weekly Adventure missions every week. New here? Try the ⏱️ 60-Second Chinese Challenge — the panda button on this page, no account needed.</p>
+    </div><!-- End Section Title -->
+
+    <div class="container" data-aos="fade-up" data-aos-delay="100">
+      <div class="row g-4">
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="100">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-camera-video"></i>
+            </div>
+            <h4>Panda Teacher Video Classes</h4>
+            <p>Watch a one-minute video class with your panda teacher. Pick your level (1–3), choose Words, Sentences or Expressions and a topic — or take the class picked for you — then answer the quiz at the end. Know it already? Tap “I've got this” and your next class teaches new items instead.</p>
+            <a href="{% url 'ai_teacher' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="200">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-gem"></i>
+            </div>
+            <h4>Treasure Hunt Adventure</h4>
+            <p>Travel a board map to six famous places and solve four kinds of Chinese challenges at every stop — vocabulary, pronunciation, conversation, and idiom mysteries. Earn points, collect cultural treasures and clue characters, and open the Panda Treasure Chest.</p>
+            <a href="{% url 'treasure_hunt' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="300">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-people-fill"></i>
+            </div>
+            <h4>Study Buddy</h4>
+            <p>Learning is better together. Opt in and get matched with a study buddy at your level, exchange invitations, practice Chinese together with messages, share a weekly 1,000-point goal, team up in a Team Treasure Hunt, and climb the weekly team rankings.</p>
+            <a href="{% url 'study_buddy' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="100">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-geo-alt-fill"></i>
+            </div>
+            <h4>Famous Spots &amp; Food Map</h4>
+            <p>Travel a map of 20 famous places and foods, each with a real photo, place and food vocabulary with BoPoMoFo and Pinyin, and a short quiz at every stop.</p>
+            <a href="{% url 'famous_places' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="200">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-grid-3x3-gap-fill"></i>
+            </div>
+            <h4>Create Your Own Bingo</h4>
+            <p>Build your own Chinese Bingo game from the learning materials: choose the content type, level and topic, and PandaSpeak deals your personal card. Group Bingo games from your teacher are on the same page.</p>
+            <a href="{% url 'student_bingo_list' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="300">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-arrow-down-circle-fill"></i>
+            </div>
+            <h4>Word Drop</h4>
+            <p>A fast, falling-words game: read the Chinese word dropping down the screen and pick its meaning before it lands. Quick rounds, instant feedback, and a fun way to sharpen word recognition.</p>
+            <a href="{% url 'word_drop' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="100">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-headphones"></i>
+            </div>
+            <h4>Dialogue Listening</h4>
+            <p>Listen to everyday Chinese conversations, then answer questions to test your understanding. For Level II &amp; III students with Plus — and your first dialogue is free at Level II or III.</p>
+            <a href="{% url 'dialogue_categories' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="200">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-globe-asia-australia"></i>
+            </div>
+            <h4>Cultural Insights</h4>
+            <p>Go beyond words: traditions, everyday customs, etiquette, food, and communication styles behind the Chinese you are learning. Available at Level II &amp; III.</p>
+            <a href="{% url 'cultural_insights' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+        <div class="col-md-6 col-lg-4" data-aos="zoom-in" data-aos-delay="300">
+          <div class="student-activity-item h-100">
+            <div class="icon-box">
+              <i class="bi bi-bank"></i>
+            </div>
+            <h4>Chinese History</h4>
+            <p>Learn Chinese through the stories, people, and events that shaped the Chinese-speaking world — short narrated lessons with English subtitles. For Level II &amp; III students; the full section is included with Plus, with a preview lesson to try.</p>
+            <a href="{% url 'chinese_history' %}">Open on your dashboard <i class="bi bi-arrow-right"></i></a>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+  </section><!-- /New Dashboard Features Section -->
+
   <!-- Students Life Block Section -->
   <section id="students-life-block" class="students-life-block section">
 
