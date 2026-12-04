@@ -9,6 +9,7 @@ from . import challenge_views
 from . import word_drop_views
 from . import treasure_hunt_views
 from . import study_buddy_views
+from . import ai_teacher_views
 from . import dialogue_views
 from . import places_views
 from . import ai_conversation_views
@@ -58,6 +59,9 @@ urlpatterns = [
     path('chinese-challenge/question/', challenge_views.challenge_question, name='challenge_question'),
     path('treasure-hunt/', treasure_hunt_views.treasure_hunt, name='treasure_hunt'),
     path('treasure-hunt/state/', treasure_hunt_views.treasure_hunt_state, name='treasure_hunt_state'),
+    path('ai-teacher/', subscription_required(ai_teacher_views.ai_teacher_page), name='ai_teacher'),
+    path('ai-teacher/status/<int:pk>/', subscription_required(ai_teacher_views.ai_teacher_status), name='ai_teacher_status'),
+    path('ai-teacher/video/<int:pk>.mp4', subscription_required(ai_teacher_views.ai_teacher_video), name='ai_teacher_video'),
     path('treasure-hunt/challenges/', treasure_hunt_views.treasure_hunt_challenges, name='treasure_hunt_challenges'),
     path('treasure-hunt/answer/', treasure_hunt_views.treasure_hunt_answer, name='treasure_hunt_answer'),
     path('treasure-hunt/reset/', treasure_hunt_views.treasure_hunt_reset, name='treasure_hunt_reset'),

@@ -1,0 +1,717 @@
+"""Panda AI Teacher video classes.
+
+Cece's feature (2026-12-04): a panda AI teacher teaches a short
+(~1 minute) video class for each level. Students pick a level, a content
+type (words / sentences / expressions) and a topic; with no choices the
+system generates a default class for the day. Each video introduces a
+small set of items from the chosen topic and ends with a quiz segment;
+the same quiz is playable on the page under the video.
+
+Classes are generated once per (level, type, topic, date, visibility)
+combination and cached on disk + in the AITeacherClass model, so every
+student who would see the same items reuses the same MP4.
+
+Video pipeline (mirrors the PandaSpeak history-video pattern): PIL
+slides (system CJK font — never generative image AI for Chinese text),
+Mandarin TTS sentence-by-sentence (edge-tts zh-TW-HsiaoChenNeural,
+falling back to the site's OpenAI TTS voice when configured), one
+segment per slide, concatenated with ffmpeg (libx264 crf 26, AAC,
+-shortest, +faststart). Narration is paced to fill 55-65 seconds: the
+script targets ~190 chars/minute and a measured atempo correction pass
+brings the total into range.
+"""
+import asyncio
+import hashlib
+import io
+import os
+import random
+import shutil
+import subprocess
+import tempfile
+
+from django.conf import settings
+from django.db.models import Count, Q
+
+from teacher.models import Idiom, Sentence, Vocabulary
+
+from .bopomofo import pinyin_to_zhuyin
+
+LEVELS = [
+    ('level1', 'Level 1 · Beginner'),
+    ('level2', 'Level 2 · Intermediate'),
+    ('level3', 'Level 3 · Advanced'),
+]
+LEVEL_VALUES = [value for value, _label in LEVELS]
+# Same cumulative level semantics as the learning-material category
+# pages: a Level 2 class may draw on Level 1 + Level 2 + All-Level
+# items, and so on.
+LEVEL_FILTER = {
+    'level1': ['level1', 'all'],
+    'level2': ['level1', 'level2', 'all'],
+    'level3': ['level1', 'level2', 'level3', 'all'],
+}
+CONTENT_TYPES = [
+    ('words', 'Words'),
+    ('sentences', 'Sentences'),
+    ('expressions', 'Expressions'),
+]
+TYPE_VALUES = [value for value, _label in CONTENT_TYPES]
+TYPE_MODELS = {'words': Vocabulary, 'sentences': Sentence, 'expressions': Idiom}
+PAGE_SIZE = {'words': 4, 'sentences': 3, 'expressions': 4}
+TARGET_SECONDS = 60.0
+MIN_SECONDS = 55.0
+MAX_SECONDS = 65.0
+TTS_VOICE = 'zh-TW-HsiaoChenNeural'
+
+_ORDINALS = ['一', '二', '三', '四', '五', '六']
+
+
+# ---------------------------------------------------------------------------
+# Selection: topics, items, defaults
+# ---------------------------------------------------------------------------
+
+def visible_queryset(user, model):
+    """Items of ``model`` the student may see (same rule as search)."""
+    return model.objects.filter(
+        Q(visibility='all') |
+        Q(visibility='groups', allowed_groups__students=user)
+    ).distinct()
+
+
+def topic_key(category_id, subcategory):
+    return '{}::{}'.format(category_id or 0, subcategory or '')
+
+
+def parse_topic_key(key):
+    if not key or '::' not in key:
+        return None, ''
+    cid, subcategory = key.split('::', 1)
+    try:
+        category_id = int(cid) or None
+    except ValueError:
+        category_id = None
+    return category_id, subcategory
+
+
+def topic_options(user, level, content_type):
+    """Topics (category + subcategory sets) with enough visible items."""
+    model = TYPE_MODELS[content_type]
+    needed = PAGE_SIZE[content_type]
+    rows = (
+        visible_queryset(user, model)
+        .filter(level__in=LEVEL_FILTER[level])
+        .values('category_id', 'category__category_name', 'subcategory')
+        .annotate(n=Count('id'))
+        .order_by('category__category_name', 'subcategory')
+    )
+    options = []
+    for row in rows:
+        if row['n'] < needed:
+            continue
+        category_name = row['category__category_name'] or 'General'
+        subcategory = row['subcategory'] or ''
+        label = '{} · {}'.format(category_name, subcategory) if subcategory else category_name
+        options.append({
+            'key': topic_key(row['category_id'], subcategory),
+            'category_id': row['category_id'],
+            'category_name': category_name,
+            'subcategory': subcategory,
+            'label': label,
+            'count': row['n'],
+        })
+    return options
+
+
+def select_items(user, level, content_type, category_id, subcategory, on_date):
+    """The class's items: a stable daily rotation through the topic."""
+    model = TYPE_MODELS[content_type]
+    qs = visible_queryset(user, model).filter(level__in=LEVEL_FILTER[level])
+    if category_id:
+        qs = qs.filter(category_id=category_id)
+    else:
+        qs = qs.filter(category_id__isnull=True)
+    qs = qs.filter(subcategory=subcategory or '')
+    items = list(qs.order_by('id').select_related('category'))
+    needed = PAGE_SIZE[content_type]
+    if len(items) <= needed:
+        return items
+    start = on_date.toordinal() % len(items)
+    window = items[start:start + needed]
+    if len(window) < needed:
+        window += items[:needed - len(window)]
+    return window
+
+
+def default_selection(user, on_date):
+    """The system-generated class: the student's level, a content type
+    rotated by day, and a topic rotated by day. Returns a dict with
+    level/content_type/topic (a topic_options entry) or None when no
+    class can be built at any level."""
+    start_level = user.learning_level if getattr(user, 'learning_level', '') in LEVEL_VALUES else 'level1'
+    level_order = [start_level] + [lv for lv in LEVEL_VALUES if lv != start_level]
+    ordinal = on_date.toordinal()
+    type_order = [TYPE_VALUES[(ordinal + i) % len(TYPE_VALUES)] for i in range(len(TYPE_VALUES))]
+    for level in level_order:
+        for content_type in type_order:
+            topics = topic_options(user, level, content_type)
+            if topics:
+                return {
+                    'level': level,
+                    'content_type': content_type,
+                    'topic': topics[ordinal % len(topics)],
+                    'is_default': True,
+                }
+    return None
+
+
+def visibility_signature(user):
+    group_ids = sorted(user.groups_joined.values_list('id', flat=True))
+    if not group_ids:
+        return 'all'
+    return hashlib.sha256(','.join(str(g) for g in group_ids).encode()).hexdigest()[:16]
+
+
+def make_cache_key(user, on_date, level, content_type, topic, items):
+    item_part = ','.join(str(item.pk) for item in items)
+    raw = '|'.join([
+        on_date.isoformat(), level, content_type,
+        str(topic['category_id']), topic['subcategory'],
+        visibility_signature(user), item_part,
+    ])
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Snapshot: taught items, narration script, quiz
+# ---------------------------------------------------------------------------
+
+def _zhuyin(pinyin):
+    if not pinyin:
+        return ''
+    try:
+        return pinyin_to_zhuyin(pinyin)
+    except Exception:
+        return ''
+
+
+def _short_english(text, limit=90):
+    text = (text or '').strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(' ', 1)[0]
+    return (cut or text[:limit]).rstrip(' ,;') + '…'
+
+
+def item_snapshot(item, content_type):
+    if content_type == 'sentences':
+        return {
+            'id': item.pk,
+            'text': item.text,
+            'pinyin': item.pinyin or '',
+            'bopomofo': _zhuyin(item.pinyin or ''),
+            'english': _short_english(item.translation),
+            'meaning': '',
+            'example': '',
+            'example_pinyin': '',
+            'example_translation': '',
+        }
+    text = item.word if content_type == 'words' else item.idiom
+    return {
+        'id': item.pk,
+        'text': text,
+        'pinyin': item.pinyin or '',
+        'bopomofo': _zhuyin(item.pinyin or ''),
+        # Expressions are taught by their implied meaning, never a
+        # word-for-word rendering (Cece's translation rule, 2026-11-19):
+        # the meaning field carries the implication; english_translation
+        # is the short gloss shown alongside it.
+        'english': _short_english(item.english_translation or item.meaning),
+        'meaning': _short_english(item.meaning, 140),
+        'example': item.example_sentence or '',
+        'example_pinyin': item.example_pinyin or '',
+        'example_translation': _short_english(item.example_translation),
+    }
+
+
+def _seeded_rng(*parts):
+    digest = hashlib.sha256('|'.join(str(p) for p in parts).encode()).hexdigest()
+    return random.Random(int(digest[:12], 16))
+
+
+def _options_with_answer(rng, correct, pool):
+    options = []
+    for value in pool:
+        if value and value != correct and value not in options:
+            options.append(value)
+    options = options[:3]
+    if len(options) < 2:
+        return None
+    options.append(correct)
+    rng.shuffle(options)
+    return {'options': options, 'answer': options.index(correct)}
+
+
+def build_quiz(items, content_type, on_date):
+    """3-4 multiple-choice questions drawn only from the taught items."""
+    rng = _seeded_rng('quiz', on_date.isoformat(), *[i['id'] for i in items])
+    quiz = []
+    if not items:
+        return quiz
+    first = items[0]
+    built = _options_with_answer(
+        rng, first['english'], [i['english'] for i in items[1:]])
+    if built:
+        quiz.append(dict(
+            question='What does 「{}」 mean?'.format(first['text']), **built))
+    if len(items) > 1:
+        second = items[1]
+        built = _options_with_answer(
+            rng, second['text'], [i['text'] for i in items if i is not second])
+        if built:
+            quiz.append(dict(
+                question='Which one means “{}”?'.format(second['english']), **built))
+    if len(items) > 2:
+        third = items[2]
+        built = _options_with_answer(
+            rng, third['pinyin'], [i['pinyin'] for i in items if i is not third])
+        if built:
+            quiz.append(dict(
+                question='What is the correct Pinyin for 「{}」?'.format(third['text']), **built))
+    if content_type != 'sentences' and len(items) > 3:
+        fourth = items[3]
+        built = _options_with_answer(
+            rng, fourth['bopomofo'], [i['bopomofo'] for i in items if i is not fourth])
+        if built:
+            quiz.append(dict(
+                question='What is the correct BoPoMoFo for 「{}」?'.format(fourth['text']), **built))
+    return quiz
+
+
+def build_narration(items, content_type, topic, quiz):
+    """The teacher's spoken script, one line per slide. Paced for
+    ~180-200 chars/minute: short lines, the first item also gets its
+    example read aloud."""
+    type_zh = {'words': '詞語', 'sentences': '句子', 'expressions': '表達'}[content_type]
+    spoken_topic = topic['subcategory'] or topic['category_name']
+    lines = [
+        '大家好！我是熊貓老師。今天我們來學{}的{}，準備好了嗎？'.format(spoken_topic, type_zh),
+    ]
+    for idx, item in enumerate(items):
+        if content_type == 'sentences':
+            line = '第{}個句子：{}。意思是：{}。'.format(
+                _ORDINALS[idx], item['text'].rstrip('。！？'), item['english'])
+        else:
+            line = '第{}個：{}，{}。意思是：{}。'.format(
+                _ORDINALS[idx], item['text'], item['pinyin'], item['english'])
+            if idx == 0 and item['example']:
+                line += '例句：{}'.format(item['example'])
+                if not item['example'].endswith(('。', '！', '？')):
+                    line += '。'
+        lines.append(line)
+    lines.append('現在來小測驗！想一想，剛才學的內容是什麼意思。看完影片，在下面回答問題，看看你記住了多少！')
+    return lines
+
+
+def build_snapshot(items, content_type, topic, on_date):
+    item_dicts = [item_snapshot(item, content_type) for item in items]
+    quiz = build_quiz(item_dicts, content_type, on_date)
+    narration = build_narration(item_dicts, content_type, topic, quiz)
+    return {
+        'content_type': content_type,
+        'topic_label': topic['label'],
+        'category_name': topic['category_name'],
+        'subcategory': topic['subcategory'],
+        'items': item_dicts,
+        'quiz': quiz,
+        'narration': narration,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Slides (PIL + system CJK font; never generative AI for Chinese text)
+# ---------------------------------------------------------------------------
+
+_FONT_DIRS = [
+    '/usr/share/fonts/opentype/noto',
+    '/usr/share/fonts/truetype/noto',
+    '/usr/share/fonts/truetype/wqy',
+    '/usr/share/fonts/opentype',
+    '/usr/share/fonts/truetype',
+]
+
+
+def _find_font(bold=False):
+    import glob
+    patterns = (
+        ['NotoSansCJK-Bold.ttc', 'NotoSerifCJK-Bold.ttc'] if bold
+        else ['NotoSansCJK-Regular.ttc', 'NotoSerifCJK-Regular.ttc']
+    )
+    for directory in _FONT_DIRS:
+        for name in patterns:
+            path = os.path.join(directory, name)
+            if os.path.exists(path):
+                return path
+    for directory in _FONT_DIRS:
+        for path in sorted(glob.glob(os.path.join(directory, '*CJK*'))):
+            if ('Bold' in path) == bold:
+                return path
+    raise RuntimeError('No CJK font available for slide rendering')
+
+
+def _font(size, bold=False):
+    from PIL import ImageFont
+    return ImageFont.truetype(_find_font(bold), size)
+
+
+def _wrap(draw, text, font, max_width):
+    lines, current = [], ''
+    for ch in text:
+        trial = current + ch
+        if current and draw.textlength(trial, font=font) > max_width:
+            lines.append(current)
+            current = ch
+        else:
+            current = trial
+    if current:
+        lines.append(current)
+    return lines
+
+
+def _centered(draw, cx, y, text, font, fill):
+    # Advance by the measured ink height: CJK TTC fonts carry large
+    # internal leading, so font.size alone overlaps the next line.
+    bbox = draw.textbbox((0, 0), text, font=font)
+    width = bbox[2] - bbox[0]
+    height = bbox[3] - bbox[1]
+    draw.text((cx - width / 2 - bbox[0], y - bbox[1]), text, font=font, fill=fill)
+    return y + height + 12
+
+
+def _panda_image():
+    """The site's panda artwork, if present."""
+    try:
+        from django.contrib.staticfiles import finders
+        path = finders.find('assets/img/pandaspeak.png')
+    except Exception:
+        path = None
+    if not path:
+        candidate = os.path.join(settings.BASE_DIR, 'static', 'assets', 'img', 'pandaspeak.png')
+        path = candidate if os.path.exists(candidate) else None
+    if not path:
+        return None
+    try:
+        from PIL import Image
+        return Image.open(path).convert('RGBA')
+    except Exception:
+        return None
+
+
+SLIDE_W, SLIDE_H = 1280, 720
+BG = (255, 249, 238)
+TEAL = (13, 110, 100)
+DARK = (31, 41, 55)
+GRAY = (100, 116, 139)
+LIGHT_TEAL = (224, 242, 238)
+
+
+def _base_slide(title):
+    from PIL import Image, ImageDraw
+    img = Image.new('RGB', (SLIDE_W, SLIDE_H), BG)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, SLIDE_W, 92], fill=TEAL)
+    size = 42
+    font = _font(size, bold=True)
+    while size > 26 and draw.textlength(title, font=font) > SLIDE_W - 80:
+        size -= 2
+        font = _font(size, bold=True)
+    draw.text((40, 24), title, font=font, fill=(255, 255, 255))
+    draw.text((40, SLIDE_H - 44), 'PandaSpeak · pandaspeak.org', font=_font(24), fill=GRAY)
+    return img, draw
+
+
+def render_slides(snapshot, level_label, type_label):
+    """One PNG (as bytes) per narration line: intro, items, quiz."""
+    from PIL import Image
+    slides = []
+    items = snapshot['items']
+    quiz = snapshot['quiz']
+
+    # Intro
+    img, draw = _base_slide('Panda Teacher 熊貓老師')
+    panda = _panda_image()
+    if panda is not None:
+        panda = panda.copy()
+        panda.thumbnail((300, 300))
+        img.paste(panda, (SLIDE_W - panda.width - 60, 150), panda)
+    y = _centered(draw, 470, 170, '今天的課程', _font(64, bold=True), DARK)
+    y = _centered(draw, 470, y + 16, snapshot['topic_label'], _font(46, bold=True), TEAL)
+    _centered(draw, 470, y + 20, '{} · {}'.format(level_label, type_label), _font(36), GRAY)
+    slides.append(_to_bytes(img))
+
+    # One slide per item
+    total = len(items)
+    kind_word = {'words': 'Word', 'sentences': 'Sentence',
+                 'expressions': 'Expression'}.get(snapshot.get('content_type'), 'Word')
+    for idx, item in enumerate(items):
+        title = '{} {} / {}'.format(kind_word, idx + 1, total)
+        img, draw = _base_slide('{} · {}'.format(title, snapshot['topic_label']))
+        if snapshot_is_sentence(snapshot):
+            y = 140
+            font = _font(60, bold=True)
+            for line in _wrap(draw, item['text'], font, SLIDE_W - 160)[:3]:
+                y = _centered(draw, SLIDE_W // 2, y, line, font, DARK)
+            y += 6
+            y = _centered(draw, SLIDE_W // 2, y, item['pinyin'], _font(36), TEAL)
+            if item['bopomofo']:
+                y = _centered(draw, SLIDE_W // 2, y, item['bopomofo'], _font(32), TEAL)
+            _centered(draw, SLIDE_W // 2, y + 10, item['english'], _font(36, bold=True), DARK)
+        else:
+            chars = item['text']
+            size = 128 if len(chars) <= 4 else (96 if len(chars) <= 6 else 72)
+            y = _centered(draw, SLIDE_W // 2, 128, chars, _font(size, bold=True), DARK)
+            if item['bopomofo']:
+                y = _centered(draw, SLIDE_W // 2, y, item['bopomofo'], _font(48), TEAL)
+            y = _centered(draw, SLIDE_W // 2, y, item['pinyin'], _font(48), TEAL)
+            y = _centered(draw, SLIDE_W // 2, y + 4, item['english'], _font(38, bold=True), DARK)
+            if item['meaning'] and item['meaning'] != item['english']:
+                for line in _wrap(draw, item['meaning'], _font(28), SLIDE_W - 240)[:2]:
+                    y = _centered(draw, SLIDE_W // 2, y, line, _font(28), GRAY)
+            if item['example']:
+                box_y = min(max(y + 14, 500), SLIDE_H - 200)
+                draw.rounded_rectangle([70, box_y, SLIDE_W - 70, box_y + 150], radius=18, fill=LIGHT_TEAL)
+                ey = _centered(draw, SLIDE_W // 2, box_y + 16, item['example'], _font(34, bold=True), DARK)
+                if item['example_pinyin']:
+                    ey = _centered(draw, SLIDE_W // 2, ey, item['example_pinyin'], _font(27), TEAL)
+                if item['example_translation']:
+                    _centered(draw, SLIDE_W // 2, ey, item['example_translation'], _font(27), GRAY)
+        slides.append(_to_bytes(img))
+
+    # Quiz slide (questions only — no answers in the video)
+    img, draw = _base_slide('Quiz Time 小測驗')
+    y = 130
+    for idx, question in enumerate(quiz):
+        text = '{}. {}'.format(idx + 1, question['question'])
+        for line in _wrap(draw, text, _font(36, bold=True), SLIDE_W - 160)[:2]:
+            draw.text((80, y), line, font=_font(36, bold=True), fill=DARK)
+            y += 52
+        y += 18
+    draw.text((80, SLIDE_H - 110), 'Answer the quiz under the video!', font=_font(30), fill=TEAL)
+    slides.append(_to_bytes(img))
+    return slides
+
+
+def snapshot_is_sentence(snapshot):
+    return bool(snapshot['items']) and 'sentences' == snapshot.get('content_type', '')
+
+
+def _to_bytes(img):
+    buf = io.BytesIO()
+    img.save(buf, format='PNG')
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# TTS
+# ---------------------------------------------------------------------------
+
+def _edge_tts_setup():
+    """Sandbox/proxy friendliness: honour a CA bundle / proxy from the
+    environment when present (no-ops on a direct connection like EC2)."""
+    ca = os.environ.get('SSL_CERT_FILE')
+    if ca and os.path.exists(ca):
+        try:
+            import ssl
+            import edge_tts.communicate
+            import edge_tts.network
+            ctx = ssl.create_default_context(cafile=ca)
+            edge_tts.network.SSL_CTX = ctx
+            edge_tts.communicate.SSL_CTX = ctx
+        except Exception:
+            pass
+
+
+def _proxy_from_env():
+    for name in ('https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY'):
+        value = os.environ.get(name)
+        if value:
+            return value
+    return None
+
+
+async def _edge_synthesize(lines, out_paths):
+    import edge_tts
+    _edge_tts_setup()
+    proxy = _proxy_from_env()
+    for text, path in zip(lines, out_paths):
+        comm = edge_tts.Communicate(
+            text, TTS_VOICE, proxy=proxy, connect_timeout=20, receive_timeout=40)
+        await comm.save(path)
+
+
+def _openai_synthesize(lines, out_paths):
+    import requests
+    key = os.environ.get('OPENAI_API_KEY', '')
+    if not key:
+        raise RuntimeError('OPENAI_API_KEY is not configured')
+    model = os.environ.get('OPENAI_AI_TTS_MODEL', 'gpt-4o-mini-tts')
+    instructions = (
+        'Read the supplied Chinese text verbatim in Standard Mandarin '
+        'Chinese (Putonghua / 標準國語) pronunciation, in a warm, friendly '
+        'teaching voice. The language is Mandarin Chinese, not Cantonese. '
+        'Do not translate, paraphrase, add, omit, or explain any words.'
+    )
+    for text, path in zip(lines, out_paths):
+        resp = requests.post(
+            'https://api.openai.com/v1/audio/speech',
+            headers={'Authorization': 'Bearer {}'.format(key),
+                     'Content-Type': 'application/json'},
+            json={'model': model, 'voice': 'coral', 'input': text,
+                  'instructions': instructions, 'response_format': 'mp3'},
+            timeout=60)
+        resp.raise_for_status()
+        with open(path, 'wb') as fh:
+            fh.write(resp.content)
+
+
+def synthesize_lines(lines, workdir):
+    """Narrate each line to line-XX.mp3; returns the file paths.
+
+    Primary backend: edge-tts (free, no key). Fallback: the site's
+    OpenAI TTS, when an API key is configured.
+    """
+    paths = [os.path.join(workdir, 'line-{:02d}.mp3'.format(i)) for i in range(len(lines))]
+    try:
+        asyncio.run(_edge_synthesize(lines, paths))
+        if all(os.path.exists(p) and os.path.getsize(p) > 0 for p in paths):
+            return paths
+        raise RuntimeError('edge-tts produced no audio')
+    except Exception:
+        if not os.environ.get('OPENAI_API_KEY'):
+            raise
+        _openai_synthesize(lines, paths)
+        return paths
+
+
+# ---------------------------------------------------------------------------
+# Assembly
+# ---------------------------------------------------------------------------
+
+def _run(cmd):
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    if proc.returncode != 0:
+        raise RuntimeError('command failed: {}\n{}'.format(' '.join(cmd[:3]), proc.stderr[-800:]))
+    return proc
+
+
+def _duration(path):
+    proc = _run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                 '-of', 'csv=p=0', path])
+    return float(proc.stdout.strip())
+
+
+def generate_video(snapshot, level_label, type_label, out_path):
+    """Render slides + narration into the final MP4. Returns duration."""
+    if shutil.which('ffmpeg') is None or shutil.which('ffprobe') is None:
+        raise RuntimeError('ffmpeg/ffprobe not available on the server')
+    snapshot = dict(snapshot)
+    snapshot['content_type'] = snapshot.get('content_type', '')
+    lines = snapshot['narration']
+    slides = render_slides(snapshot, level_label, type_label)
+    if len(slides) != len(lines):
+        raise RuntimeError('slide/narration mismatch')
+
+    workdir = tempfile.mkdtemp(prefix='ai-teacher-')
+    try:
+        slide_paths = []
+        for idx, png in enumerate(slides):
+            path = os.path.join(workdir, 'slide-{:02d}.png'.format(idx))
+            with open(path, 'wb') as fh:
+                fh.write(png)
+            slide_paths.append(path)
+
+        audio_paths = synthesize_lines(lines, workdir)
+        durations = [_duration(p) for p in audio_paths]
+        pad = 0.35
+        total = sum(durations) + pad * len(durations)
+        # Measured pacing correction: speed the narration up or slow it
+        # down (pitch-preserving) so the class lands on ~60 seconds.
+        factor = 1.0
+        if total > 63.0 or total < 57.0:
+            factor = max(0.72, min(1.35, total / TARGET_SECONDS))
+
+        segment_paths = []
+        for idx, (slide, audio, dur) in enumerate(zip(slide_paths, audio_paths, durations)):
+            seg = os.path.join(workdir, 'seg-{:02d}.mp4'.format(idx))
+            seg_dur = dur / factor + pad
+            audio_filter = 'atempo={:.3f},apad=whole_dur={:.3f}'.format(factor, seg_dur)
+            _run([
+                'ffmpeg', '-y', '-loop', '1', '-i', slide, '-i', audio,
+                '-filter:a', audio_filter, '-t', '{:.3f}'.format(seg_dur),
+                '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-r', '30',
+                '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-shortest', seg,
+            ])
+            segment_paths.append(seg)
+
+        list_path = os.path.join(workdir, 'segments.txt')
+        with open(list_path, 'w') as fh:
+            for seg in segment_paths:
+                fh.write("file '{}'\n".format(seg))
+        _run([
+            'ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', list_path,
+            '-c:v', 'libx264', '-crf', '26', '-c:a', 'aac',
+            '-shortest', '-movflags', '+faststart', out_path,
+        ])
+        final = _duration(out_path)
+        if final < MIN_SECONDS:
+            # Re-encode once more, holding the quiz slide (clone the
+            # last frame + pad the audio) until the class reaches a
+            # full minute-ish length.
+            padded_path = out_path + '.padded.mp4'
+            _run([
+                'ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', list_path,
+                '-vf', 'tpad=stop_mode=clone:stop_duration=15',
+                '-af', 'apad', '-t', '{:.2f}'.format(MIN_SECONDS + 2),
+                '-c:v', 'libx264', '-crf', '26', '-c:a', 'aac',
+                '-movflags', '+faststart', padded_path,
+            ])
+            os.replace(padded_path, out_path)
+            final = _duration(out_path)
+        if final < MIN_SECONDS:
+            raise RuntimeError('generated video too short: {:.1f}s'.format(final))
+        if final > MAX_SECONDS + 5:
+            raise RuntimeError('generated video too long: {:.1f}s'.format(final))
+        return final
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Background generation entry point
+# ---------------------------------------------------------------------------
+
+def cache_dir():
+    path = os.path.join(settings.MEDIA_ROOT, 'ai_teacher')
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def run_generation(record_id):
+    """Generate the video for an AITeacherClass row (background thread)."""
+    from .models import AITeacherClass
+    record = AITeacherClass.objects.get(pk=record_id)
+    try:
+        snapshot = dict(record.snapshot)
+        snapshot['content_type'] = record.content_type
+        level_label = dict(LEVELS).get(record.level, record.level)
+        type_label = dict(CONTENT_TYPES).get(record.content_type, record.content_type)
+        out_path = os.path.join(cache_dir(), '{}.mp4'.format(record.cache_key))
+        duration = generate_video(snapshot, level_label, type_label, out_path)
+        record.video_path = 'ai_teacher/{}.mp4'.format(record.cache_key)
+        record.duration_seconds = duration
+        record.status = 'ready'
+        record.error_message = ''
+    except Exception as exc:  # surfaced to the student as a friendly state
+        record.status = 'error'
+        record.error_message = str(exc)[:500]
+    record.save(update_fields=['video_path', 'duration_seconds', 'status',
+                               'error_message', 'updated_at'])

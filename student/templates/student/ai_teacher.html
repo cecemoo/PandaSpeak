@@ -1,0 +1,241 @@
+{% extends "account/base.html" %}
+
+{% load static %}
+
+{% block content %}
+<main class="main">
+
+  <!-- Page Title -->
+  <div class="page-title dark-background" style="background-image: url(assets/img/education/showcase-1.webp);">
+    <div class="container position-relative">
+      <h1>Panda AI Teacher</h1>
+      <p>Welcome, {{ user.first_name }}!</p>
+      <nav class="breadcrumbs">
+        <ol>
+          <li><a href="{% url 'home' %}">Home</a></li>
+          <li><a href="{% url 'student_dashboard' %}">Student Dashboard</a></li>
+          <li class="current">Panda AI Teacher</li>
+        </ol>
+      </nav>
+    </div>
+  </div><!-- End Page Title -->
+
+  <section id="ai-teacher-section" class="section">
+    <div class="container" data-aos="fade-up">
+      <div class="mb-4">
+        <a href="{% url 'student_dashboard' %}" class="btn btn-outline-success">
+          ← Back to Dashboard
+        </a>
+      </div>
+
+      <div class="section-title">
+        <h2>🐼 Panda AI Teacher Video Class</h2>
+        <p>Watch a one-minute class with your panda teacher, then take the quiz at the end.</p>
+      </div>
+
+      {% if selection %}
+      <div class="ait-panel mb-4">
+        <form method="get" action="{% url 'ai_teacher' %}" class="row g-3 align-items-end">
+          <div class="col-md-3">
+            <label for="ait-level" class="form-label">Level</label>
+            <select id="ait-level" name="level" class="form-select" onchange="this.form.submit()">
+              {% for value, label in levels %}
+              <option value="{{ value }}" {% if selection.level == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label for="ait-type" class="form-label">Learn</label>
+            <select id="ait-type" name="type" class="form-select" onchange="this.form.submit()">
+              {% for value, label in content_types %}
+              <option value="{{ value }}" {% if selection.content_type == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label for="ait-topic" class="form-label">Topic</label>
+            <select id="ait-topic" name="topic" class="form-select">
+              {% for topic in topics %}
+              <option value="{{ topic.key }}" {% if selection.topic.key == topic.key %}selected{% endif %}>{{ topic.label }} ({{ topic.count }} items)</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-2">
+            <button type="submit" class="btn btn-success rounded-pill w-100">Start Class</button>
+          </div>
+        </form>
+        {% if selection.is_default %}
+        <p class="ait-note mb-0 mt-3">✨ Today's class was picked for you by Panda Teacher. Change any option above to build your own class.</p>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      {% if record %}
+      <div class="ait-panel mb-4">
+        <h3 class="ait-heading">{{ record.topic_label }} — {{ today|date:"F j, Y" }}</h3>
+
+        {% if record.status == 'ready' %}
+        <video id="ait-video" class="ait-video" controls playsinline preload="metadata"
+               src="{{ video_url }}"></video>
+
+        {% if items %}
+        <h4 class="ait-subheading">In this class</h4>
+        <div class="row g-3">
+          {% for item in items %}
+          <div class="col-md-6">
+            <div class="ait-item">
+              <div class="ait-item-text">{{ item.text }}</div>
+              {% if item.bopomofo %}<div class="ait-item-reading">{{ item.bopomofo }}</div>{% endif %}
+              {% if item.pinyin %}<div class="ait-item-reading">{{ item.pinyin }}</div>{% endif %}
+              <div class="ait-item-english">{{ item.english }}</div>
+              {% if item.example %}<div class="ait-item-example">{{ item.example }}{% if item.example_translation %} — {{ item.example_translation }}{% endif %}</div>{% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if quiz %}
+        <div class="text-center mt-4">
+          <button type="button" id="ait-show-quiz" class="btn btn-outline-light rounded-pill">Show the quiz</button>
+          <p class="ait-note mt-2 mb-0">The quiz also appears automatically when the video ends.</p>
+        </div>
+        <div id="ait-quiz" class="ait-quiz" hidden>
+          <h4 class="ait-subheading">📝 Quiz Time 小測驗</h4>
+          <div id="ait-quiz-questions"></div>
+          <p id="ait-quiz-score" class="ait-score" hidden></p>
+        </div>
+        {{ quiz|json_script:"ait-quiz-data" }}
+        {% endif %}
+
+        {% elif record.status == 'error' %}
+        <div class="text-center py-4">
+          <p class="ait-big">😢 Panda Teacher could not prepare this class.</p>
+          <p class="ait-note">Please come back in a little while, or pick a different topic above.</p>
+        </div>
+
+        {% else %}
+        <div class="text-center py-4" id="ait-preparing">
+          <p class="ait-big">🐼 Your teacher is preparing the class…</p>
+          <p class="ait-note">This takes about a minute the first time. The video will appear here automatically.</p>
+          <div class="spinner-border text-info" role="status"><span class="visually-hidden">Preparing…</span></div>
+        </div>
+        {% endif %}
+      </div>
+
+      {% elif selection %}
+      <div class="ait-panel text-center py-4">
+        <p class="ait-big">No class is available for this choice yet.</p>
+        <p class="ait-note">Try another level or topic above.</p>
+      </div>
+      {% else %}
+      <div class="ait-panel text-center py-4">
+        <p class="ait-big">No classes are available yet.</p>
+        <p class="ait-note">New learning materials are on the way — please check back soon.</p>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+</main>
+
+<style>
+.ait-panel{background:linear-gradient(145deg,rgba(8,80,110,.9),rgba(6,50,80,.92));border:1px solid rgba(125,211,252,.4);border-radius:18px;padding:24px;color:#fff}
+.ait-panel .form-label{color:#dbeafe;font-weight:600}
+.ait-note{color:#bae6fd}
+.ait-heading{color:#fff;margin-bottom:16px}
+.ait-subheading{color:#fff;margin:22px 0 12px}
+.ait-big{font-size:1.25rem;font-weight:700;color:#fff}
+.ait-video{width:100%;max-height:70vh;background:#000;border-radius:12px}
+.ait-item{background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:14px 16px;height:100%}
+.ait-item-text{font-size:1.5rem;font-weight:800}
+.ait-item-reading{color:#7dd3fc}
+.ait-item-english{font-weight:600}
+.ait-item-example{color:#d8e3ec;font-size:.9rem;margin-top:6px}
+.ait-quiz{margin-top:26px;border-top:1px solid rgba(255,255,255,.18);padding-top:6px}
+.ait-question{margin-bottom:20px}
+.ait-question p{font-weight:700;margin-bottom:8px}
+.ait-option{display:block;width:100%;text-align:left;margin-bottom:8px;padding:10px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff}
+.ait-option:hover{background:rgba(255,255,255,.18)}
+.ait-option.correct{background:#15803d!important;border-color:#22c55e}
+.ait-option.wrong{background:#b91c1c!important;border-color:#ef4444}
+.ait-option:disabled{opacity:.85}
+.ait-score{font-size:1.15rem;font-weight:800;color:#fde68a}
+</style>
+
+{% if record and record.status != 'ready' and record.status != 'error' %}
+<script>
+(function () {
+  var statusUrl = "{{ status_url }}";
+  function poll() {
+    fetch(statusUrl, {headers: {'X-Requested-With': 'XMLHttpRequest'}})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (data.status === 'ready' || data.status === 'error') {
+          window.location.reload();
+        } else {
+          setTimeout(poll, 3000);
+        }
+      })
+      .catch(function () { setTimeout(poll, 5000); });
+  }
+  setTimeout(poll, 3000);
+})();
+</script>
+{% endif %}
+
+{% if record and record.status == 'ready' and quiz %}
+<script>
+(function () {
+  var quizData = JSON.parse(document.getElementById('ait-quiz-data').textContent);
+  var quizBox = document.getElementById('ait-quiz');
+  var questionsBox = document.getElementById('ait-quiz-questions');
+  var scoreLine = document.getElementById('ait-quiz-score');
+  var answered = 0, score = 0, revealed = false;
+
+  quizData.forEach(function (q, qi) {
+    var wrap = document.createElement('div');
+    wrap.className = 'ait-question';
+    var p = document.createElement('p');
+    p.textContent = (qi + 1) + '. ' + q.question;
+    wrap.appendChild(p);
+    q.options.forEach(function (opt, oi) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ait-option';
+      btn.textContent = opt;
+      btn.addEventListener('click', function () {
+        var buttons = wrap.querySelectorAll('.ait-option');
+        buttons.forEach(function (b) { b.disabled = true; });
+        if (oi === q.answer) {
+          btn.classList.add('correct');
+          score += 1;
+        } else {
+          btn.classList.add('wrong');
+          buttons[q.answer].classList.add('correct');
+        }
+        answered += 1;
+        if (answered === quizData.length) {
+          scoreLine.hidden = false;
+          scoreLine.textContent = 'You scored ' + score + ' / ' + quizData.length + '. ' +
+            (score === quizData.length ? 'Perfect — great job! 🎉' : 'Good try — watch the class again to catch the ones you missed!');
+        }
+      });
+      wrap.appendChild(btn);
+    });
+    questionsBox.appendChild(wrap);
+  });
+
+  function revealQuiz() {
+    if (revealed) return;
+    revealed = true;
+    quizBox.hidden = false;
+    quizBox.scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
+  var video = document.getElementById('ait-video');
+  if (video) video.addEventListener('ended', revealQuiz);
+  var showBtn = document.getElementById('ait-show-quiz');
+  if (showBtn) showBtn.addEventListener('click', revealQuiz);
+})();
+</script>
+{% endif %}
+{% endblock %}

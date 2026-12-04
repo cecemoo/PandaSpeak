@@ -449,3 +449,47 @@ class PersonalFlashcard(models.Model):
     front = models.CharField(max_length=300); pinyin = models.CharField(max_length=300, blank=True); meaning = models.CharField(max_length=500); example = models.TextField(blank=True); notes = models.TextField(blank=True); created_at = models.DateTimeField(auto_now_add=True); updated_at = models.DateTimeField(auto_now=True)
     class Meta: ordering = ['-created_at']
     def __str__(self): return f"{self.student} - {self.front}"
+
+
+class AITeacherClass(models.Model):
+    """A generated Panda AI Teacher video class, cached and shared.
+
+    One row per (level, content type, topic, date, visibility signature)
+    combination. The video is generated once in the background; every
+    student whose visible items for that combination are the same reuses
+    the cached MP4. ``snapshot`` freezes everything the page needs — the
+    taught items, the narration script and the quiz — so later edits to
+    the source materials never change a class students already watched.
+    """
+    STATUS_CHOICES = [
+        ('pending', 'Pending'),
+        ('generating', 'Generating'),
+        ('ready', 'Ready'),
+        ('error', 'Error'),
+    ]
+    TYPE_CHOICES = [
+        ('words', 'Words'),
+        ('sentences', 'Sentences'),
+        ('expressions', 'Expressions'),
+    ]
+    cache_key = models.CharField(max_length=64, unique=True)
+    class_date = models.DateField()
+    level = models.CharField(max_length=20)
+    content_type = models.CharField(max_length=20, choices=TYPE_CHOICES)
+    category_id = models.IntegerField(null=True, blank=True)
+    category_name = models.CharField(max_length=100, blank=True, default='')
+    subcategory = models.CharField(max_length=100, blank=True, default='')
+    topic_label = models.CharField(max_length=220, blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    video_path = models.CharField(max_length=300, blank=True, default='')
+    duration_seconds = models.FloatField(null=True, blank=True)
+    snapshot = models.JSONField(default=dict, blank=True)
+    error_message = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-class_date', '-created_at']
+
+    def __str__(self):
+        return f'AI Teacher {self.class_date} {self.level}/{self.content_type}/{self.topic_label} [{self.status}]'
