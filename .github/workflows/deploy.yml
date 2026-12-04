@@ -53,4 +53,39 @@ jobs:
             (crontab -l 2>/dev/null | grep -v 'send_subscription_reminders' || true; echo '0 9 * * * cd $HOME/PandaSpeak && $HOME/PandaSpeak/venv/bin/python manage.py send_subscription_reminders >> $HOME/PandaSpeak/subscription_reminder_cron.log 2>&1') | crontab -
             (crontab -l 2>/dev/null | grep -v 'send_inactivity_reminders' || true; echo '0 10 * * * cd $HOME/PandaSpeak && $HOME/PandaSpeak/venv/bin/python manage.py send_inactivity_reminders >> $HOME/PandaSpeak/inactivity_reminder_cron.log 2>&1') | crontab -
             (crontab -l 2>/dev/null | grep -v 'manage.py finalize_timed_tests' || true; echo '* * * * * cd $HOME/PandaSpeak && $HOME/PandaSpeak/venv/bin/python manage.py finalize_timed_tests >> $HOME/PandaSpeak/timed_test_cron.log 2>&1') | crontab -
+            # Panda AI Teacher needs ffmpeg/ffprobe; EC2 has neither and
+            # there is no apt step, so install a static build into the
+            # project-local bin/ (the app checks there before PATH).
+            # Idempotent and never fatal: if the download fails, the
+            # deploy continues and the AI Teacher preflight report
+            # (emailed on failure) names the gap.
+            {
+              if command -v ffmpeg >/dev/null 2>&1; then
+                echo "ffmpeg setup: system ffmpeg present ($(command -v ffmpeg)); skipping"
+              elif [ -x "$HOME/PandaSpeak/bin/ffmpeg" ] && [ -x "$HOME/PandaSpeak/bin/ffprobe" ]; then
+                echo "ffmpeg setup: project-local copy already present; skipping"
+              else
+                case "$(uname -m)" in
+                  x86_64) FFMPEG_ARCH=amd64 ;;
+                  aarch64|arm64) FFMPEG_ARCH=arm64 ;;
+                  *) FFMPEG_ARCH="" ;;
+                esac
+                if [ -z "$FFMPEG_ARCH" ]; then
+                  echo "ffmpeg setup: WARNING unsupported architecture $(uname -m); skipping"
+                else
+                  echo "ffmpeg setup: downloading static ffmpeg ($FFMPEG_ARCH) from johnvansickle.com ..."
+                  mkdir -p "$HOME/PandaSpeak/bin"
+                  FFMPEG_TMP=$(mktemp -d)
+                  if curl -fsSL -o "$FFMPEG_TMP/ffmpeg.tar.xz" "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-${FFMPEG_ARCH}-static.tar.xz" && tar -xJf "$FFMPEG_TMP/ffmpeg.tar.xz" -C "$FFMPEG_TMP"; then
+                    cp "$FFMPEG_TMP"/ffmpeg-*-static/ffmpeg "$FFMPEG_TMP"/ffmpeg-*-static/ffprobe "$HOME/PandaSpeak/bin/"
+                    chmod +x "$HOME/PandaSpeak/bin/ffmpeg" "$HOME/PandaSpeak/bin/ffprobe"
+                    echo "ffmpeg setup: installed $("$HOME/PandaSpeak/bin/ffmpeg" -version 2>/dev/null | head -n 1)"
+                    echo "ffmpeg setup: installed $("$HOME/PandaSpeak/bin/ffprobe" -version 2>/dev/null | head -n 1)"
+                  else
+                    echo "ffmpeg setup: WARNING download/extract failed; continuing deploy"
+                  fi
+                  rm -rf "$FFMPEG_TMP"
+                fi
+              fi
+            } || echo "ffmpeg setup: WARNING step failed; continuing deploy"
             sudo systemctl restart pandaspeak

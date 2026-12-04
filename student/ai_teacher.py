@@ -12,9 +12,11 @@ combination and cached on disk + in the AITeacherClass model, so every
 student who would see the same items reuses the same MP4.
 
 Video pipeline (mirrors the PandaSpeak history-video pattern): PIL
-slides (system CJK font — never generative image AI for Chinese text),
-Mandarin TTS sentence-by-sentence, one segment per slide, concatenated
-with ffmpeg (libx264 crf 26, AAC, -shortest, +faststart). Narration is
+slides (CJK font — the Noto Sans CJK TC bundled in static/fonts/,
+since production EC2 has no system CJK font; never generative image
+AI for Chinese text), Mandarin TTS sentence-by-sentence, one segment
+per slide, concatenated with ffmpeg (project-local bin/ build or
+PATH; libx264 crf 26, AAC, -shortest, +faststart). Narration is
 paced to fill 55-65 seconds: the script targets ~190 chars/minute and a
 measured atempo correction pass brings the total into range.
 
@@ -34,6 +36,7 @@ import hashlib
 import io
 import logging
 import os
+import platform
 import random
 import shutil
 import subprocess
@@ -368,11 +371,17 @@ _FONT_DIRS = [
     os.path.expanduser('~/.local/share/fonts'),
 ]
 
-# Well-known CJK font file names, most preferred first.
+# Well-known CJK font file names, most preferred first. The
+# Traditional Chinese subset (NotoSansCJKtc) leads: it is the font
+# bundled with the repo under static/fonts/ (production EC2 has no
+# system CJK font — confirmed by the 2026-12-04 preflight report),
+# and its glyphs are the Traditional variants the site teaches.
 _FONT_PREFERRED = {
-    False: ['NotoSansCJK-Regular.ttc', 'NotoSansCJK-Regular.otf',
+    False: ['NotoSansCJKtc-Regular.otf',
+            'NotoSansCJK-Regular.ttc', 'NotoSansCJK-Regular.otf',
             'NotoSerifCJK-Regular.ttc', 'NotoSerifCJK-Regular.otf'],
-    True: ['NotoSansCJK-Bold.ttc', 'NotoSansCJK-Bold.otf',
+    True: ['NotoSansCJKtc-Bold.otf',
+           'NotoSansCJK-Bold.ttc', 'NotoSansCJK-Bold.otf',
            'NotoSerifCJK-Bold.ttc', 'NotoSerifCJK-Bold.otf'],
 }
 # Name fragments of other CJK-capable fonts (WenQuanYi, AR PL, Droid,
@@ -386,8 +395,9 @@ _FONT_GENERIC_PATTERNS = [
 
 def _font_search_roots():
     """Directories searched for a CJK font: the system font trees plus
-    the repo's static dirs (so a font shipped with the site would be
-    found too — none currently is)."""
+    the repo's static dirs — the bundled Noto Sans CJK TC under
+    static/fonts/ is found through these roots on servers with no
+    system CJK font."""
     roots = list(_FONT_DIRS)
     roots.append(os.path.join(settings.BASE_DIR, 'static'))
     for entry in getattr(settings, 'STATICFILES_DIRS', []) or []:
@@ -726,6 +736,23 @@ def synthesize_lines(lines, workdir, deadline=None):
 # Assembly
 # ---------------------------------------------------------------------------
 
+def _project_bin_dir():
+    """Project-local bin dir (BASE_DIR/bin). The deploy installs a
+    static ffmpeg/ffprobe build there when the server has none —
+    production EC2 ships neither binary on PATH (confirmed by the
+    2026-12-04 preflight report)."""
+    return os.path.join(str(settings.BASE_DIR), 'bin')
+
+
+def _find_binary(name):
+    """Resolve an external binary (ffmpeg/ffprobe): the project-local
+    bin dir first, then PATH. Returns the full path or None."""
+    local = os.path.join(_project_bin_dir(), name)
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        return local
+    return shutil.which(name)
+
+
 def _run(cmd, timeout=180):
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if proc.returncode != 0:
@@ -734,8 +761,8 @@ def _run(cmd, timeout=180):
 
 
 def _duration(path):
-    proc = _run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
-                 '-of', 'csv=p=0', path])
+    proc = _run([_find_binary('ffprobe'), '-v', 'error', '-show_entries',
+                 'format=duration', '-of', 'csv=p=0', path])
     return float(proc.stdout.strip())
 
 
@@ -745,7 +772,8 @@ def generate_video(snapshot, level_label, type_label, out_path, deadline=None):
     ``deadline`` (a time.monotonic() value) is checked between steps so
     a slow step can never stretch the whole generation without bound.
     """
-    if shutil.which('ffmpeg') is None or shutil.which('ffprobe') is None:
+    ffmpeg = _find_binary('ffmpeg')
+    if ffmpeg is None or _find_binary('ffprobe') is None:
         raise RuntimeError('ffmpeg/ffprobe not available on the server')
     _check_deadline(deadline)
     snapshot = dict(snapshot)
@@ -782,7 +810,7 @@ def generate_video(snapshot, level_label, type_label, out_path, deadline=None):
             seg_dur = dur / factor + pad
             audio_filter = 'atempo={:.3f},apad=whole_dur={:.3f}'.format(factor, seg_dur)
             _run([
-                'ffmpeg', '-y', '-loop', '1', '-i', slide, '-i', audio,
+                ffmpeg, '-y', '-loop', '1', '-i', slide, '-i', audio,
                 '-filter:a', audio_filter, '-t', '{:.3f}'.format(seg_dur),
                 '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-r', '30',
                 '-c:a', 'aac', '-ar', '44100', '-ac', '2', '-shortest', seg,
@@ -794,7 +822,7 @@ def generate_video(snapshot, level_label, type_label, out_path, deadline=None):
             for seg in segment_paths:
                 fh.write("file '{}'\n".format(seg))
         _run([
-            'ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', list_path,
+            ffmpeg, '-y', '-f', 'concat', '-safe', '0', '-i', list_path,
             '-c:v', 'libx264', '-crf', '26', '-c:a', 'aac',
             '-shortest', '-movflags', '+faststart', out_path,
         ])
@@ -805,7 +833,7 @@ def generate_video(snapshot, level_label, type_label, out_path, deadline=None):
             # full minute-ish length.
             padded_path = out_path + '.padded.mp4'
             _run([
-                'ffmpeg', '-y', '-f', 'concat', '-safe', '0', '-i', list_path,
+                ffmpeg, '-y', '-f', 'concat', '-safe', '0', '-i', list_path,
                 '-vf', 'tpad=stop_mode=clone:stop_duration=15',
                 '-af', 'apad', '-t', '{:.2f}'.format(MIN_SECONDS + 2),
                 '-c:v', 'libx264', '-crf', '26', '-c:a', 'aac',
@@ -830,9 +858,9 @@ def generate_video(snapshot, level_label, type_label, out_path, deadline=None):
 def preflight_report():
     """One check per line: ffmpeg, ffprobe, CJK font, media dir, TTS
     backends. Never raises — a failed check is recorded as text."""
-    lines = []
+    lines = ['arch: {}'.format(platform.machine())]
 
-    ffmpeg = shutil.which('ffmpeg')
+    ffmpeg = _find_binary('ffmpeg')
     if ffmpeg:
         try:
             proc = subprocess.run([ffmpeg, '-version'], capture_output=True,
@@ -844,10 +872,13 @@ def preflight_report():
             lines.append('ffmpeg: {} found but -version failed: {}: {}'.format(
                 ffmpeg, type(exc).__name__, exc))
     else:
-        lines.append('ffmpeg: NOT FOUND on PATH')
+        lines.append('ffmpeg: NOT FOUND (searched: project bin {}, PATH)'.format(
+            _project_bin_dir()))
 
-    ffprobe = shutil.which('ffprobe')
-    lines.append('ffprobe: {}'.format(ffprobe or 'NOT FOUND on PATH'))
+    ffprobe = _find_binary('ffprobe')
+    lines.append('ffprobe: {}'.format(
+        ffprobe or 'NOT FOUND (searched: project bin {}, PATH)'.format(
+            _project_bin_dir())))
 
     regular = _find_font_path(False)
     bold = _find_font_path(True)

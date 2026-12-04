@@ -609,6 +609,63 @@ class AITeacherDiagnosticsTests(TestCase):
             self.assertEqual(ai_teacher._find_font_path(False), regular)
             self.assertEqual(ai_teacher._find_font_path(True), regular)
 
+    def test_font_search_finds_bundled_font_without_system_fonts(self):
+        # Production EC2 has NO system CJK font (2026-12-04 preflight);
+        # with the system font dirs emptied, the search must still find
+        # the Noto Sans CJK TC fonts bundled in the repo's static/fonts.
+        with mock.patch.object(ai_teacher, '_FONT_DIRS',
+                               ['/nonexistent-system-font-dir']):
+            regular = ai_teacher._find_font_path(False)
+            bold = ai_teacher._find_font_path(True)
+        self.assertIsNotNone(regular)
+        self.assertEqual(os.path.basename(regular),
+                         'NotoSansCJKtc-Regular.otf')
+        self.assertTrue(os.path.isfile(regular))
+        self.assertIsNotNone(bold)
+        self.assertEqual(os.path.basename(bold), 'NotoSansCJKtc-Bold.otf')
+
+    def test_find_binary_prefers_project_bin_dir(self):
+        # The deploy installs a static ffmpeg into BASE_DIR/bin when
+        # the server has none; resolution must prefer that copy, then
+        # PATH, then give up cleanly.
+        bindir = tempfile.mkdtemp(prefix='ai-teacher-bin-')
+        local = os.path.join(bindir, 'ffmpeg')
+        with open(local, 'w') as fh:
+            fh.write('#!/bin/sh\nexit 0\n')
+        os.chmod(local, 0o755)
+        with mock.patch.object(ai_teacher, '_project_bin_dir',
+                               return_value=bindir), \
+                mock.patch('shutil.which',
+                           side_effect=lambda name: '/usr/bin/' + name):
+            self.assertEqual(ai_teacher._find_binary('ffmpeg'), local)
+            os.remove(local)
+            self.assertEqual(ai_teacher._find_binary('ffmpeg'),
+                             '/usr/bin/ffmpeg')
+        with mock.patch.object(ai_teacher, '_project_bin_dir',
+                               return_value=bindir), \
+                mock.patch('shutil.which', return_value=None):
+            self.assertIsNone(ai_teacher._find_binary('ffmpeg'))
+
+    def test_preflight_reports_project_bin_path_and_arch(self):
+        bindir = tempfile.mkdtemp(prefix='ai-teacher-bin-')
+        ffmpeg = os.path.join(bindir, 'ffmpeg')
+        with open(ffmpeg, 'w') as fh:
+            fh.write('#!/bin/sh\necho "ffmpeg version 7.0.2-static"\n')
+        os.chmod(ffmpeg, 0o755)
+        ffprobe = os.path.join(bindir, 'ffprobe')
+        with open(ffprobe, 'w') as fh:
+            fh.write('#!/bin/sh\nexit 0\n')
+        os.chmod(ffprobe, 0o755)
+        with mock.patch.object(ai_teacher, '_project_bin_dir',
+                               return_value=bindir), \
+                mock.patch('shutil.which', return_value=None):
+            report = ai_teacher.preflight_report()
+        self.assertIn('arch: {}'.format(ai_teacher.platform.machine()),
+                      report)
+        self.assertIn('ffmpeg: {} (ffmpeg version 7.0.2-static)'.format(
+            ffmpeg), report)
+        self.assertIn('ffprobe: {}'.format(ffprobe), report)
+
 
 @override_settings(MEDIA_ROOT=MEDIA_TMP)
 class AITeacherFailureReportTests(TestCase):
