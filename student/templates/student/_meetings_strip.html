@@ -1,0 +1,15 @@
+{% if rows %}
+{% include 'student/_meeting_styles.html' %}
+<div class="mt-strip">
+  <div style="font-size:1.9rem;line-height:1">📅</div>
+  <div style="flex:1;min-width:220px">
+    <h4>Virtual Meetings with Panda Teacher</h4>
+    {% for row in rows %}
+    <p>{% if row.state == 'open' %}🔴 <strong>LIVE now:</strong>{% else %}🕒{% endif %}
+      {{ row.meeting.topic }} — {{ row.meeting.starts_at|date:"D, M j, g:i a" }} ({{ row.meeting.timezone_name }})
+      {% if row.opted_in %}· ✅ you're opted in{% endif %}</p>
+    {% endfor %}
+  </div>
+  <a href="{% url 'meetings_home' %}" class="btn btn-light rounded-pill">View meetings &amp; opt in</a>
+</div>
+{% endif %}

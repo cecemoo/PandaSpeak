@@ -9,7 +9,7 @@ from . import challenge_views
 from . import word_drop_views
 from . import treasure_hunt_views
 from . import study_buddy_views
-from . import ai_teacher_views
+from . import ai_teacher_views, meeting_views
 from . import dialogue_views
 from . import places_views
 from . import ai_conversation_views
@@ -85,6 +85,13 @@ urlpatterns = [
     path('dialogues/play/<slug:topic_slug>/', subscription_required(dialogue_views.dialogue_play), name='dialogue_play'),
     path('famous-places/', subscription_required(places_views.famous_places), name='famous_places'),
     path('famous-places/complete/', subscription_required(places_views.famous_places_complete), name='famous_places_complete'),
+    path('meetings/', meeting_views.meetings_home, name='meetings_home'),
+    path('meetings/<int:pk>/opt-in/', meeting_views.meeting_opt_in, name='meeting_opt_in'),
+    path('meetings/<int:pk>/opt-out/', meeting_views.meeting_opt_out, name='meeting_opt_out'),
+    path('meetings/<int:pk>/room/', meeting_views.meeting_room, name='meeting_room'),
+    path('meetings/teacher-identity/', meeting_views.teacher_identity_settings, name='teacher_identity_settings'),
+    path('meetings/manager/', meeting_views.manager_meetings, name='manager_meetings'),
+    path('meetings/manager/<int:pk>/cancel/', meeting_views.manager_cancel_meeting, name='manager_cancel_meeting'),
     path('ai-conversation/', ai_conversation_views.ai_conversation, name='ai_conversation'),
     path('ai-conversation/traditionalize/', ai_conversation_views.ai_conversation_traditionalize, name='ai_conversation_traditionalize'),
     path('ai-conversation/reply/', ai_conversation_views.ai_conversation_reply, name='ai_conversation_reply'),

@@ -1,0 +1,16 @@
+{% if participants %}
+<div class="mt-participants">
+  {% for p in participants %}
+  <div class="mt-person" data-display-name="{{ p.name }}">
+    <div class="mt-avatar-wrap">
+      {% include 'student/_sb_identity_image.html' with img=p.image size=56 %}
+      <span class="mt-role mt-role-{{ p.role|lower }}">{{ p.role }}</span>
+      <span class="mt-live-dot" hidden title="In the room now"></span>
+    </div>
+    <div class="mt-name">{{ p.name }}</div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="mt-muted mb-0">No one has opted in yet — be the first!</p>
+{% endif %}

@@ -1,0 +1,138 @@
+"""Shared helpers for Panda Teacher virtual meetings.
+
+Kept view-free so the meeting views, the manager pages, and the
+dashboard template tags can all use them: eligibility, participant
+identities (Study Buddy identity for students, meeting identity for
+teachers), the notification fan-out when a meeting is scheduled, and
+the Panda Teacher host scripts.
+"""
+from zoneinfo import ZoneInfo
+
+from django.urls import reverse
+from django.utils import timezone
+
+from account.models import CustomUser, Notification
+from subscription.models import Subscription
+
+from .models import MeetingOptIn, TeacherMeetingProfile, VirtualMeeting
+from .study_buddy import display_name, identity_image, identity_image_for, public_name
+
+# Zones offered on the manager scheduling form (the viewer's detected
+# zone is added first when it is not already in the list).
+COMMON_TIMEZONES = [
+    'America/Chicago', 'America/New_York', 'America/Denver',
+    'America/Los_Angeles', 'America/Toronto', 'Europe/London',
+    'Europe/Paris', 'Asia/Taipei', 'Asia/Shanghai', 'Asia/Singapore',
+    'Asia/Tokyo', 'Australia/Sydney', 'UTC',
+]
+
+
+def meetings_eligible(user):
+    """Who may see meetings and opt in: staff/managers, teachers, and
+    students with an active base subscription — the same convention
+    as subscription_required, extended to teachers (who hold no
+    student subscription)."""
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_staff or user.is_superuser or getattr(user, 'is_teacher', False):
+        return True
+    subscription = Subscription.objects.filter(user=user).first()
+    return bool(subscription and subscription.is_active
+                and not subscription.is_disputed)
+
+
+def participant_identity(user):
+    """How ``user`` appears in a meeting: display name, role tag, and
+    identity image. Students use their Study Buddy identity (the
+    nickname-only privacy option is respected); teachers use their
+    meeting identity (nickname when set)."""
+    if getattr(user, 'is_teacher', False):
+        profile = getattr(user, 'meeting_profile', None)
+        nickname = (profile.nickname.strip()
+                    if profile is not None else '')
+        return {
+            'name': nickname or display_name(user),
+            'role': 'Teacher',
+            'image': identity_image(profile),
+        }
+    return {
+        'name': public_name(user),
+        'role': 'Student',
+        'image': identity_image_for(user),
+    }
+
+
+def participants_for(meeting):
+    """The participant strip: everyone who opted in, with identities."""
+    opt_ins = (meeting.opt_ins.select_related('user').order_by('created_at'))
+    participants = []
+    for opt_in in opt_ins:
+        entry = participant_identity(opt_in.user)
+        entry['user_id'] = opt_in.user_id
+        participants.append(entry)
+    return participants
+
+
+def format_in_zone(dt, zone_name):
+    """'Fri, Dec 4, 2026, 3:30 PM' in the given IANA zone."""
+    try:
+        zone = ZoneInfo(zone_name)
+    except Exception:
+        zone = timezone.get_current_timezone()
+    return dt.astimezone(zone).strftime('%a, %b %-d, %Y, %-I:%M %p')
+
+
+def notify_new_meeting(meeting):
+    """Tell every student and teacher about a new meeting, through
+    the site's in-app Notification system. The message carries the
+    meeting-zone time (the zone announced at scheduling); the
+    meetings page also shows each viewer their own zone."""
+    when = format_in_zone(meeting.starts_at, meeting.timezone_name)
+    message = (
+        'Panda Teacher is hosting a {minutes}-minute Chinese practice '
+        'meeting: “{topic}”. It starts {when} ({zone}). Open the '
+        'meetings page to opt in — the room opens {early} minutes '
+        'before the start.'
+    ).format(
+        minutes=meeting.duration_minutes, topic=meeting.topic,
+        when=when, zone=meeting.timezone_name,
+        early=VirtualMeeting.JOIN_EARLY_MINUTES)
+    recipients = CustomUser.objects.filter(
+        is_active=True, is_staff=False, is_superuser=False)
+    Notification.objects.bulk_create([
+        Notification(
+            user=user, title='📅 New Panda Teacher Meeting',
+            message=message, link=reverse('meetings_home'))
+        for user in recipients
+    ])
+    return recipients.count()
+
+
+def opted_in(meeting, user):
+    return MeetingOptIn.objects.filter(meeting=meeting, user=user).exists()
+
+
+def get_or_create_teacher_profile(user):
+    profile, _created = TeacherMeetingProfile.objects.get_or_create(
+        teacher=user)
+    return profile
+
+
+# Panda Teacher host scripts. The Chinese lines are what the panda
+# says (page-level speech) and shows; English follows for learners.
+def greeting_lines(meeting):
+    return {
+        'zh': '大家好！歡迎來到熊貓老師的中文聊天室！'
+              '今天的主題是「{}」。我們一起練習說中文吧！'.format(meeting.topic),
+        'en': "Hello everyone! Welcome to Panda Teacher's Chinese "
+              "chat room! Today's topic is “{}”. "
+              "Let's practice speaking Chinese together!".format(meeting.topic),
+    }
+
+
+def closing_lines():
+    return {
+        'zh': '時間到了！今天的聊天室結束了。大家做得很好，我們下次見！',
+        'en': "Time's up! Today's chat room is over. "
+              'You all did great — see you next time!',
+    }

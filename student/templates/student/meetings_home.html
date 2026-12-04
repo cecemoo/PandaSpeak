@@ -1,0 +1,69 @@
+{% extends "account/base.html" %}
+{% block title %}Virtual Meetings | PandaSpeak{% endblock %}
+{% block content %}
+<main class="main">
+  <div class="page-title dark-background">
+    <div class="container position-relative">
+      <h1>📅 Virtual Meetings</h1>
+      <p>Live Chinese practice meetings hosted by Panda Teacher — about 15 minutes each.</p>
+    </div>
+  </div>
+  <section class="section">
+    <div class="container" style="max-width:1000px">
+      {% include 'student/_meeting_styles.html' %}
+
+      {% if is_teacher %}
+      <div class="mt-panel mb-4 d-flex flex-wrap align-items-center gap-3 justify-content-between">
+        <div class="d-flex align-items-center gap-2">
+          <span class="mt-muted">You join meetings as:</span>
+          {% include 'student/_sb_identity_image.html' with img=identity.image size=44 %}
+          <strong>{{ identity.name }}</strong>
+          <span class="mt-role mt-role-teacher" style="position:static;transform:none">Teacher</span>
+        </div>
+        <a href="{% url 'teacher_identity_settings' %}" class="btn btn-light rounded-pill">✏️ My meeting nickname &amp; picture</a>
+      </div>
+      {% endif %}
+
+      {% if cards %}
+      {% for card in cards %}
+      <div class="mt-panel mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+          <h3 class="mb-1">🐼 {{ card.meeting.topic }}</h3>
+          {% if card.state == 'open' %}<span class="mt-state mt-state-open">● LIVE — room is open</span>{% else %}<span class="mt-state mt-state-upcoming">Upcoming</span>{% endif %}
+        </div>
+        <p class="mt-muted mb-1">🕒 Scheduled time: <strong>{{ card.times.scheduled }}</strong></p>
+        <p class="mt-muted mb-1">🌍 Your time: <strong>{{ card.times.viewer }}</strong></p>
+        <p class="mt-muted">⏱️ About {{ card.meeting.duration_minutes }} minutes · hosted by Panda Teacher · the room opens {{ card.meeting.JOIN_EARLY_MINUTES }} minutes before the start.</p>
+
+        <h4 class="mt-4">Who's coming</h4>
+        {% include 'student/_meeting_participants.html' with participants=card.participants %}
+
+        <div class="mt-4 d-flex flex-wrap gap-2 align-items-center">
+          {% if card.opted_in %}
+            {% if card.state == 'open' %}
+            <a href="{% url 'meeting_room' card.meeting.pk %}" class="btn btn-success rounded-pill px-4">🎥 Join the meeting</a>
+            {% else %}
+            <a href="{% url 'meeting_room' card.meeting.pk %}" class="btn btn-outline-light rounded-pill px-4">Waiting room</a>
+            {% endif %}
+            <form method="post" action="{% url 'meeting_opt_out' card.meeting.pk %}" class="d-inline">{% csrf_token %}
+              <button type="submit" class="btn btn-outline-warning rounded-pill">Opt out</button>
+            </form>
+            <span class="mt-muted">✅ You're opted in.</span>
+          {% else %}
+            <form method="post" action="{% url 'meeting_opt_in' card.meeting.pk %}" class="d-inline">{% csrf_token %}
+              <button type="submit" class="btn btn-success rounded-pill px-4">✅ Opt in — I'll join</button>
+            </form>
+          {% endif %}
+        </div>
+      </div>
+      {% endfor %}
+      {% else %}
+      <div class="mt-panel text-center py-5">
+        <p style="font-size:1.2rem"><strong>🐼 No meetings are scheduled right now.</strong></p>
+        <p class="mt-muted mb-0">When Panda Teacher schedules a meeting, it will appear here and you'll get a notification.</p>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+</main>
+{% endblock %}

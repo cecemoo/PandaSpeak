@@ -574,3 +574,99 @@ class FamousSpotQuizCompletion(models.Model):
 
     def __str__(self):
         return f'{self.student} - Famous Spot quiz {self.spot_slug}'
+
+
+class VirtualMeeting(models.Model):
+    """A Panda Teacher virtual meeting, scheduled by a manager
+    (Cece, 2026-12-04).
+
+    All students and teachers are notified when one is scheduled and
+    choose whether to opt in. The room is a Jitsi Meet embed under an
+    unguessable room name; Panda Teacher hosts from the meeting page
+    (greeting + topic + a countdown that ends the session when the
+    scheduled minutes run out). ``starts_at`` is stored as an aware
+    datetime; ``timezone_name`` is the zone the manager scheduled in,
+    which is the zone announced in notifications.
+    """
+    JOIN_EARLY_MINUTES = 5
+
+    topic = models.CharField(max_length=200)
+    starts_at = models.DateTimeField()
+    duration_minutes = models.PositiveIntegerField(default=15)
+    timezone_name = models.CharField(max_length=64, default='America/Chicago')
+    room_name = models.CharField(max_length=80, unique=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='meetings_created')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['starts_at']
+
+    def __str__(self):
+        return f'{self.topic} @ {self.starts_at:%Y-%m-%d %H:%M}'
+
+    @property
+    def ends_at(self):
+        from datetime import timedelta
+        return self.starts_at + timedelta(minutes=self.duration_minutes)
+
+    @property
+    def join_opens_at(self):
+        from datetime import timedelta
+        return self.starts_at - timedelta(minutes=self.JOIN_EARLY_MINUTES)
+
+    def state(self, now):
+        """'upcoming' (room not open yet), 'open' (join window through
+        the scheduled end) or 'ended'."""
+        if now >= self.ends_at:
+            return 'ended'
+        if now >= self.join_opens_at:
+            return 'open'
+        return 'upcoming'
+
+    def is_open(self, now):
+        return self.state(now) == 'open'
+
+    def has_ended(self, now):
+        return self.state(now) == 'ended'
+
+    def seconds_until_start(self, now):
+        return max(0, int((self.starts_at - now).total_seconds()))
+
+    def seconds_remaining(self, now):
+        return max(0, int((self.ends_at - now).total_seconds()))
+
+
+class MeetingOptIn(models.Model):
+    """One user's RSVP to a VirtualMeeting. Opting out deletes the row."""
+    meeting = models.ForeignKey(VirtualMeeting, on_delete=models.CASCADE, related_name='opt_ins')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='meeting_opt_ins')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['meeting', 'user'], name='unique_meeting_opt_in')]
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f'{self.user} opted into {self.meeting}'
+
+
+class TeacherMeetingProfile(models.Model):
+    """A teacher's meeting identity: nickname + picture, mirroring the
+    student Study Buddy identity system (own photo upload, character
+    avatar, or animal medallion; panda by default). This is what the
+    teacher appears as in virtual meetings."""
+    IMAGE_TYPE_CHOICES = [
+        ('upload', 'Uploaded picture'),
+        ('avatar', 'Avatar'),
+        ('animal', 'Animal'),
+    ]
+    teacher = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='meeting_profile')
+    nickname = models.CharField(max_length=30, blank=True, default='')
+    image_type = models.CharField(max_length=10, choices=IMAGE_TYPE_CHOICES, default='animal')
+    image_key = models.CharField(max_length=30, blank=True, default='panda')
+    image_upload = models.ImageField(upload_to='meeting_teachers/', blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.teacher} - meeting identity'

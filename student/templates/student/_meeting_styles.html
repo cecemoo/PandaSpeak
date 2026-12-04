@@ -1,0 +1,28 @@
+<style>
+.sb-medallion{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;width:var(--sbsize,40px);height:var(--sbsize,40px);font-size:calc(var(--sbsize,40px)*.58);line-height:1;flex:none;vertical-align:middle}
+.sb-avatar-img{width:var(--sbsize,40px);height:var(--sbsize,40px);border-radius:50%;object-fit:cover;flex:none;vertical-align:middle}
+.sb-pick .sb-medallion{border:3px solid transparent;transition:transform .1s}
+.sb-pick:hover .sb-medallion{transform:scale(1.07)}
+.sb-pick input:checked + .sb-medallion{border-color:#16a34a;box-shadow:0 0 0 3px #bbf7d0}
+.mt-panel{background:linear-gradient(145deg,rgba(4,49,78,.88),rgba(3,31,60,.9));border:1px solid rgba(125,190,235,.35);border-radius:18px;padding:24px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.12)}
+.mt-panel h3,.mt-panel h4{color:#fff}
+.mt-muted{color:#d8e3ec}
+.mt-participants{display:flex;flex-wrap:wrap;gap:18px;margin-top:10px}
+.mt-person{text-align:center;width:84px}
+.mt-avatar-wrap{position:relative;display:inline-block}
+.mt-role{position:absolute;top:-8px;left:50%;transform:translateX(-50%);font-size:.6rem;font-weight:800;letter-spacing:.02em;padding:2px 7px;border-radius:999px;color:#fff;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.mt-role-teacher{background:#b45309}
+.mt-role-student{background:#0369a1}
+.mt-live-dot{position:absolute;bottom:2px;right:2px;width:13px;height:13px;border-radius:50%;background:#22c55e;border:2px solid #fff}
+.mt-name{font-size:.8rem;font-weight:600;margin-top:6px;color:#fff;word-break:break-word}
+.mt-state{display:inline-block;font-size:.72rem;font-weight:800;padding:4px 10px;border-radius:999px}
+.mt-state-open{background:rgba(34,197,94,.22);color:#86efac}
+.mt-state-upcoming{background:rgba(255,255,255,.14);color:#e2e8f0}
+.mt-host{background:rgba(8,145,178,.16);border:1px solid rgba(103,232,249,.45);border-radius:14px;padding:16px 18px}
+.mt-speak{font-size:1.15rem;font-weight:800;padding:12px 34px;border-radius:999px;border:2px solid #f59e0b;background:#78350f;color:#fde68a;cursor:pointer}
+.mt-speak.speaking{background:#16a34a;border-color:#22c55e;color:#fff}
+.mt-count{font-variant-numeric:tabular-nums;font-weight:800}
+.mt-strip{display:flex;flex-wrap:wrap;align-items:center;gap:14px;background:linear-gradient(135deg,rgba(21,101,52,.92),rgba(3,52,78,.92));border:1px solid rgba(134,239,172,.5);border-radius:18px;padding:16px 22px;color:#fff;margin-bottom:28px}
+.mt-strip h4{color:#fff;margin:0}
+.mt-strip p{color:#d8e3ec;margin:0}
+</style>

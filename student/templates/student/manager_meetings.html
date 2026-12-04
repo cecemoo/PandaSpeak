@@ -1,0 +1,67 @@
+{% extends "account/base.html" %}
+{% block title %}Virtual Meetings | Manager{% endblock %}
+{% block content %}
+<main class="main">
+  <div class="page-title dark-background">
+    <div class="container position-relative">
+      <h1>📅 Virtual Meetings</h1>
+      <p>Schedule Panda Teacher meetings. Every student and teacher is notified and can opt in.</p>
+    </div>
+  </div>
+  <section class="section">
+    <div class="container" style="max-width:900px">
+      {% include 'student/_meeting_styles.html' %}
+      {% if messages %}{% for message in messages %}<div class="alert alert-{{ message.tags }} rounded-3">{{ message }}</div>{% endfor %}{% endif %}
+
+      <div class="mt-panel mb-4">
+        <h3>➕ Schedule a meeting</h3>
+        <form method="post" class="row g-3 mt-1">
+          {% csrf_token %}
+          <div class="col-12">
+            <label class="form-label" for="mm-topic">Topic (announced to everyone)</label>
+            <input type="text" id="mm-topic" name="topic" class="form-control" maxlength="200" required placeholder="e.g. Ordering food at a restaurant">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label" for="mm-date">Date</label>
+            <input type="date" id="mm-date" name="date" class="form-control" min="{{ today }}" required>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label" for="mm-time">Start time</label>
+            <input type="time" id="mm-time" name="time" class="form-control" required>
+          </div>
+          <div class="col-md-5">
+            <label class="form-label" for="mm-tz">Time zone</label>
+            <select id="mm-tz" name="timezone" class="form-select">
+              {% for zone in zones %}<option value="{{ zone }}" {% if zone == default_zone %}selected{% endif %}>{{ zone }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12">
+            <p class="mt-muted mb-2">Length: 15 minutes. The room opens 5 minutes early. Scheduling notifies all students and teachers.</p>
+            <button type="submit" class="btn btn-success rounded-pill px-4">Schedule &amp; notify everyone</button>
+          </div>
+        </form>
+      </div>
+
+      <h3 class="mb-3" style="color:#fff">Meetings</h3>
+      {% for row in rows %}
+      <div class="mt-panel mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+          <h4 class="mb-1">🐼 {{ row.meeting.topic }}</h4>
+          <span class="mt-state {% if row.state == 'open' %}mt-state-open{% else %}mt-state-upcoming{% endif %}">{{ row.state }}</span>
+        </div>
+        <p class="mt-muted mb-1">🕒 {{ row.meeting.starts_at|date:"D, M j, Y, g:i a" }} ({{ row.meeting.timezone_name }}) · {{ row.meeting.duration_minutes }} minutes · created by {{ row.meeting.created_by.email }}</p>
+        <p class="mt-muted mb-2">👥 Opted in: {{ row.participants|length }}</p>
+        {% include 'student/_meeting_participants.html' with participants=row.participants %}
+        {% if row.state != 'ended' %}
+        <form method="post" action="{% url 'manager_cancel_meeting' row.meeting.pk %}" class="mt-3" onsubmit="return confirm('Cancel this meeting and remove it?');">{% csrf_token %}
+          <button type="submit" class="btn btn-outline-danger rounded-pill btn-sm">Cancel meeting</button>
+        </form>
+        {% endif %}
+      </div>
+      {% empty %}
+      <div class="mt-panel text-center py-4"><p class="mt-muted mb-0">No meetings yet — schedule the first one above.</p></div>
+      {% endfor %}
+    </div>
+  </section>
+</main>
+{% endblock %}

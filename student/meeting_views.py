@@ -1,0 +1,255 @@
+"""Views for Panda Teacher virtual meetings (Cece, 2026-12-04).
+
+Flow: a manager schedules a meeting (topic, date, start time, time
+zone) from the Manager Dashboard; every student and teacher gets an
+in-app Notification; students and teachers opt in (RSVP) from the
+meetings page or their dashboard card; opted-in participants enter
+the room page, which embeds the call through the Jitsi Meet IFrame
+API (meet.jit.si — no account or keys), starts everyone muted, and
+drives unmute from the page's Speak button. Panda Teacher hosts from
+the page: an on-screen (and spoken, page-level TTS) greeting, the
+topic, and a countdown that ends the session for everyone when the
+scheduled minutes run out.
+"""
+import uuid
+from datetime import datetime, time as dt_time
+from zoneinfo import ZoneInfo
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required, user_passes_test
+from django.http import Http404
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from account.views import admin_only
+from course.timezone_utils import get_detected_timezone, get_viewer_timezone
+
+from . import meetings as meeting_helpers
+from .models import MeetingOptIn, VirtualMeeting
+from .study_buddy import ANIMAL_CHOICES, AVATAR_CHOICES
+from .study_buddy_views import _picker_choices, _process_identity_upload
+
+
+def _require_eligible(request):
+    """Raise 404 unless the signed-in user may use meetings (keeps the
+    pages invisible to accounts they are not meant for)."""
+    if not meeting_helpers.meetings_eligible(request.user):
+        raise Http404('Meetings are not available for this account.')
+
+
+def _meeting_times(request, meeting):
+    """The meeting's start in its scheduled zone and in the viewer's
+    own detected zone (the tutoring-slot display pattern)."""
+    viewer_name, _viewer_zone = get_viewer_timezone(request)
+    return {
+        'scheduled': '{} ({})'.format(
+            meeting_helpers.format_in_zone(
+                meeting.starts_at, meeting.timezone_name),
+            meeting.timezone_name),
+        'viewer': '{} ({})'.format(
+            meeting_helpers.format_in_zone(meeting.starts_at, viewer_name),
+            viewer_name),
+        'viewer_zone': viewer_name,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Manager: schedule + inspect meetings
+# ---------------------------------------------------------------------------
+
+@user_passes_test(admin_only, login_url='my_login')
+def manager_meetings(request):
+    detected_name, _zone = get_detected_timezone(request)
+    zones = list(meeting_helpers.COMMON_TIMEZONES)
+    if detected_name and detected_name not in zones:
+        zones.insert(0, detected_name)
+    default_zone = detected_name or 'America/Chicago'
+
+    if request.method == 'POST':
+        topic = (request.POST.get('topic') or '').strip()
+        date_raw = request.POST.get('date') or ''
+        time_raw = request.POST.get('time') or ''
+        zone_name = request.POST.get('timezone') or default_zone
+        error = None
+        starts_at = None
+        if not topic:
+            error = 'Please give the meeting a topic.'
+        elif zone_name not in zones:
+            error = 'Please choose a valid time zone.'
+        else:
+            try:
+                day = datetime.strptime(date_raw, '%Y-%m-%d').date()
+                clock = datetime.strptime(time_raw, '%H:%M').time()
+                starts_at = datetime.combine(
+                    day, clock, tzinfo=ZoneInfo(zone_name))
+            except ValueError:
+                error = 'Please pick a valid date and start time.'
+        if error is None and starts_at <= timezone.now():
+            error = 'The meeting start must be in the future.'
+        if error:
+            messages.error(request, error)
+        else:
+            meeting = VirtualMeeting.objects.create(
+                topic=topic, starts_at=starts_at,
+                duration_minutes=15, timezone_name=zone_name,
+                room_name='pandaspeak-{}'.format(uuid.uuid4().hex[:24]),
+                created_by=request.user)
+            sent = meeting_helpers.notify_new_meeting(meeting)
+            messages.success(
+                request,
+                'Meeting scheduled and {} students and teachers '
+                'notified.'.format(sent))
+            return redirect('manager_meetings')
+
+    rows = []
+    for meeting in VirtualMeeting.objects.order_by('-starts_at')[:20]:
+        rows.append({
+            'meeting': meeting,
+            'state': meeting.state(timezone.now()),
+            'participants': meeting_helpers.participants_for(meeting),
+        })
+    return render(request, 'student/manager_meetings.html', {
+        'rows': rows,
+        'zones': zones,
+        'default_zone': default_zone,
+        'today': timezone.localdate().isoformat(),
+    })
+
+
+@user_passes_test(admin_only, login_url='my_login')
+@require_POST
+def manager_cancel_meeting(request, pk):
+    meeting = get_object_or_404(VirtualMeeting, pk=pk)
+    meeting.delete()
+    messages.success(request, 'Meeting cancelled and removed.')
+    return redirect('manager_meetings')
+
+
+# ---------------------------------------------------------------------------
+# Students & teachers: list, opt in/out, room, teacher identity
+# ---------------------------------------------------------------------------
+
+@login_required(login_url='my_login')
+def meetings_home(request):
+    _require_eligible(request)
+    now = timezone.now()
+    upcoming = [m for m in VirtualMeeting.objects.order_by('starts_at')
+                if not m.has_ended(now)]
+    cards = []
+    for meeting in upcoming:
+        cards.append({
+            'meeting': meeting,
+            'state': meeting.state(now),
+            'times': _meeting_times(request, meeting),
+            'opted_in': meeting_helpers.opted_in(meeting, request.user),
+            'participants': meeting_helpers.participants_for(meeting),
+        })
+    identity = None
+    if getattr(request.user, 'is_teacher', False):
+        identity = meeting_helpers.participant_identity(request.user)
+    return render(request, 'student/meetings_home.html', {
+        'cards': cards,
+        'is_teacher': getattr(request.user, 'is_teacher', False),
+        'identity': identity,
+    })
+
+
+@login_required(login_url='my_login')
+@require_POST
+def meeting_opt_in(request, pk):
+    _require_eligible(request)
+    meeting = get_object_or_404(VirtualMeeting, pk=pk)
+    if not meeting.has_ended(timezone.now()):
+        MeetingOptIn.objects.get_or_create(meeting=meeting, user=request.user)
+    return redirect(request.POST.get('next') or reverse('meetings_home'))
+
+
+@login_required(login_url='my_login')
+@require_POST
+def meeting_opt_out(request, pk):
+    _require_eligible(request)
+    meeting = get_object_or_404(VirtualMeeting, pk=pk)
+    MeetingOptIn.objects.filter(meeting=meeting, user=request.user).delete()
+    return redirect(request.POST.get('next') or reverse('meetings_home'))
+
+
+@login_required(login_url='my_login')
+def meeting_room(request, pk):
+    _require_eligible(request)
+    meeting = get_object_or_404(VirtualMeeting, pk=pk)
+    if not meeting_helpers.opted_in(meeting, request.user):
+        # The room is for opted-in participants only.
+        raise Http404('Please opt in to this meeting first.')
+    now = timezone.now()
+    identity = meeting_helpers.participant_identity(request.user)
+    avatar_url = ''
+    if identity['image'].get('kind') == 'upload':
+        avatar_url = request.build_absolute_uri(identity['image']['url'])
+    return render(request, 'student/meeting_room.html', {
+        'meeting': meeting,
+        'state': meeting.state(now),
+        'times': _meeting_times(request, meeting),
+        'participants': meeting_helpers.participants_for(meeting),
+        'identity': identity,
+        'avatar_url': avatar_url,
+        'ends_at_epoch': int(meeting.ends_at.timestamp()),
+        'starts_at_epoch': int(meeting.starts_at.timestamp()),
+        'greeting': meeting_helpers.greeting_lines(meeting),
+        'closing': meeting_helpers.closing_lines(),
+    })
+
+
+@login_required(login_url='my_login')
+def teacher_identity_settings(request):
+    if not getattr(request.user, 'is_teacher', False):
+        raise Http404('Teacher identity settings are for teachers.')
+    profile = meeting_helpers.get_or_create_teacher_profile(request.user)
+    if request.method == 'POST':
+        nickname = (request.POST.get('nickname') or '').strip()
+        if len(nickname) > 30:
+            messages.error(request, 'Please keep your nickname to 30 characters or fewer.')
+            return redirect('teacher_identity_settings')
+        processed_upload = None
+        uploaded = request.FILES.get('image_file')
+        if uploaded:
+            processed_upload, error = _process_identity_upload(uploaded)
+            if error:
+                messages.error(request, error)
+                return redirect('teacher_identity_settings')
+        choice = (request.POST.get('image_choice') or '').strip()
+        choice_type = choice_key = None
+        if processed_upload is None and choice:
+            if choice == 'default':
+                choice_type, choice_key = 'animal', 'panda'
+            elif choice.startswith('avatar:') or choice.startswith('animal:'):
+                choice_type, _, choice_key = choice.partition(':')
+                choices = AVATAR_CHOICES if choice_type == 'avatar' else ANIMAL_CHOICES
+                if choice_key not in choices:
+                    messages.error(request, 'That picture choice is not available.')
+                    return redirect('teacher_identity_settings')
+            else:
+                messages.error(request, 'That picture choice is not available.')
+                return redirect('teacher_identity_settings')
+        profile.nickname = nickname
+        if processed_upload is not None:
+            if profile.image_upload:
+                profile.image_upload.delete(save=False)
+            profile.image_upload = processed_upload
+            profile.image_type = 'upload'
+        elif choice_type is not None:
+            if choice == 'default' and profile.image_upload:
+                profile.image_upload.delete(save=False)
+                profile.image_upload = None
+            profile.image_type = choice_type
+            profile.image_key = choice_key
+        profile.save()
+        messages.success(request, 'Your meeting identity is saved.')
+        return redirect('teacher_identity_settings')
+    return render(request, 'student/teacher_identity.html', {
+        'profile': profile,
+        'identity': meeting_helpers.participant_identity(request.user),
+        'avatar_choices': _picker_choices(AVATAR_CHOICES, profile, 'avatar'),
+        'animal_choices': _picker_choices(ANIMAL_CHOICES, profile, 'animal'),
+    })

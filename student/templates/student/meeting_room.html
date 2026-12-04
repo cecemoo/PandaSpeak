@@ -1,0 +1,209 @@
+{% extends "account/base.html" %}
+{% block title %}{{ meeting.topic }} | PandaSpeak Meeting{% endblock %}
+{% block content %}
+<main class="main">
+  <div class="page-title dark-background">
+    <div class="container position-relative">
+      <h1>🐼 {{ meeting.topic }}</h1>
+      <p>Panda Teacher's virtual meeting room</p>
+    </div>
+  </div>
+  <section class="section">
+    <div class="container-fluid" style="max-width:1400px">
+      {% include 'student/_meeting_styles.html' %}
+      {{ identity|json_script:"mt-identity" }}
+      {{ avatar_url|json_script:"mt-avatar" }}
+
+      {% if state == 'ended' %}
+      <div class="mt-panel text-center py-5">
+        <p style="font-size:1.3rem"><strong>🐼 This meeting has ended.</strong></p>
+        <p class="mt-muted">{{ closing.zh }}</p>
+        <p class="mt-muted">{{ closing.en }}</p>
+        <a href="{% url 'meetings_home' %}" class="btn btn-success rounded-pill px-4 mt-2">Back to meetings</a>
+      </div>
+
+      {% elif state == 'upcoming' %}
+      <div class="mt-panel">
+        <div class="text-center py-3">
+          <p style="font-size:1.3rem"><strong>🐼 Panda Teacher is getting ready…</strong></p>
+          <p class="mt-muted mb-1">🕒 Scheduled time: <strong>{{ times.scheduled }}</strong></p>
+          <p class="mt-muted">🌍 Your time: <strong>{{ times.viewer }}</strong></p>
+          <p class="mt-muted">The room opens {{ meeting.JOIN_EARLY_MINUTES }} minutes before the start.
+            It will be ready in <span class="mt-count" id="mt-wait-count">…</span> — this page refreshes itself when the room opens.</p>
+        </div>
+        <h4>Who's coming</h4>
+        {% include 'student/_meeting_participants.html' %}
+      </div>
+      <script>
+      (function(){
+        var openAt = ({{ starts_at_epoch }} - {{ meeting.JOIN_EARLY_MINUTES }} * 60) * 1000;
+        var el = document.getElementById('mt-wait-count');
+        function tick(){
+          var left = Math.max(0, Math.round((openAt - Date.now()) / 1000));
+          var m = Math.floor(left / 60), s = left % 60;
+          el.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+          if (left <= 0) { window.location.reload(); return; }
+          setTimeout(tick, 1000);
+        }
+        tick();
+      })();
+      </script>
+
+      {% else %}
+      <div class="mt-host mb-3 d-flex gap-3 align-items-start">
+        <div style="font-size:2.4rem;line-height:1">🐼</div>
+        <div>
+          <strong>Panda Teacher says:</strong>
+          <div>{{ greeting.zh }}</div>
+          <div class="mt-muted">{{ greeting.en }}</div>
+          <div class="mt-muted mt-1">⏱️ Time left: <span class="mt-count" id="mt-count">…</span> · Topic: <strong>{{ meeting.topic }}</strong></div>
+        </div>
+      </div>
+
+      <div class="mt-panel">
+        <h4>Who's here</h4>
+        {% include 'student/_meeting_participants.html' %}
+
+        <div id="mt-prejoin" class="text-center py-4">
+          <p class="mt-muted">You join <strong>muted</strong>. Press the <strong>Speak</strong> button when you want to talk — tap it to talk, tap again to mute; or press and hold it while you speak.</p>
+          <p class="d-flex align-items-center justify-content-center gap-2">You appear as {% include 'student/_sb_identity_image.html' with img=identity.image size=40 %} <strong>{{ identity.name }}</strong> <span class="mt-role mt-role-{{ identity.role|lower }}" style="position:static;transform:none">{{ identity.role }}</span></p>
+          <button type="button" id="mt-join" class="btn btn-success rounded-pill px-5 py-2" style="font-size:1.1rem;font-weight:700">🎥 Join the meeting</button>
+        </div>
+
+        <div id="mt-live" hidden>
+          <div id="mt-call" style="width:100%;height:62vh;min-height:420px;background:#000;border-radius:12px;overflow:hidden"></div>
+          <div class="text-center mt-3">
+            <button type="button" id="mt-speak" class="mt-speak">🎤 Speak</button>
+            <p class="mt-muted mt-2 mb-0" id="mt-speak-hint">You are muted. Tap Speak to talk; tap again to mute. Or press and hold while you speak.</p>
+          </div>
+        </div>
+
+        <div id="mt-ended" class="text-center py-4" hidden>
+          <p style="font-size:1.25rem"><strong>🐼 Time's up — the meeting has ended.</strong></p>
+          <p class="mt-muted">{{ closing.zh }}</p>
+          <p class="mt-muted">{{ closing.en }}</p>
+          <a href="{% url 'meetings_home' %}" class="btn btn-success rounded-pill px-4">Back to meetings</a>
+        </div>
+      </div>
+
+      <script src="https://meet.jit.si/external_api.js"></script>
+      <script>
+      (function(){
+        var me = JSON.parse(document.getElementById('mt-identity').textContent);
+        var avatarUrl = JSON.parse(document.getElementById('mt-avatar').textContent);
+        var endsAt = {{ ends_at_epoch }} * 1000;
+        var api = null, muted = true, ended = false;
+
+        function speak(text, lang){
+          try {
+            var u = new SpeechSynthesisUtterance(text);
+            u.lang = lang;
+            var voices = window.speechSynthesis.getVoices();
+            for (var i = 0; i < voices.length; i++) {
+              if (voices[i].lang && voices[i].lang.indexOf(lang.split('-')[0]) === 0) { u.voice = voices[i]; break; }
+            }
+            window.speechSynthesis.speak(u);
+          } catch (e) { /* page-level speech is a bonus; the text is on screen */ }
+        }
+        function pandaSays(zh, en){
+          if (!('speechSynthesis' in window)) return;
+          window.speechSynthesis.cancel();
+          speak(zh, 'zh-TW');
+          speak(en, 'en-US');
+        }
+
+        function markLive(name, on){
+          document.querySelectorAll('.mt-person').forEach(function(person){
+            if (person.getAttribute('data-display-name') === name) {
+              var dot = person.querySelector('.mt-live-dot');
+              if (dot) dot.hidden = !on;
+            }
+          });
+        }
+
+        var speakBtn = document.getElementById('mt-speak');
+        function paintSpeak(){
+          speakBtn.textContent = muted ? '🎤 Speak' : '🔊 You are live — tap to mute';
+          speakBtn.classList.toggle('speaking', !muted);
+          document.getElementById('mt-speak-hint').textContent = muted
+            ? 'You are muted. Tap Speak to talk; tap again to mute. Or press and hold while you speak.'
+            : 'Everyone can hear you now. Tap the button again when you finish speaking.';
+        }
+
+        function endMeeting(){
+          if (ended) return;
+          ended = true;
+          pandaSays('{{ closing.zh|escapejs }}', '{{ closing.en|escapejs }}');
+          if (api) {
+            try { api.executeCommand('hangup'); } catch (e) {}
+            setTimeout(function(){ try { api.dispose(); } catch (e) {} }, 2000);
+          }
+          document.getElementById('mt-live').hidden = true;
+          document.getElementById('mt-ended').hidden = false;
+        }
+
+        var countEl = document.getElementById('mt-count');
+        function tick(){
+          var left = Math.max(0, Math.round((endsAt - Date.now()) / 1000));
+          var m = Math.floor(left / 60), s = left % 60;
+          countEl.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+          if (left <= 0) { endMeeting(); return; }
+          setTimeout(tick, 500);
+        }
+        tick();
+
+        document.getElementById('mt-join').addEventListener('click', function(){
+          document.getElementById('mt-prejoin').hidden = true;
+          document.getElementById('mt-live').hidden = false;
+          pandaSays('{{ greeting.zh|escapejs }}', '{{ greeting.en|escapejs }}');
+          api = new JitsiMeetExternalAPI('meet.jit.si', {
+            roomName: '{{ meeting.room_name }}',
+            parentNode: document.getElementById('mt-call'),
+            width: '100%', height: '100%',
+            userInfo: { displayName: me.name },
+            configOverwrite: {
+              startWithAudioMuted: true,
+              prejoinPageEnabled: false,
+              disableDeepLinking: true
+            }
+          });
+          if (avatarUrl) {
+            try { api.executeCommand('avatarUrl', avatarUrl); } catch (e) {}
+          }
+          api.addEventListener('audioMuteStatusChanged', function(e){
+            muted = !!e.muted; paintSpeak();
+          });
+          api.addEventListener('participantJoined', function(e){ markLive(e.displayName, true); });
+          api.addEventListener('participantLeft', function(e){ markLive(e.displayName, false); });
+          api.addEventListener('readyToClose', function(){ endMeeting(); });
+
+          // Speak button: a quick tap toggles mute; press-and-hold is
+          // push-to-talk (release mutes again).
+          var downAt = 0, holdTalk = false;
+          speakBtn.addEventListener('pointerdown', function(ev){
+            ev.preventDefault();
+            downAt = Date.now();
+            if (muted) { api.executeCommand('toggleAudio'); holdTalk = true; }
+          });
+          speakBtn.addEventListener('pointerup', function(){
+            if (!holdTalk) {
+              // Currently live from an earlier tap: this tap mutes.
+              if (!muted) api.executeCommand('toggleAudio');
+              return;
+            }
+            var held = Date.now() - downAt;
+            holdTalk = false;
+            if (held >= 450 && !muted) {
+              api.executeCommand('toggleAudio'); // push-to-talk release
+            }
+            // A short tap leaves the mic on (toggle behaviour).
+          });
+          paintSpeak();
+        });
+      })();
+      </script>
+      {% endif %}
+    </div>
+  </section>
+</main>
+{% endblock %}

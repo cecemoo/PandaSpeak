@@ -1,0 +1,50 @@
+{% extends "account/base.html" %}
+{% block title %}My Meeting Identity | PandaSpeak{% endblock %}
+{% block content %}
+<main class="main">
+  <div class="page-title dark-background">
+    <div class="container position-relative">
+      <h1>🎭 My Meeting Identity</h1>
+      <p>Your nickname and picture are how students see you in virtual meetings.</p>
+    </div>
+  </div>
+  <section class="section">
+    <div class="container" style="max-width:800px">
+      {% include 'student/_meeting_styles.html' %}
+      {% if messages %}{% for message in messages %}<div class="alert alert-{{ message.tags }} rounded-3">{{ message }}</div>{% endfor %}{% endif %}
+      <div class="mt-panel">
+        <p class="d-flex align-items-center gap-2">You appear in meetings as: {% include 'student/_sb_identity_image.html' with img=identity.image size=44 %} <strong>{{ identity.name }}</strong> <span class="mt-role mt-role-teacher" style="position:static;transform:none">Teacher</span></p>
+        <form method="post" enctype="multipart/form-data" class="mt-3">
+          {% csrf_token %}
+          <div class="mb-3">
+            <label class="form-label" for="ti-nickname">Nickname (shown instead of your name when set)</label>
+            <input type="text" id="ti-nickname" name="nickname" value="{{ profile.nickname }}" maxlength="30" class="form-control" placeholder="e.g. PandaLaoshi" style="max-width:420px">
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="ti-file">Upload your own picture</label>
+            <input type="file" id="ti-file" name="image_file" accept="image/*" class="form-control" style="max-width:420px">
+          </div>
+          <p class="mt-muted mb-1">…or pick a character avatar:</p>
+          <div class="d-flex flex-wrap gap-2 mb-3">
+            {% for c in avatar_choices %}
+            <label class="sb-pick" title="Avatar"><input type="radio" name="image_choice" value="avatar:{{ c.key }}" {% if c.selected %}checked{% endif %}><span class="sb-medallion" style="--sbsize:56px;background:{{ c.gradient }}">{{ c.emoji }}</span></label>
+            {% endfor %}
+          </div>
+          <p class="mt-muted mb-1">…or an animal medallion:</p>
+          <div class="d-flex flex-wrap gap-2 mb-3">
+            {% for c in animal_choices %}
+            <label class="sb-pick" title="Animal"><input type="radio" name="image_choice" value="animal:{{ c.key }}" {% if c.selected %}checked{% endif %}><span class="sb-medallion" style="--sbsize:56px;background:{{ c.gradient }}">{{ c.emoji }}</span></label>
+            {% endfor %}
+          </div>
+          <div class="form-check mb-4">
+            <input type="radio" name="image_choice" value="default" class="form-check-input" id="ti-default">
+            <label class="form-check-label" for="ti-default">Use the default panda 🐼 (removes an uploaded picture)</label>
+          </div>
+          <button type="submit" class="btn btn-success rounded-pill px-4">Save my identity</button>
+          <a href="{% url 'meetings_home' %}" class="btn btn-outline-light rounded-pill ms-2">Back to meetings</a>
+        </form>
+      </div>
+    </div>
+  </section>
+</main>
+{% endblock %}
