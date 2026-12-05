@@ -53,6 +53,7 @@ jobs:
             (crontab -l 2>/dev/null | grep -v 'send_subscription_reminders' || true; echo '0 9 * * * cd $HOME/PandaSpeak && $HOME/PandaSpeak/venv/bin/python manage.py send_subscription_reminders >> $HOME/PandaSpeak/subscription_reminder_cron.log 2>&1') | crontab -
             (crontab -l 2>/dev/null | grep -v 'send_inactivity_reminders' || true; echo '0 10 * * * cd $HOME/PandaSpeak && $HOME/PandaSpeak/venv/bin/python manage.py send_inactivity_reminders >> $HOME/PandaSpeak/inactivity_reminder_cron.log 2>&1') | crontab -
             (crontab -l 2>/dev/null | grep -v 'manage.py finalize_timed_tests' || true; echo '* * * * * cd $HOME/PandaSpeak && $HOME/PandaSpeak/venv/bin/python manage.py finalize_timed_tests >> $HOME/PandaSpeak/timed_test_cron.log 2>&1') | crontab -
+            (crontab -l 2>/dev/null | grep -v 'pay_referral_earnings' || true; echo '15 6 1 * * cd $HOME/PandaSpeak && $HOME/PandaSpeak/venv/bin/python manage.py pay_referral_earnings >> $HOME/PandaSpeak/referral_payout_cron.log 2>&1') | crontab -
             # Panda AI Teacher needs ffmpeg/ffprobe; EC2 has neither and
             # there is no apt step, so install a static build into the
             # project-local bin/ (the app checks there before PATH).

@@ -5,6 +5,7 @@ from . import paypal_subscription_views
 from . import subscription_guard_views
 from . import cancel_views
 from . import manager_views
+from . import referral_payout_views
 
 urlpatterns = [
     path('subscribe/', subscription_guard_views.guarded_subscribe, name='subscribe'),
@@ -25,6 +26,9 @@ urlpatterns = [
     path('paypal/webhook/', paypal_subscription_views.paypal_subscription_webhook, name='paypal_subscription_webhook'),
     path('checkout/<int:payment_id>/', views.create_tutoring_checkout_session, name='create_tutoring_checkout_session'),
     path('success/', paypal_subscription_views.paypal_subscription_success, name='subscription_success'),
+    path('referrals/stripe/onboard/', referral_payout_views.referral_stripe_onboard, name='referral_stripe_onboard'),
+    path('referrals/stripe/refresh/', referral_payout_views.referral_stripe_refresh, name='referral_stripe_refresh'),
+    path('referrals/stripe/return/', referral_payout_views.referral_stripe_return, name='referral_stripe_return'),
     path('cancel-plus/', cancel_views.cancel_plus, name='cancel_plus'),
     path('cancel/', cancel_views.cancel_subscription, name='cancel_subscription'),
 ]

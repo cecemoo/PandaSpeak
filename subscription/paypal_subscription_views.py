@@ -9,6 +9,7 @@ from django.utils.dateparse import parse_datetime
 from django.views.decorators.csrf import csrf_exempt
 import requests
 
+from . import cash_referrals
 from .checkout_consent import require_checkout_consent
 from .models import Subscription
 from .views import _paypal_access_token, _paypal_headers, _get_or_create_paypal_product, _get_or_create_paypal_plan
@@ -203,6 +204,22 @@ def paypal_subscription_webhook(request):
 
     event_type = event.get("event_type", "")
     resource = event.get("resource") or {}
+
+    if event_type in ("PAYMENT.SALE.REFUNDED", "PAYMENT.SALE.REVERSED"):
+        # The refund/reversal resource points back at the original sale.
+        sale_id = resource.get("sale_id") or ""
+        if not sale_id:
+            for link in resource.get("links") or []:
+                if link.get("rel") == "sale" and link.get("href"):
+                    sale_id = link["href"].rstrip("/").rsplit("/", 1)[-1]
+                    break
+        if sale_id:
+            cash_referrals.void_earning_by_reference(
+                f"paypal_sale:{sale_id}",
+                reason="PayPal payment refunded or reversed",
+            )
+        return HttpResponse(status=200)
+
     subscription_id = None
     if event_type.startswith("BILLING.SUBSCRIPTION."):
         subscription_id = resource.get("id")
@@ -212,7 +229,18 @@ def paypal_subscription_webhook(request):
     if subscription_id:
         data = _paypal_subscription_details(subscription_id, access_token=access_token)
         if data:
-            _sync_verified_paypal_subscription(data)
+            subscription = _sync_verified_paypal_subscription(data)
+            if event_type == "PAYMENT.SALE.COMPLETED" and subscription is not None:
+                # One sale = one confirmed annual payment (first or renewal):
+                # credit the $1 cash referral earning for it.
+                sale_id = resource.get("id") or ""
+                if sale_id:
+                    cash_referrals.credit_earning(
+                        payer=subscription.user,
+                        source="base",
+                        provider="paypal",
+                        payment_reference=f"paypal_sale:{sale_id}",
+                    )
         elif event_type in ("BILLING.SUBSCRIPTION.ACTIVATED", "PAYMENT.SALE.COMPLETED"):
             return HttpResponse(status=500)  # PayPal retries; do not lose paid activation
 

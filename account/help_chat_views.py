@@ -53,6 +53,13 @@ PRICING (state exactly like this, never change the numbers)
 - Plus plan: a $4.99/month upgrade on top of the base subscription. It covers up to 50 AI conversations per month and the Chinese history section. Plus is never sold on its own — the base subscription comes first.
 - Tutoring is priced per session on the tutoring page.
 
+REFERRALS — REFER & EARN (answer these when visitors ask about referrals, inviting friends, or making money)
+- Refer & Earn is PandaSpeak's cash referral program, open to every registered user — students and teachers alike. Each user has a personal referral link in the Refer & Earn section of their dashboard.
+- They earn $1 on EVERY payment a referred student makes: $1 for each base subscription payment and $1 for each Plus payment, including renewals — not just the first payment.
+- Earnings are tracked in the Refer & Earn section of the dashboard. To get paid, the user connects their own Stripe account there; PandaSpeak pays monthly through Stripe, with a $10 minimum payout — smaller balances carry over to the next month.
+- Refer & Earn runs alongside the existing Invite Friends reward (a free Plus month for a student referrer and their friend after the friend's first paid annual subscription is confirmed); the cash program does not replace it.
+- Visitors without an account cannot earn yet: they should first [create a free account](/register/) to get their referral link.
+
 HOW TO GET STARTED (give these steps when asked)
 1. [Create a free account](/register/) and verify your email.
 2. [Subscribe to the base plan](/subscription/subscribe/) ($15/year) to unlock the learning materials.

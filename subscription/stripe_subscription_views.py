@@ -13,6 +13,7 @@ from django.utils import timezone as django_timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from account.models import Notification
+from . import cash_referrals
 from .checkout_consent import require_checkout_consent
 from .purchase_blocklist import purchase_blocked_response
 from .models import Subscription
@@ -271,6 +272,57 @@ def _apply_reward_to_upcoming_plus_invoice(invoice):
     stripe.Invoice.modify(_stripe_value(invoice, "id"), api_key=_subscription_api_key(), discounts=[{"coupon": coupon.id}], metadata={**dict(invoice_metadata), "pandaspeak_referral_reward": "1", "pandaspeak_reward_user_id": str(user.pk)})
 
 
+def _credit_cash_referral_for_invoice(invoice, remote, purpose):
+    """Credit the $1 cash referral earning for one paid Stripe invoice.
+
+    Runs on invoice.paid for the base and Plus subscriptions, for the first
+    payment and every renewal. A $0 invoice (e.g. a free Plus month from the
+    referral promotion) is not a payment and earns nothing.
+    """
+    if (_stripe_value(invoice, "amount_paid", 0) or 0) <= 0:
+        return
+    invoice_id = _stripe_value(invoice, "id")
+    if not invoice_id:
+        return
+    metadata = _stripe_value(remote, "metadata", {}) or {}
+    try:
+        user = User.objects.get(pk=_stripe_value(metadata, "user_id"))
+    except (User.DoesNotExist, ValueError, TypeError):
+        return
+    cash_referrals.credit_earning(
+        payer=user,
+        source="plus" if purpose == "pandaspeak_plus_addon" else "base",
+        provider="stripe",
+        payment_reference=f"stripe_invoice:{invoice_id}",
+        provider_charge_id=_stripe_value(invoice, "charge", "") or "",
+        provider_payment_intent_id=_stripe_value(invoice, "payment_intent", "") or "",
+    )
+
+
+def _void_cash_referral_for_refunded_charge(charge):
+    """Void the referral earning when a Stripe charge is fully refunded."""
+    if not _stripe_value(charge, "refunded", False):
+        return
+    invoice_id = _stripe_value(charge, "invoice", "")
+    cash_referrals.void_earnings_for_charge(
+        provider="stripe",
+        charge_id=_stripe_value(charge, "id", "") or "",
+        payment_intent_id=_stripe_value(charge, "payment_intent", "") or "",
+        payment_reference=f"stripe_invoice:{invoice_id}" if invoice_id else "",
+        reason="Stripe payment refunded",
+    )
+
+
+def _void_cash_referral_for_dispute(dispute):
+    """Void the referral earning tied to a disputed Stripe charge."""
+    cash_referrals.void_earnings_for_charge(
+        provider="stripe",
+        charge_id=_stripe_value(dispute, "charge", "") or "",
+        payment_intent_id=_stripe_value(dispute, "payment_intent", "") or "",
+        reason="Stripe payment disputed",
+    )
+
+
 def _consume_reward_from_paid_invoice(invoice):
     metadata = _stripe_value(invoice, "metadata", {}) or {}
     if _stripe_value(metadata, "pandaspeak_referral_reward") != "1" or (_stripe_value(invoice, "amount_due", 0) or 0) != 0:
@@ -421,6 +473,9 @@ def stripe_subscription_webhook(request):
     try:
         if event_type == "charge.dispute.created":
             _record_subscription_dispute(obj)
+            _void_cash_referral_for_dispute(obj)
+        elif event_type == "charge.refunded":
+            _void_cash_referral_for_refunded_charge(obj)
         elif event_type in ("charge.dispute.updated", "charge.dispute.closed"):
             _update_subscription_dispute_status(obj)
         elif event_type == "invoice.created":
@@ -455,8 +510,11 @@ def stripe_subscription_webhook(request):
                     _sync_plus_from_stripe(remote, payment_confirmed=confirmed)
                     if confirmed:
                         _consume_reward_from_paid_invoice(obj)
+                        _credit_cash_referral_for_invoice(obj, remote, purpose)
                 elif purpose == "pandaspeak_annual_subscription":
                     _sync_base_from_stripe(remote, payment_confirmed=confirmed)
+                    if confirmed:
+                        _credit_cash_referral_for_invoice(obj, remote, purpose)
     except stripe.error.StripeError:
         return HttpResponse(status=500)
     return HttpResponse(status=200)

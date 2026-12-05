@@ -153,3 +153,4 @@ class TutoringPayment(models.Model):
 
 
 from .referral_models import PlusReward, Referral  # noqa: E402,F401
+from .cash_referral_models import ReferralEarning, ReferralPayout  # noqa: E402,F401

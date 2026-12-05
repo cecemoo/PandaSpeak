@@ -33,6 +33,23 @@ class PublicPageContentTests(TestCase):
                      "I've got this", '學中文很快樂'):
             self.assertIn(name, html)
 
+    def test_about_describes_cash_referral_program(self):
+        html = self._get('about')
+        for text in ('Grow Together, Earn Together', 'Refer &amp; Earn',
+                     '$1 on', 'every', 'payment they make',
+                     'connect your own Stripe account', 'minimum payout $10'):
+            self.assertIn(text, html)
+
+    def test_faq_describes_cash_referral_program(self):
+        html = self._get('faq')
+        for text in ('What is the Refer &amp; Earn cash referral program?',
+                     'How much do I earn from referrals, and when?',
+                     'How and when do I get paid my referral earnings?',
+                     'Does Refer &amp; Earn replace the free Plus month referral reward?',
+                     'Where do I find my referral link and my earnings?',
+                     '$10 minimum payout', 'renewals earn $1 too'):
+            self.assertIn(text, html)
+
     def test_faq_describes_new_features_and_plus(self):
         html = self._get('faq')
         for name in ('Panda Teacher', 'Treasure Hunt Adventure',

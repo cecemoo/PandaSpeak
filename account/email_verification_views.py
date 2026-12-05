@@ -42,7 +42,13 @@ def _send_manager_registration_email(new_user, user_type):
     except Exception:
         logger.exception(
             'Registration notification email failed for %s', new_user.email)
-from subscription.referrals import REFERRAL_SESSION_KEY, attach_referral_from_code, remember_referral
+from subscription.referrals import (
+    REFERRAL_COOKIE_MAX_AGE,
+    REFERRAL_COOKIE_NAME,
+    REFERRAL_SESSION_KEY,
+    attach_referral_from_code,
+    remember_referral,
+)
 
 
 def _send_verification_email(request, user):
@@ -133,7 +139,8 @@ def register(request):
         if not new_user.is_teacher:
             attach_referral_from_code(
                 new_user,
-                request.session.pop(REFERRAL_SESSION_KEY, ''),
+                request.session.pop(REFERRAL_SESSION_KEY, '')
+                or request.COOKIES.get(REFERRAL_COOKIE_NAME, ''),
             )
 
         _send_verification_email(request, new_user)
@@ -162,9 +169,26 @@ def register(request):
                 reverse('manager_dashboard'),
             )
 
-        return render(request, 'account/verification_sent.html', {'email': new_user.email})
+        response = render(request, 'account/verification_sent.html', {'email': new_user.email})
+        # The referral code is consumed by this registration; do not let the
+        # durable cookie attribute a second account from the same browser.
+        response.delete_cookie(REFERRAL_COOKIE_NAME)
+        return response
 
-    return render(request, 'account/register.html', {'RegisterForm': form})
+    response = render(request, 'account/register.html', {'RegisterForm': form})
+    ref_code = (request.GET.get('ref') or '').strip()[:32]
+    if ref_code:
+        # Persist the referrer for 30 days alongside the session, so the
+        # attribution survives browsing away and coming back to register.
+        response.set_cookie(
+            REFERRAL_COOKIE_NAME,
+            ref_code,
+            max_age=REFERRAL_COOKIE_MAX_AGE,
+            httponly=True,
+            samesite='Lax',
+            secure=bool(getattr(settings, 'SESSION_COOKIE_SECURE', False)),
+        )
+    return response
 
 
 def verify_email(request, uidb64, token):

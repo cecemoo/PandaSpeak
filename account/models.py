@@ -29,6 +29,7 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
     )
     
     stripe_account_id = models.CharField(max_length=255, blank=True, null=True)
+    stripe_payouts_enabled = models.BooleanField(default=False)
     stripe_connect_terms_accepted_at = models.DateTimeField(blank=True, null=True)
     stripe_connect_terms_version = models.CharField(max_length=40, blank=True, default="")
 

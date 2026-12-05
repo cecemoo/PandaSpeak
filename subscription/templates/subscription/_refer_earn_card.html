@@ -1,0 +1,96 @@
+{% load static %}
+{% if not hide_refer_earn_card %}
+<style>
+.refer-earn-card{margin:0 0 28px;padding:24px;border-radius:18px;background:linear-gradient(135deg,rgba(120,72,10,.94),rgba(30,64,175,.9));border:1px solid rgba(251,191,36,.55);box-shadow:0 12px 30px rgba(0,0,0,.12);color:#fff}
+.refer-earn-card h3{margin:0 0 6px;color:#fff}
+.refer-earn-card p{margin:0;color:#fef3c7}
+.refer-earn-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}
+.refer-earn-badge{white-space:nowrap;padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.14);color:#fde68a;font-weight:800;font-size:.8rem}
+.refer-earn-share-row{display:flex;gap:10px;align-items:stretch;margin-top:16px}
+.refer-earn-link{flex:1;min-width:0;padding:11px 13px;border:1px solid rgba(255,255,255,.25);border-radius:12px;background:rgba(255,255,255,.1);color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.refer-earn-copy{border:0;border-radius:999px;padding:10px 18px;background:#fff;color:#92400e;font-weight:900;cursor:pointer}
+.refer-earn-stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.refer-earn-stat{padding:6px 10px;border-radius:999px;background:rgba(0,0,0,.18);font-size:.78rem;color:#fef3c7}
+.refer-earn-recent{margin-top:14px;padding:12px 14px;border-radius:13px;background:rgba(0,0,0,.15)}
+.refer-earn-recent h5{margin:0 0 8px;color:#fff;font-size:.9rem}
+.refer-earn-recent ul{list-style:none;margin:0;padding:0}
+.refer-earn-recent li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.12);font-size:.84rem;color:#fef3c7}
+.refer-earn-recent li:last-child{border-bottom:0}
+.refer-earn-status{font-size:.72rem;font-weight:800;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.16);color:#fff}
+.refer-earn-stripe{margin-top:14px;padding:12px 14px;border-radius:13px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);font-size:.86rem;color:#fef3c7}
+.refer-earn-stripe strong{color:#fff}
+.refer-earn-stripe .btn-stripe{display:inline-block;margin-top:8px;border:0;border-radius:999px;padding:9px 18px;background:#635bff;color:#fff;font-weight:800;text-decoration:none;cursor:pointer}
+.refer-earn-terms{display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:.8rem;color:#fef3c7;text-align:left}
+@media(max-width:768px){.refer-earn-head{flex-direction:column}.refer-earn-share-row{flex-direction:column}.refer-earn-copy{align-self:flex-start}}
+</style>
+<section class="refer-earn-card" aria-labelledby="refer-earn-title">
+  <div class="refer-earn-head">
+    <div>
+      <h3 id="refer-earn-title">💰 Refer &amp; Earn</h3>
+      <p>$1 every time a student you referred pays — $1 for each base subscription payment and $1 for each Plus payment. Earnings are paid monthly to your connected Stripe account (minimum payout $10).</p>
+    </div>
+    <span class="refer-earn-badge">$1 per payment</span>
+  </div>
+  <div class="refer-earn-share-row">
+    <div class="refer-earn-link" id="cash-referral-link" title="{{ cash_referral_url }}">{{ cash_referral_url }}</div>
+    <button type="button" class="refer-earn-copy" id="copy-cash-referral-link">Copy Invite Link</button>
+  </div>
+  <div class="refer-earn-stats">
+    <span class="refer-earn-stat">Referred subscribers: <strong>{{ referred_subscribers }}</strong></span>
+    <span class="refer-earn-stat">Earned this month: <strong>${{ earnings_this_month }}</strong></span>
+    <span class="refer-earn-stat">Pending balance: <strong>${{ pending_balance }}</strong></span>
+    <span class="refer-earn-stat">Total earned: <strong>${{ total_earned }}</strong></span>
+  </div>
+  {% if recent_earnings %}
+  <div class="refer-earn-recent">
+    <h5>Recent earnings</h5>
+    <ul>
+      {% for earning in recent_earnings %}
+      <li>
+        <span>{{ earning.created_at|date:"M j, Y" }} · {{ earning.source_label }}</span>
+        <span>{% if earning.status == "void" %}<span class="refer-earn-status">Voided</span>{% elif earning.status == "paid" %}<span class="refer-earn-status">Paid</span>{% endif %} <strong>+$1.00</strong></span>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <div class="refer-earn-stripe">
+    {% if cash_stripe_payouts_enabled %}
+      <strong>✅ Stripe connected — payouts enabled.</strong> Your referral earnings will be paid to your Stripe account each month once your pending balance reaches $10.
+      <br><a class="btn-stripe" href="{% url 'referral_stripe_onboard' %}">Manage Stripe Account</a>
+    {% elif cash_stripe_connected %}
+      <strong>Stripe account connected — setup not finished.</strong> Payouts are not enabled yet, so referral earnings cannot be sent. Finish your Stripe setup to start receiving monthly payouts.
+      <br><a class="btn-stripe" href="{% url 'referral_stripe_onboard' %}">Finish Stripe Setup</a>
+    {% else %}
+      <strong>Connect Stripe to get paid.</strong> Connect your own Stripe account to receive your referral earnings each month (minimum payout $10; smaller balances carry over).
+      <form method="post" action="{% url 'referral_stripe_onboard' %}">
+        {% csrf_token %}
+        <label class="refer-earn-terms">
+          <input type="checkbox" name="accept_referral_connect_terms" value="yes" required>
+          <span>I understand that referral earnings are $1 per qualifying payment, are paid monthly through Stripe once my pending balance reaches $10, and may be reversed if a referred student's payment is refunded or disputed. Stripe may require identity, tax, and bank details before payouts can be enabled.</span>
+        </label>
+        <button type="submit" class="btn-stripe">Connect Stripe</button>
+      </form>
+    {% endif %}
+  </div>
+</section>
+<script>
+(function(){
+  const button=document.getElementById('copy-cash-referral-link');
+  const link=document.getElementById('cash-referral-link');
+  if(!button||!link)return;
+  button.addEventListener('click',async function(){
+    const value=link.textContent.trim();
+    try{
+      await navigator.clipboard.writeText(value);
+      button.textContent='Copied!';
+      setTimeout(()=>button.textContent='Copy Invite Link',1800);
+    }catch(e){
+      const input=document.createElement('textarea');
+      input.value=value;document.body.appendChild(input);input.select();document.execCommand('copy');input.remove();
+      button.textContent='Copied!';setTimeout(()=>button.textContent='Copy Invite Link',1800);
+    }
+  });
+})();
+</script>
+{% endif %}

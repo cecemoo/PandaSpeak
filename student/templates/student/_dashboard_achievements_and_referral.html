@@ -1,6 +1,8 @@
 {% load recently_learned_tags %}
+{% load cash_referral_tags %}
 <div class="dashboard-achievement-referral">
   {% include "student/_my_achievements.html" %}
   {% if show_referral_promotion %}{% include "student/_referral_promotion.html" %}{% endif %}
+  {% refer_earn_card %}
 </div>
 {% recently_learned_modals %}

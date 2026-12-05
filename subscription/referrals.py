@@ -7,12 +7,31 @@ from .models import PlusReward, Referral, Subscription
 
 
 REFERRAL_SESSION_KEY = "pandaspeak_referral_code"
+REFERRAL_COOKIE_NAME = "pandaspeak_referral_code"
+REFERRAL_COOKIE_MAX_AGE = 60 * 60 * 24 * 30  # 30 days
 FREE_PLUS_DAYS = 30
 
 
 def remember_referral(request, code):
     if code:
         request.session[REFERRAL_SESSION_KEY] = code.strip()[:32]
+
+
+def referral_code_from_request(request):
+    """The referral code captured for this visitor, if any.
+
+    The session value (set when the visitor arrived with ?ref=) wins; the
+    durable 30-day cookie is the fallback so a visitor who clicked a referral
+    link, browsed around, and comes back to register later in the visit — or
+    in a later visit within 30 days — is still attributed. Tie rule: the most
+    recent referral click wins (last touch), matching the session behaviour
+    this replaces; once registration stores the Referral row it is permanent
+    and is never overwritten.
+    """
+    code = request.session.get(REFERRAL_SESSION_KEY, "") or request.COOKIES.get(
+        REFERRAL_COOKIE_NAME, ""
+    )
+    return (code or "").strip()[:32]
 
 
 def referral_code_for(user):
@@ -31,8 +50,11 @@ def attach_referral_from_code(user, code):
     except (TypeError, ValueError):
         return None
     referrer = user.__class__.objects.filter(pk=referrer_id, is_active=True).first()
-    if not referrer or referrer.pk == user.pk or getattr(referrer, "is_teacher", False) or referrer.is_staff:
+    if not referrer or referrer.pk == user.pk or referrer.is_staff:
         return None
+    # Teachers may be referrers: they earn cash referral earnings (see
+    # cash_referrals.py). The free Plus month promotion stays limited to
+    # student referrers — grant_referral_rewards() enforces that.
     return Referral.objects.create(referrer=referrer, referred_user=user, code=code)
 
 
@@ -44,6 +66,12 @@ def grant_referral_rewards(referred_user):
         rewarded_at__isnull=True,
     ).first()
     if not referral:
+        return False
+    if getattr(referral.referrer, "is_teacher", False) or referral.referrer.is_staff:
+        # Free Plus months are a student-referrer promotion only. Teacher
+        # referrers earn through the cash referral program instead, so the
+        # free-month behaviour is unchanged from before teachers could be
+        # recorded as referrers.
         return False
     PlusReward.objects.get_or_create(user=referral.referrer, referral=referral)
     PlusReward.objects.get_or_create(user=referral.referred_user, referral=referral)

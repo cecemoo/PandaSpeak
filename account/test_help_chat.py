@@ -66,6 +66,25 @@ class HelpChatViewTests(TestCase):
         self.assertIn('try again a little later', third)
 
 
+class HelpChatPromptKnowledgeTests(TestCase):
+    def test_system_prompt_knows_cash_referral_program(self):
+        from account.help_chat_views import SYSTEM_PROMPT
+
+        for fact in ('Refer & Earn', 'students and teachers alike',
+                     '$1 on EVERY payment', 'base subscription payment',
+                     'Plus payment', 'including renewals',
+                     'connects their own Stripe account', 'pays monthly',
+                     '$10 minimum payout', 'carry over',
+                     'Invite Friends reward'):
+            self.assertIn(fact, SYSTEM_PROMPT)
+
+    def test_system_prompt_keeps_verbatim_pricing(self):
+        from account.help_chat_views import SYSTEM_PROMPT
+
+        self.assertIn('$15/year', SYSTEM_PROMPT)
+        self.assertIn('$4.99/month', SYSTEM_PROMPT)
+
+
 class HelpWidgetRenderingTests(TestCase):
     def test_bubble_and_panel_on_homepage(self):
         response = Client(HTTP_HOST='localhost').get('/', HTTP_HOST='localhost')
