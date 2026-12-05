@@ -5,19 +5,33 @@ clock, and they hold back while the student is speaking — so when
 Cece tested live, alone in the room, unmuted and said hello, Panda
 Teacher never responded: "Panda teacher supposed to respond after
 Agustin spoke." She chose the full-conversation route: in solo mode
-the room page transcribes the student with the browser's speech
-recognition (zh-TW) and sends each finished utterance here; this
-module writes Panda Teacher's reply with the site's existing OpenAI
-integration (the same key handling and Responses API as AI
-Conversation Practice / the help assistant) and speaks it with the
-same server TTS pipeline as the greeting (meeting_audio).
+the room page records the student while they are Live and sends
+each finished utterance here as an audio clip; this module
+transcribes it on the server (OpenAI transcription API), writes
+Panda Teacher's reply with the site's existing OpenAI integration
+(the same key handling and Responses API as AI Conversation
+Practice / the help assistant) and speaks it with the same server
+TTS pipeline as the greeting (meeting_audio).
 
-Nothing is persisted: the transcript and the reply live only in the
-request, plus the reply's mp3 in the meeting's existing audio cache
-directory (kind 'reply-<hex>'), served by the gated audio-file view
-like every other clip. Per-user, per-meeting exchange limits (a cap
-and a minimum gap) are enforced through the cache so a stuck client
-cannot loop the endpoint.
+Why server transcription: the first build transcribed in the
+browser with webkitSpeechRecognition, and it failed Cece's live
+test a second time (2026-12-05, 7:30 PM meeting — lone student
+Live, spoke, bubble never left the greeting). The room JS relied on
+Chrome's speech service capturing a microphone the Jitsi iframe
+already held via WebRTC; the resulting audio-capture / no-speech /
+network errors were swallowed by an onerror handler that only
+treated permission errors as fatal, and nothing in the page showed
+whether the panda was listening at all. The capture-and-send
+design (separate getUserMedia + MediaRecorder in the page, server
+transcription here) shares the mic the way WebRTC expects, and
+every failure is logged server-side so the next one is diagnosable.
+
+Nothing is persisted: the audio, the transcript and the reply live
+only in the request, plus the reply's mp3 in the meeting's existing
+audio cache directory (kind 'reply-<hex>'), served by the gated
+audio-file view like every other clip. Per-user, per-meeting
+exchange limits (a cap and a minimum gap) are enforced through the
+cache so a stuck client cannot loop the endpoint.
 """
 import json
 import logging
@@ -43,7 +57,7 @@ MAX_HISTORY_ITEMS = 6
 MAX_HISTORY_CHARS = 500
 _LIMIT_TTL_SECONDS = 60 * 60 * 3
 
-_SYSTEM_PROMPT = """You are Panda Teacher (熊貓老師), the warm panda host of a PandaSpeak live voice chat room for adult learners of Chinese. Right now exactly one student is in the room with you, talking to you by voice; their messages are speech-recognition transcripts.
+_SYSTEM_PROMPT = """You are Panda Teacher (熊貓老師), the warm panda host of a PandaSpeak live voice chat room for adult learners of Chinese. Right now exactly one student is in the room with you, talking to you by voice; their messages are transcripts of their speech.
 The learner is PandaSpeak Level {level}. {guidance}
 Today's meeting topic is 「{topic}」 — tie your replies to it where natural, but always respond to what the student actually said first.
 Rules:
@@ -186,3 +200,139 @@ def make_reply(meeting, user, text, history):
             'Meeting %s reply voice could not be generated',
             meeting.pk, exc_info=True)
     return {'zh': zh, 'en': en, 'audio_url': audio_url}
+
+
+# ---------------------------------------------------------------------------
+# Transcription (the student's recorded voice -> text, server-side)
+#
+# The room page records the lone participant with a separate
+# getUserMedia + MediaRecorder stream (the Web Speech API could not
+# share the microphone with the Jitsi call — see the module
+# docstring) and uploads each utterance; OpenAI's transcription API
+# turns it into text here. Everything is logged (never the words
+# themselves) so a silent room is diagnosable from the server logs.
+# ---------------------------------------------------------------------------
+
+MAX_AUDIO_BYTES = 10 * 1024 * 1024
+_AUDIO_EXTENSIONS = {
+    'audio/webm': 'webm',
+    'audio/mp4': 'mp4',
+    'audio/mpeg': 'mp3',
+    'audio/ogg': 'ogg',
+    'audio/wav': 'wav',
+    'audio/x-wav': 'wav',
+    'audio/flac': 'flac',
+}
+
+# Whisper-family models answer pure silence with stock phrases
+# (subtitle credits, closing lines) instead of an empty transcript.
+# A transcript that is nothing but one of these is room noise, not
+# a student speaking: the panda stays quiet rather than answering
+# nobody. Matched after punctuation is stripped. Credits markers
+# count at any length; the closing-line phrases only count when
+# they are (nearly) the whole transcript, so a real sentence that
+# merely mentions subtitles is still answered.
+_SILENCE_CREDIT_MARKERS = (
+    '字幕由', '字幕提供', '翻譯字幕', 'amara', 'sous-titres',
+)
+_SILENCE_STOCK_PHRASES = (
+    '字幕', '謝謝收看', '謝謝觀看', '感謝收看', '謝謝大家收看',
+    '感謝大家收看', '謝謝你的收看', '謝謝您的收看', '請訂閱',
+    '版權所有', '未完待續', '下集見',
+)
+_PUNCT_RE = re.compile(r'[\s。．.!！?？,，、；;：:…·~～\-—_「」『』（）()【】\[\]♪♫"\']+')
+
+
+def audio_extension(filename, content_type):
+    """A safe file extension for an uploaded utterance, or None
+    when the type is not an audio type we can hand to the API."""
+    name = (filename or '').rsplit('.', 1)
+    if len(name) == 2 and name[1].lower() in (
+            'webm', 'mp4', 'm4a', 'mp3', 'ogg', 'oga', 'wav', 'flac'):
+        return name[1].lower()
+    base_type = (content_type or '').split(';')[0].strip().lower()
+    return _AUDIO_EXTENSIONS.get(base_type)
+
+
+def is_silence_transcript(text):
+    """True when a transcript holds no student words: empty, only
+    punctuation, or one of the stock phrases transcription models
+    hallucinate over silence."""
+    cleaned = _PUNCT_RE.sub('', (text or '')).lower()
+    if not cleaned:
+        return True
+    if any(marker in cleaned for marker in _SILENCE_CREDIT_MARKERS):
+        return True
+    for phrase in _SILENCE_STOCK_PHRASES:
+        if cleaned == phrase:
+            return True
+        # The stock phrase plus a few polite characters around it
+        # is still the stock phrase; a longer real sentence that
+        # merely contains it is not.
+        if len(cleaned) <= len(phrase) + 6 and (
+                cleaned.startswith(phrase)
+                or cleaned.endswith(phrase)):
+            return True
+    return False
+
+
+def _transcription_models():
+    primary = (os.getenv('OPENAI_TRANSCRIPTION_MODEL')
+               or 'gpt-4o-mini-transcribe')
+    models = [primary]
+    if primary != 'whisper-1':
+        models.append('whisper-1')
+    return models
+
+
+def transcribe_audio(audio_bytes, filename):
+    """One utterance's audio -> the student's words in Traditional
+    Chinese ('' when the clip holds nothing intelligible). Raises
+    RuntimeError / requests.RequestException when the service
+    cannot answer; the caller logs and reports a clean error."""
+    last_error = None
+    for model in _transcription_models():
+        try:
+            response = requests.post(
+                'https://api.openai.com/v1/audio/transcriptions',
+                headers={'Authorization': 'Bearer {}'.format(_api_key())},
+                files={'file': (filename, audio_bytes)},
+                data={'model': model, 'language': 'zh',
+                      'response_format': 'json',
+                      'prompt': '以下是一位中文學習者說的普通話，請以繁體中文逐字記錄。'},
+                timeout=60)
+            if response.status_code == 400 and model != 'whisper-1':
+                # The account may not have this model: fall through
+                # to whisper-1 instead of failing the exchange.
+                logger.warning(
+                    'Transcription model %s rejected (HTTP 400); '
+                    'falling back to whisper-1', model)
+                last_error = RuntimeError(
+                    'Transcription model {} rejected'.format(model))
+                continue
+            response.raise_for_status()
+            text = response.json().get('text', '')
+            return _traditional(str(text).strip())
+        except (requests.RequestException, ValueError) as exc:
+            last_error = exc
+            logger.warning(
+                'Transcription with model %s failed: %s', model, exc)
+    raise RuntimeError(
+        'Transcription failed with every model') from last_error
+
+
+def make_reply_from_audio(meeting, user, audio_bytes, filename, history):
+    """The full spoken exchange: transcribe the student's clip,
+    then answer it. Returns the make_reply() dict plus
+    'student_text' — or None when the clip held no words worth
+    answering (silence / hallucinated credits), in which case the
+    panda stays quiet and no exchange is counted by the caller."""
+    text = transcribe_audio(audio_bytes, filename)
+    if is_silence_transcript(text):
+        logger.info(
+            'Meeting %s reply: silent clip from user %s '
+            '(transcript held no student words)', meeting.pk, user.pk)
+        return None
+    result = make_reply(meeting, user, text[:MAX_TEXT_CHARS], history)
+    result['student_text'] = text[:MAX_TEXT_CHARS]
+    return result

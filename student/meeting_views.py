@@ -16,6 +16,7 @@ report); speechSynthesis remains only as the fallback when audio
 generation has failed.
 """
 import json
+import logging
 import uuid
 from datetime import datetime, time as dt_time
 from zoneinfo import ZoneInfo
@@ -24,7 +25,7 @@ import requests
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.http import FileResponse, Http404, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -39,6 +40,8 @@ from .ai_conversation_views import _traditional
 from .models import MeetingOptIn, VirtualMeeting
 from .study_buddy import ANIMAL_CHOICES, AVATAR_CHOICES
 from .study_buddy_views import _picker_choices, _process_identity_upload
+
+logger = logging.getLogger(__name__)
 
 
 def _require_eligible(request):
@@ -239,20 +242,43 @@ def meeting_audio_status(request, pk):
 def meeting_solo_reply(request, pk):
     """Panda Teacher answers what a lone participant just said.
 
-    The room page transcribes the student (browser speech
-    recognition, solo mode only) and POSTs each finished utterance
-    here; the reply comes back as JSON — Traditional Chinese, a
-    one-line English gloss, and the URL of Panda Teacher's spoken
-    answer ('' when the voice could not be generated; the bubble
-    then shows the text silently). Same gating as the room and the
-    audio views — signed in, meeting-eligible, opted in — plus the
-    meeting must be live, and the per-meeting exchange cap / gap in
-    meeting_reply apply. Transcripts and replies are never stored;
-    only the reply's mp3 lands in the meeting's audio cache."""
+    The room page records the student while they are Live (a
+    separate getUserMedia + MediaRecorder stream — the browser's
+    Web Speech API could not share the microphone with the Jitsi
+    call, which is why the first build never answered) and POSTs
+    each finished utterance here as a multipart audio upload; the
+    server transcribes it (meeting_reply.transcribe_audio) and the
+    reply comes back as JSON — what the student said, the reply in
+    Traditional Chinese, a one-line English gloss, and the URL of
+    Panda Teacher's spoken answer ('' when the voice could not be
+    generated; the bubble then shows the text silently). A clip
+    that holds no words (silence, or the stock credits phrases
+    transcription models hallucinate over silence) gets a 204: the
+    panda stays quiet and no exchange is counted. The original
+    JSON {'text', 'history'} shape is still accepted.
+
+    Same gating as the room and the audio views — signed in,
+    meeting-eligible, opted in — plus the meeting must be live, and
+    the per-meeting exchange cap / gap in meeting_reply apply.
+    Audio, transcripts and replies are never stored; only the
+    reply's mp3 lands in the meeting's audio cache."""
     meeting = _require_room_member(request, pk)
     if meeting.state(timezone.now()) != 'open':
         return JsonResponse(
             {'error': 'This meeting is not live right now.'}, status=400)
+    reason = meeting_reply.limit_error(meeting, request.user)
+    if reason == 'cap':
+        return JsonResponse(
+            {'error': 'Panda Teacher has chatted a lot in this '
+                      'meeting — time to practise with the group!'},
+            status=429)
+    if reason == 'gap':
+        return JsonResponse(
+            {'error': 'One moment — Panda Teacher is still answering.'},
+            status=429)
+    upload = request.FILES.get('audio')
+    if upload is not None:
+        return _solo_reply_from_audio(request, meeting, upload)
     try:
         body = json.loads(request.body.decode('utf-8'))
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -265,23 +291,55 @@ def meeting_solo_reply(request, pk):
         return JsonResponse(
             {'error': 'Panda Teacher did not hear anything to answer.'},
             status=400)
-    reason = meeting_reply.limit_error(meeting, request.user)
-    if reason == 'cap':
-        return JsonResponse(
-            {'error': 'Panda Teacher has chatted a lot in this '
-                      'meeting — time to practise with the group!'},
-            status=429)
-    if reason == 'gap':
-        return JsonResponse(
-            {'error': 'One moment — Panda Teacher is still answering.'},
-            status=429)
     try:
         result = meeting_reply.make_reply(
             meeting, request.user, text, body.get('history'))
     except (requests.RequestException, RuntimeError, ValueError):
+        logger.warning(
+            'Meeting %s reply failed for user %s',
+            meeting.pk, request.user.pk, exc_info=True)
         return JsonResponse(
             {'error': 'Panda Teacher could not answer just now — '
                       'please try again in a moment.'}, status=503)
+    meeting_reply.record_exchange(meeting, request.user)
+    return JsonResponse(result)
+
+
+def _solo_reply_from_audio(request, meeting, upload):
+    """The spoken path of meeting_solo_reply: one recorded
+    utterance (multipart field 'audio', optional 'history' JSON
+    string) -> transcription -> reply. A silent clip is a 204, not
+    an error, and spends none of the exchange budget."""
+    if upload.size > meeting_reply.MAX_AUDIO_BYTES:
+        return JsonResponse(
+            {'error': 'That was a long one — Panda Teacher can only '
+                      'listen to shorter turns.'}, status=400)
+    extension = meeting_reply.audio_extension(
+        upload.name, upload.content_type)
+    if extension is None:
+        return JsonResponse(
+            {'error': 'Panda Teacher could not read that recording.'},
+            status=400)
+    history = None
+    raw_history = request.POST.get('history')
+    if raw_history:
+        try:
+            history = json.loads(raw_history)
+        except json.JSONDecodeError:
+            history = None
+    try:
+        result = meeting_reply.make_reply_from_audio(
+            meeting, request.user, upload.read(),
+            'utterance.{}'.format(extension), history)
+    except (requests.RequestException, RuntimeError, ValueError):
+        logger.warning(
+            'Meeting %s spoken reply failed for user %s',
+            meeting.pk, request.user.pk, exc_info=True)
+        return JsonResponse(
+            {'error': 'Panda Teacher could not answer just now — '
+                      'please try again in a moment.'}, status=503)
+    if result is None:
+        return HttpResponse(status=204)
     meeting_reply.record_exchange(meeting, request.user)
     return JsonResponse(result)
 

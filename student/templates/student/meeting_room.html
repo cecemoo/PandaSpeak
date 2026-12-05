@@ -63,6 +63,7 @@
             <strong>🐼 Panda Teacher says:</strong>
             <div id="mt-greet-zh">{{ greeting.zh }}</div>
             <div id="mt-greet-en" style="color:#5b7a94">{{ greeting.en }}</div>
+            <div id="mt-panda-state" class="mt-panda-state" hidden></div>
           </div>
           <div class="mt-clock" title="Time left in this meeting">⏰ <span class="mt-count" id="mt-count">…</span></div>
         </div>
@@ -72,8 +73,6 @@
         </div>
 
         <div class="mt-stage" id="mt-stage">
-          <p class="mt-stage-note">🎙️ This is a <strong>voice meeting</strong> — cameras stay off and nobody is on video.
-            Everyone appears as their profile picture, and the picture of whoever is speaking grows bigger.</p>
           {% include 'student/_meeting_participants.html' with stage=True %}
         </div>
 
@@ -277,34 +276,57 @@
         // (Cece, 2026-12-05: "Panda teacher supposed to respond
         // after Agustin spoke" — the timed prompts above only talk
         // on a clock and hold back while the student speaks, so a
-        // spoken hello got no answer.) This is the real
-        // conversation: while the lone participant is Live, the
-        // browser's speech recognition (the same zh-TW engine the
-        // AI Conversation Practice page uses) transcribes them;
-        // when they pause (~1.2s) or mute, the finished utterance
-        // goes to the reply endpoint and Panda Teacher answers what
-        // they actually said — bubble text plus her server voice.
-        // Recognition runs ONLY while the student is deliberately
-        // unmuted in solo mode, and stops while an answer is being
-        // fetched or played (so the panda never transcribes
-        // herself). Browsers without speech recognition (Safari,
-        // Firefox) simply keep the timed prompts — nothing breaks
-        // and no error shows. Timings can be shortened through
-        // window.MT_CONVO for the room's automated checks.
+        // spoken hello got no answer.)
+        //
+        // The first build listened with the browser's Web Speech
+        // API and failed the live test
+        // anyway: Chrome's speech service tries to capture the same
+        // microphone the Jitsi iframe already holds through WebRTC,
+        // and the resulting audio-capture / no-speech / network
+        // errors disappeared into an onerror handler that only
+        // treated permission errors as fatal — no log, no visible
+        // state, the bubble simply never moved.
+        //
+        // This build captures instead of recognising: while the
+        // lone participant is Live, a SEPARATE getUserMedia +
+        // MediaRecorder stream records them (browsers share the
+        // microphone with the WebRTC call; the speech service would
+        // not). An AnalyserNode watches the level: when speech has
+        // been heard and ~1.8s of silence follows — or the student
+        // mutes, which ends the turn at once — the clip is POSTed
+        // to the reply endpoint, which transcribes it on the
+        // server, and Panda Teacher answers what was actually
+        // said, in the bubble and out loud. Pure-silence clips are
+        // answered by the server with a 204 and simply dropped.
+        // Capture stops while an answer is fetched or played, so
+        // the panda never records herself. The panda-state line in
+        // the bubble shows "listening" while recording and "🐼 …"
+        // while an answer is on its way, so the feature's state is
+        // visible instead of failing silently. Browsers that refuse
+        // or lack mic capture keep the timed prompts — nothing
+        // breaks and no error shows. Timings can be shortened
+        // through window.MT_CONVO for the room's automated checks.
         var convoTiming = window.MT_CONVO || {};
-        var REPLY_PAUSE_MS = convoTiming.pauseMs || 1200;
+        var SILENCE_MS = convoTiming.silenceMs || 1800;
         var REPLY_GAP_MS = convoTiming.gapMs || 3000;
+        var MAX_UTTER_MS = convoTiming.maxUtterMs || 30000;
+        var LEVEL_EVERY_MS = 200;
+        var SPEECH_LEVEL = 0.02;
         var replyUrl = '{{ reply_url }}';
-        var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
         var inConference = false;
-        var recog = null, recogOn = false, recogWanted = false;
-        var recogDead = false;
-        var heardBuffer = '', heardTimer = null, gapTimer = null;
         var replyBusy = false;
         var replyAudio = null;
         var replyHistory = [];
         var lastReplyAt = 0;
         var convoEpoch = 0;
+        var gapTimer = null;
+        var pendingBlob = null;
+        // The capture stream (separate from the Jitsi call's mic).
+        var capStream = null, capRecorder = null, capChunks = [];
+        var capCtx = null, capAnalyser = null, capTimer = null;
+        var capOn = false, capStarting = false, capDead = false;
+        var capHeard = false, capSilenceSince = null, capStartedAt = 0;
+        var capStopReason = '';
 
         function convoActive(){
           return !ended && inConference && remoteCount === 0;
@@ -313,115 +335,225 @@
           var m = document.cookie.match(/csrftoken=([^;]+)/);
           return m ? decodeURIComponent(m[1]) : '';
         }
-        function buildRecog(){
-          recog = new SR();
-          recog.lang = 'zh-TW';
-          recog.interimResults = true;
-          recog.continuous = true;
-          recog.maxAlternatives = 1;
-          recog.onstart = function(){ recogOn = true; };
-          recog.onend = function(){
-            recogOn = false;
-            // Chrome ends recognition after long silences even in
-            // continuous mode: restart while the student is still
-            // live, alone and waiting to be heard.
-            if (recogWanted && convoActive() && !muted && !replyBusy) {
-              try { recog.start(); } catch (e) {}
-            }
-          };
-          recog.onerror = function(e){
-            if (e && (e.error === 'not-allowed'
-                      || e.error === 'service-not-allowed')) {
-              // Mic permission refused: the conversation quietly
-              // turns off; the timed prompts remain.
-              recogDead = true;
-              recogWanted = false;
-            }
-          };
-          recog.onresult = function(e){
-            var finals = '';
-            for (var i = e.resultIndex; i < e.results.length; i++) {
-              if (e.results[i].isFinal) {
-                finals += e.results[i][0].transcript;
+        function pandaState(text){
+          var el = document.getElementById('mt-panda-state');
+          if (!el) return;
+          if (text) { el.textContent = text; el.hidden = false; }
+          else { el.textContent = ''; el.hidden = true; }
+        }
+        function captureSupported(){
+          return !!(navigator.mediaDevices
+                    && navigator.mediaDevices.getUserMedia
+                    && window.MediaRecorder);
+        }
+        function pickMimeType(){
+          var candidates = ['audio/webm;codecs=opus', 'audio/webm',
+                            'audio/mp4', 'audio/ogg;codecs=opus',
+                            'audio/ogg', ''];
+          for (var i = 0; i < candidates.length; i++) {
+            if (!candidates[i]) return '';
+            try {
+              if (window.MediaRecorder.isTypeSupported(candidates[i])) {
+                return candidates[i];
               }
-            }
-            if (!finals) return;
-            heardBuffer += finals;
-            if (heardTimer) clearTimeout(heardTimer);
-            heardTimer = setTimeout(function(){
-              heardTimer = null;
-              flushHeard();
-            }, REPLY_PAUSE_MS);
-          };
+            } catch (e) {}
+          }
+          return '';
         }
         function maybeStartListening(){
-          if (!SR || recogDead || !convoActive() || muted || replyBusy) {
-            return;
+          if (capDead || capOn || capStarting || replyBusy) return;
+          if (!convoActive() || muted || !captureSupported()) return;
+          capStarting = true;
+          var epoch = convoEpoch;
+          navigator.mediaDevices.getUserMedia({audio: true})
+          .then(function(stream){
+            capStarting = false;
+            if (epoch !== convoEpoch || !convoActive() || muted
+                || replyBusy) {
+              // The room moved on while the mic was opening.
+              stream.getTracks().forEach(function(t){ t.stop(); });
+              return;
+            }
+            capStream = stream;
+            capChunks = [];
+            capHeard = false;
+            capSilenceSince = null;
+            capStartedAt = Date.now();
+            try {
+              var AC = window.AudioContext || window.webkitAudioContext;
+              capCtx = new AC();
+              var src = capCtx.createMediaStreamSource(stream);
+              capAnalyser = capCtx.createAnalyser();
+              capAnalyser.fftSize = 512;
+              src.connect(capAnalyser);
+            } catch (e) { capCtx = null; capAnalyser = null; }
+            var mime = pickMimeType();
+            try {
+              capRecorder = mime
+                ? new MediaRecorder(stream, {mimeType: mime})
+                : new MediaRecorder(stream);
+            } catch (e) {
+              teardownCapture();
+              capDead = true;
+              return;
+            }
+            capRecorder.ondataavailable = function(e){
+              if (e.data && e.data.size) capChunks.push(e.data);
+            };
+            capRecorder.onstop = onRecorderStop;
+            try { capRecorder.start(250); }
+            catch (e) { teardownCapture(); capDead = true; return; }
+            capOn = true;
+            pandaState('🐼 正在聽你說話… Panda Teacher is listening…');
+            capTimer = setInterval(watchLevel, LEVEL_EVERY_MS);
+          }).catch(function(err){
+            capStarting = false;
+            // A refused permission (or no microphone at all) turns
+            // the conversation off for this visit; a transient
+            // device error just waits for the next Speak tap.
+            if (err && (err.name === 'NotAllowedError'
+                        || err.name === 'NotFoundError'
+                        || err.name === 'SecurityError')) {
+              capDead = true;
+            }
+            pandaState('');
+          });
+        }
+        function watchLevel(){
+          if (!capOn) return;
+          var now = Date.now();
+          if (capAnalyser) {
+            var data = new Uint8Array(capAnalyser.fftSize);
+            capAnalyser.getByteTimeDomainData(data);
+            var sum = 0;
+            for (var i = 0; i < data.length; i++) {
+              var v = (data[i] - 128) / 128;
+              sum += v * v;
+            }
+            if (Math.sqrt(sum / data.length) >= SPEECH_LEVEL) {
+              capHeard = true;
+              capSilenceSince = null;
+            } else if (capHeard) {
+              if (capSilenceSince === null) capSilenceSince = now;
+              else if (now - capSilenceSince >= SILENCE_MS) {
+                stopCapture(true);
+                return;
+              }
+            }
+          } else {
+            // No level meter (no AudioContext): send every turn
+            // and let the server's silence filter drop the empty
+            // ones.
+            capHeard = true;
           }
-          if (!recog) buildRecog();
-          recogWanted = true;
-          if (!recogOn) {
-            try { recog.start(); } catch (e) {}
+          if (now - capStartedAt >= MAX_UTTER_MS) stopCapture(true);
+        }
+        function teardownCapture(){
+          if (capTimer) { clearInterval(capTimer); capTimer = null; }
+          if (capCtx) {
+            try { capCtx.close(); } catch (e) {}
+            capCtx = null;
+            capAnalyser = null;
+          }
+          if (capStream) {
+            capStream.getTracks().forEach(function(t){
+              try { t.stop(); } catch (e) {}
+            });
+            capStream = null;
+          }
+          capRecorder = null;
+          capOn = false;
+        }
+        function stopCapture(send){
+          if (!capOn || !capRecorder) { teardownCapture(); return; }
+          // 'send': an utterance worth answering. 'silent': a turn
+          // that held no speech — drop it and listen again.
+          // 'discard': the caller (the answer flow, or the
+          // conversation stop) owns the panda state and what
+          // happens next, so onstop only tears down.
+          capStopReason = send ? (capHeard ? 'send' : 'silent')
+                               : 'discard';
+          try { capRecorder.stop(); }
+          catch (e) { teardownCapture(); }
+        }
+        function onRecorderStop(){
+          var mime = (capRecorder && capRecorder.mimeType)
+            || 'audio/webm';
+          var chunks = capChunks;
+          var reason = capStopReason;
+          capStopReason = '';
+          capChunks = [];
+          teardownCapture();
+          if (reason === 'send' && chunks.length) {
+            queueReply(new Blob(chunks, {type: mime}));
+          } else if (reason === 'silent') {
+            if (muted) pandaState('');
+            else maybeStartListening();
           }
         }
-        function stopListening(){
-          recogWanted = false;
-          if (heardTimer) { clearTimeout(heardTimer); heardTimer = null; }
-          if (recog && recogOn) {
-            try { recog.stop(); } catch (e) {}
-          }
-        }
-        function flushHeard(){
-          var text = heardBuffer.trim();
-          heardBuffer = '';
-          if (heardTimer) { clearTimeout(heardTimer); heardTimer = null; }
-          if (!text || !convoActive() || replyBusy) return;
+        function queueReply(blob){
+          if (!convoActive() || replyBusy) return;
           var wait = REPLY_GAP_MS - (Date.now() - lastReplyAt);
           if (wait > 0) {
-            // Too soon after the last exchange: hold the words and
-            // send them when the gap has passed. (Its own timer:
+            // Too soon after the last exchange: hold the recording
+            // and send it when the gap has passed. (Its own timer:
             // muting in the meantime must not strand the words.)
-            heardBuffer = text;
+            pendingBlob = blob;
             if (gapTimer) clearTimeout(gapTimer);
             gapTimer = setTimeout(function(){
               gapTimer = null;
-              flushHeard();
+              var held = pendingBlob;
+              pendingBlob = null;
+              if (held) queueReply(held);
             }, wait);
             return;
           }
-          sendReply(text);
+          sendAudio(blob);
         }
-        function sendReply(text){
+        function sendAudio(blob){
           replyBusy = true;
-          stopListening();
+          stopCapture(false);
+          pandaState('🐼 …');
           var epoch = convoEpoch;
-          var gz = document.getElementById('mt-greet-zh');
-          var ge = document.getElementById('mt-greet-en');
-          var prevZh = gz ? gz.textContent : '';
-          var prevEn = ge ? ge.textContent : '';
-          showBubble('🐼 …', '');
           var settled = false;
-          function done(restore){
+          function done(){
             if (settled) return;
             settled = true;
             if (epoch !== convoEpoch) return;
-            if (restore) showBubble(prevZh, prevEn);
             replyBusy = false;
             replyAudio = null;
+            pandaState('');
             maybeStartListening();
           }
+          var ext = 'webm';
+          if (blob.type.indexOf('mp4') >= 0) ext = 'mp4';
+          else if (blob.type.indexOf('ogg') >= 0) ext = 'ogg';
+          var form = new FormData();
+          form.append('audio', blob, 'utterance.' + ext);
+          form.append('history', JSON.stringify(replyHistory));
           fetch(replyUrl, {
             method: 'POST',
-            headers: {'Content-Type': 'application/json',
-                      'X-CSRFToken': csrfToken()},
-            body: JSON.stringify({text: text, history: replyHistory})
+            headers: {'X-CSRFToken': csrfToken()},
+            body: form
           }).then(function(r){
-            return r.json().then(function(d){ return {ok: r.ok, data: d}; });
+            if (r.status === 204) {
+              // The clip held no words: the panda stays quiet and
+              // listening resumes — no exchange was spent.
+              done();
+              return null;
+            }
+            return r.json().then(function(d){
+              return {ok: r.ok, data: d};
+            });
           }).then(function(res){
-            if (epoch !== convoEpoch) { done(false); return; }
-            if (!res.ok || !res.data || !res.data.zh) { done(true); return; }
+            if (!res) return;
+            if (epoch !== convoEpoch) { done(); return; }
+            if (!res.ok || !res.data || !res.data.zh) { done(); return; }
             var zh = res.data.zh, en = res.data.en || '';
-            replyHistory.push({role: 'user', content: text});
+            if (res.data.student_text) {
+              replyHistory.push(
+                {role: 'user', content: res.data.student_text});
+            }
             replyHistory.push({role: 'assistant', content: zh});
             if (replyHistory.length > 6) {
               replyHistory = replyHistory.slice(-6);
@@ -435,28 +567,29 @@
             showBubble(zh, en);
             if (res.data.audio_url) {
               replyAudio = new Audio(res.data.audio_url);
-              replyAudio.onended = function(){ done(false); };
-              replyAudio.onerror = function(){ done(false); };
+              replyAudio.onended = function(){ done(); };
+              replyAudio.onerror = function(){ done(); };
               var p = replyAudio.play();
-              if (p && p.catch) p.catch(function(){ done(false); });
+              if (p && p.catch) p.catch(function(){ done(); });
             } else {
-              done(false);
+              done();
             }
-          }).catch(function(){ done(true); });
+          }).catch(function(){ done(); });
         }
         function stopConversation(){
           // A second participant arrived (or the meeting ended):
-          // stop listening, drop any unsent words, silence any
+          // stop recording, drop any unsent clip, silence any
           // answer still playing, and invalidate an in-flight reply.
           convoEpoch += 1;
-          heardBuffer = '';
+          pendingBlob = null;
           if (gapTimer) { clearTimeout(gapTimer); gapTimer = null; }
-          stopListening();
+          stopCapture(false);
           if (replyAudio) {
             try { replyAudio.pause(); } catch (e) {}
             replyAudio = null;
           }
           replyBusy = false;
+          pandaState('');
         }
 
         function markLive(name, on){
@@ -654,9 +787,9 @@
           api.addEventListener('audioMuteStatusChanged', function(e){
             muted = !!e.muted; paintSpeak();
             // Solo conversation follows the mic: going Live starts
-            // the listening; muting ends the current utterance (it
-            // is sent for its answer) and stops the recognition.
-            if (muted) { flushHeard(); stopListening(); }
+            // the recording; muting ends the current utterance (it
+            // is sent for its answer) and stops the recording.
+            if (muted) { stopCapture(true); }
             else { maybeStartListening(); }
             // Fallback highlight for our own tile, used only until
             // the real dominant-speaker signal has been seen.

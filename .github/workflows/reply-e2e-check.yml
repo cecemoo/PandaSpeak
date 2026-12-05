@@ -1,0 +1,134 @@
+name: Solo Reply E2E Check (one-off)
+
+# One-off verification for the capture-based solo meeting reply:
+# on EC2 (the only place the real OpenAI key lives), generate a
+# real Mandarin clip with the site's own TTS, POST it through the
+# real reply endpoint code path against a SCRATCH database and
+# media root (production data is never touched), and print the
+# transcript + reply + reply-clip result. Also POSTs a silent clip
+# and expects the no-reply 204. Remove this file once it has run.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run the solo-reply end-to-end check on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 10m
+          script: |
+            set -e
+            cd ~/PandaSpeak
+            cat > /tmp/reply_e2e_settings.py <<'PY'
+            from ChineseRun.settings import *  # noqa
+            DATABASES = {'default': {
+                'ENGINE': 'django.db.backends.sqlite3',
+                'NAME': '/tmp/reply_e2e.db'}}
+            MEDIA_ROOT = '/tmp/reply_e2e_media'
+            ALLOWED_HOSTS = ['*']
+            PY
+            cat > /tmp/reply_e2e_run.py <<'PY'
+            import json, os, sys, wave
+            sys.path.insert(0, '/tmp')
+            sys.path.insert(0, os.path.expanduser('~/PandaSpeak'))
+            os.chdir(os.path.expanduser('~/PandaSpeak'))
+            os.environ.setdefault(
+                'DJANGO_SETTINGS_MODULE', 'reply_e2e_settings')
+            import django
+            django.setup()
+            from datetime import timedelta
+            from decimal import Decimal
+            from django.core.files.uploadedfile import SimpleUploadedFile
+            from django.core.management import call_command
+            from django.test import Client
+            from django.urls import reverse
+            from django.utils import timezone
+
+            if os.path.exists('/tmp/reply_e2e.db'):
+                os.remove('/tmp/reply_e2e.db')
+            call_command('migrate', run_syncdb=True, verbosity=0)
+
+            from account.models import CustomUser
+            from subscription.models import Subscription
+            from student import meeting_audio
+            from student.models import MeetingOptIn, VirtualMeeting
+
+            mgr = CustomUser.objects.create_user(
+                email='e2e-mgr@verify.local', password='x',
+                first_name='Mgr', last_name='Boss')
+            mgr.is_staff = mgr.is_superuser = True
+            mgr.save()
+            student = CustomUser.objects.create_user(
+                email='e2e-student@verify.local', password='x',
+                first_name='Pat', last_name='Person')
+            Subscription.objects.create(
+                user=student, subscription_plan='Base',
+                subscription_cost=Decimal('15.00'), is_active=True)
+            meeting = VirtualMeeting.objects.create(
+                topic='自我介紹 (ㄗˋ ㄨㄛˇ ㄐㄧㄝˋ ㄕㄠˋ) — Introduce yourself',
+                starts_at=timezone.now() - timedelta(minutes=1),
+                duration_minutes=15, timezone_name='Asia/Taipei',
+                room_name='pandaspeak-e2e-room', created_by=mgr)
+            MeetingOptIn.objects.create(meeting=meeting, user=student)
+
+            # 1) A real student clip, spoken by the site's own TTS.
+            clip = '/tmp/student_line.mp3'
+            meeting_audio.synthesize_speech(
+                '你好，我想練習說中文。', 'zh', clip)
+            print('E2E_CLIP_BYTES', os.path.getsize(clip))
+
+            client = Client()
+            client.force_login(student)
+            url = reverse('meeting_solo_reply', args=[meeting.pk])
+            with open(clip, 'rb') as fh:
+                upload = SimpleUploadedFile(
+                    'utterance.mp3', fh.read(),
+                    content_type='audio/mpeg')
+            response = client.post(
+                url, data={'audio': upload, 'history': '[]'})
+            print('E2E_STATUS', response.status_code)
+            assert response.status_code == 200, response.content[:500]
+            data = response.json()
+            print('E2E_STUDENT_TEXT', data.get('student_text'))
+            print('E2E_REPLY_ZH', data.get('zh'))
+            print('E2E_REPLY_EN', data.get('en'))
+            print('E2E_AUDIO_URL', data.get('audio_url'))
+            assert data.get('student_text'), 'empty transcript'
+            assert '練習' in data['student_text'], data['student_text']
+            assert data.get('zh'), 'empty reply'
+            assert data.get('audio_url'), 'no reply clip'
+
+            clip_response = client.get(data['audio_url'])
+            body = b''.join(clip_response.streaming_content)
+            print('E2E_REPLY_CLIP_STATUS', clip_response.status_code)
+            print('E2E_REPLY_CLIP_BYTES', len(body))
+            assert clip_response.status_code == 200 and len(body) > 1000
+
+            # 2) Two seconds of pure silence -> the panda stays
+            # quiet: 204, no reply, no exchange spent.
+            silence = '/tmp/silence.wav'
+            with wave.open(silence, 'wb') as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(16000)
+                wav.writeframes(b'\x00\x00' * 16000 * 2)
+            with open(silence, 'rb') as fh:
+                upload = SimpleUploadedFile(
+                    'utterance.wav', fh.read(), content_type='audio/wav')
+            response = client.post(
+                url, data={'audio': upload, 'history': '[]'})
+            print('E2E_SILENCE_STATUS', response.status_code)
+            assert response.status_code == 204, response.status_code
+            print('E2E_ALL_OK')
+            PY
+            source venv/bin/activate
+            python /tmp/reply_e2e_run.py
+            rm -f /tmp/reply_e2e_run.py /tmp/reply_e2e_settings.py \
+                  /tmp/reply_e2e.db /tmp/student_line.mp3 /tmp/silence.wav
+            rm -rf /tmp/reply_e2e_media

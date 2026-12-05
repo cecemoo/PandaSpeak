@@ -242,8 +242,9 @@ class OptInAndRoomTests(TestCase):
         # Speaking detection is wired to Jitsi's dominant-speaker event.
         self.assertContains(response, 'dominantSpeakerChanged')
         self.assertContains(response, 'mt-speaking')
-        # Copy tells everyone it is a voice meeting with no video.
-        self.assertContains(response, 'voice meeting')
+        # The call note still tells everyone the connection is audio
+        # only (the stage note under the topic sign was removed at
+        # Cece's request, 2026-12-05).
         self.assertContains(response, 'no video in this meeting')
         self.assertNotContains(response, '🎥')
         # The room is a game-like virtual scene: sky, clouds, lanterns,
@@ -974,31 +975,175 @@ class SoloReplyTests(TestCase):
         self.assertEqual(second.status_code, 429)
 
     def test_room_wires_the_solo_conversation(self):
-        # The room page carries the conversation engine: zh-TW
-        # recognition tied to the mic, an utterance sent on pause or
-        # mute, the thinking bubble, and a full stop when a second
-        # participant joins.
+        # The room page carries the conversation engine: a separate
+        # mic capture (getUserMedia + MediaRecorder) with level-based
+        # utterance detection tied to the mic state, the clip POSTed
+        # for server transcription, a visible listening/thinking
+        # state in the bubble, and a full stop when a second
+        # participant joins. The browser Web Speech API is gone —
+        # it could not share the mic with the Jitsi call.
         self.client.force_login(self.student)
         response = self.client.get(
             reverse('meeting_room', args=[self.meeting.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, self.url)
-        self.assertContains(response, 'window.SpeechRecognition')
-        self.assertContains(response, 'webkitSpeechRecognition')
-        self.assertContains(response, "recog.lang = 'zh-TW'")
-        self.assertContains(response, 'recog.continuous = true')
+        self.assertNotContains(response, 'SpeechRecognition')
+        self.assertContains(response, 'getUserMedia')
+        self.assertContains(response, 'MediaRecorder')
+        self.assertContains(response, 'AnalyserNode')
+        self.assertContains(response, 'getByteTimeDomainData')
+        self.assertContains(response, 'new FormData()')
         self.assertContains(response, 'function maybeStartListening()')
-        self.assertContains(response, 'function sendReply(text)')
-        self.assertContains(response, 'function flushHeard()')
+        self.assertContains(response, 'function stopCapture(send)')
+        self.assertContains(response, 'function sendAudio(blob)')
         self.assertContains(response, 'function stopConversation()')
+        self.assertContains(response, 'function pandaState(text)')
+        self.assertContains(response, 'id="mt-panda-state"')
+        self.assertContains(response, '正在聽你說話')
         self.assertContains(response, '🐼 …')
         self.assertContains(response, 'window.MT_CONVO')
-        self.assertContains(response, 'REPLY_PAUSE_MS')
-        self.assertContains(response, '1200')
+        self.assertContains(response, 'SILENCE_MS')
+        self.assertContains(response, '1800')
+        self.assertContains(response, 'status === 204')
         # Listening follows the mute state both ways.
         self.assertContains(
-            response, 'if (muted) { flushHeard(); stopListening(); }')
+            response, 'if (muted) { stopCapture(true); }')
         self.assertContains(response, 'else { maybeStartListening(); }')
         # A spoken exchange restarts the timed-prompt clock.
         self.assertContains(
             response, 'nextSoloAt = Date.now() + SOLO_INTERVAL_MS')
+
+    # -- The spoken path: recorded audio in, transcription + reply
+    # out. OpenAI's transcription and reply calls are both faked at
+    # the requests boundary; TTS uses the existing fake.
+
+    STUDENT_LINE = '你好，我想練習說中文。'
+
+    def _fake_openai_with_transcription(self, transcript):
+        reply_payload = json.dumps(
+            {'zh': self.REPLY_ZH, 'en': self.REPLY_EN})
+        calls = []
+
+        def fake_post(url, **kwargs):
+            calls.append((url, kwargs))
+            response = mock.Mock()
+            response.raise_for_status.return_value = None
+            if 'transcriptions' in url:
+                response.status_code = 200
+                response.json.return_value = {'text': transcript}
+            else:
+                response.status_code = 200
+                response.json.return_value = {'output_text': reply_payload}
+            return response
+
+        patcher = mock.patch(
+            'student.meeting_reply.requests.post',
+            side_effect=fake_post)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def _post_audio(self, name='clip.webm',
+                    content=b'fake-webm-audio', history=None):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        data = {'audio': SimpleUploadedFile(
+            name, content, content_type='audio/webm')}
+        if history is not None:
+            data['history'] = json.dumps(history)
+        return self.client.post(self.url, data=data)
+
+    def test_audio_utterance_gets_a_spoken_reply(self):
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            calls = self._fake_openai_with_transcription(
+                self.STUDENT_LINE)
+            with self._fake_tts():
+                response = self._post_audio(history=[])
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['student_text'], self.STUDENT_LINE)
+        self.assertEqual(data['zh'], self.REPLY_ZH)
+        self.assertEqual(data['en'], self.REPLY_EN)
+        self.assertIn('/audio/reply-', data['audio_url'])
+        # The transcription call carried the clip, in Chinese.
+        transcribe_url, transcribe_kwargs = calls[0]
+        self.assertIn('transcriptions', transcribe_url)
+        self.assertEqual(transcribe_kwargs['data']['language'], 'zh')
+        filename, blob = transcribe_kwargs['files']['file']
+        self.assertEqual(filename, 'utterance.webm')
+        self.assertEqual(blob, b'fake-webm-audio')
+        # …and the reply call was asked about what the student said.
+        reply_payload = calls[1][1]['json']
+        self.assertEqual(reply_payload['input'][-1],
+                         {'role': 'user', 'content': self.STUDENT_LINE})
+
+    def test_silent_clip_gets_204_and_spends_no_exchange(self):
+        # Whisper-style credits over silence: the panda stays quiet
+        # (204) and the exchange budget is untouched — a real
+        # utterance right after still gets its answer despite the
+        # minimum-gap rule.
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            calls = self._fake_openai_with_transcription(
+                '字幕由某某字幕組提供')
+            with self._fake_tts():
+                silent = self._post_audio()
+                self.assertEqual(silent.status_code, 204)
+                # Only the transcription call happened — no reply.
+                self.assertEqual(len(calls), 1)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            self._fake_openai_with_transcription(self.STUDENT_LINE)
+            with self._fake_tts():
+                heard = self._post_audio()
+        self.assertEqual(heard.status_code, 200)
+
+    def test_audio_gating(self):
+        # Anonymous: bounced to login.
+        self.assertEqual(self._post_audio().status_code, 302)
+        # Eligible but not opted in: invisible.
+        self.client.force_login(self.other)
+        self.assertEqual(self._post_audio().status_code, 404)
+
+    def test_oversized_audio_is_rejected(self):
+        from . import meeting_reply
+        self.client.force_login(self.student)
+        with mock.patch.object(meeting_reply, 'MAX_AUDIO_BYTES', 4):
+            response = self._post_audio(content=b'0123456789')
+        self.assertEqual(response.status_code, 400)
+
+    def test_transcription_failure_is_a_clean_503(self):
+        import requests as requests_lib
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with mock.patch(
+                    'student.meeting_reply.requests.post',
+                    side_effect=requests_lib.ConnectionError('down')):
+                response = self._post_audio()
+        self.assertEqual(response.status_code, 503)
+        self.assertIn('could not answer', response.json()['error'])
+
+    def test_audio_exchange_cap_is_enforced(self):
+        from . import meeting_reply
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            self._fake_openai_with_transcription(self.STUDENT_LINE)
+            with mock.patch.object(
+                    meeting_reply, 'MAX_EXCHANGES_PER_MEETING', 1), \
+                    mock.patch.object(
+                        meeting_reply, 'MIN_GAP_SECONDS', 0), \
+                    self._fake_tts():
+                first = self._post_audio()
+                second = self._post_audio()
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 429)
+
+    def test_silence_transcript_detection(self):
+        from .meeting_reply import is_silence_transcript
+        for text in ('', '   ', '。！？', '字幕由阿麗塔字幕組提供',
+                     '謝謝收看', '謝謝大家收看！', '字幕',
+                     '請訂閱我們的頻道'):
+            self.assertTrue(is_silence_transcript(text), text)
+        for text in ('你好', '我想練習說中文',
+                     '我看電影的時候喜歡開字幕學中文',
+                     '謝謝老師，我明白了'):
+            self.assertFalse(is_silence_transcript(text), text)
