@@ -22,25 +22,54 @@
 .mt-scene .mt-muted{color:#47617a}
 .mt-scene .mt-participants{justify-content:center}
 .mt-scene .mt-name{color:#23405a}
-/* Compact scene (Cece, 2026-12-05): with only a few participants the
+/* Compact room (Cece, 2026-12-05): with only a few participants the
    room adds .mt-scene-few (4 or fewer on the roster) and the whole
-   garden shrinks — narrower and shorter — so it fits on one screen
-   and the grazing animals along the bottom edge are visible without
-   scrolling. With more people the scene keeps its full size. */
-.mt-scene-few{max-width:880px;margin-left:auto;margin-right:auto;padding:20px 20px 24px}
-.mt-scene-few .mt-stage{min-height:200px;padding:20px 14px 22px}
-.mt-scene-few .mt-panda{width:88px;height:88px}
-/* Clouds travel all the way across the sky and loop; the negative
-   delays scatter them along the route so the sky is never empty.
-   Distance is in vw so the crossing works at any scene width. */
-.mt-cloud{left:0;width:92px;height:30px;background:#fff;border-radius:999px;opacity:.92;animation:mt-cloudtravel linear infinite}
-.mt-cloud::before{content:'';position:absolute;width:44px;height:44px;background:#fff;border-radius:50%;top:-20px;left:14px}
-.mt-cloud::after{content:'';position:absolute;width:30px;height:30px;background:#fff;border-radius:50%;top:-12px;right:12px}
-.mt-cloud-1{top:26px;animation-duration:88s;animation-delay:-34s}
-.mt-cloud-2{top:88px;width:64px;height:22px;animation-duration:118s;animation-delay:-78s;opacity:.85}
-.mt-cloud-3{top:152px;width:52px;height:18px;animation-duration:68s;animation-delay:-14s;opacity:.65}
-.mt-cloud-4{top:58px;width:40px;height:15px;animation-duration:102s;animation-delay:-58s;opacity:.55}
-@keyframes mt-cloudtravel{from{transform:translateX(-260px)}to{transform:translateX(118vw)}}
+   page stack shrinks TOP TO BOTTOM — slimmer page title and section
+   padding above the scene, tighter scene padding, a content-height
+   stage, smaller stage pictures and a shorter voice bar inside it —
+   so the ENTIRE garden (clouds at the top, people in the middle,
+   trees and grazing animals along the bottom) fits inside one
+   laptop viewport with no scrolling. The scene keeps its full
+   width; "narrower" was about the top-to-bottom distance. With
+   more people everything keeps its full size. */
+.page-title.mt-title-few{padding:92px 0 16px}
+.page-title.mt-title-few h1{font-size:30px;margin-bottom:2px}
+.page-title.mt-title-few p{margin-bottom:0}
+section.mt-section-few{padding:16px 0 24px}
+.mt-scene-few{padding:12px 22px 16px}
+.mt-scene-few .mt-panda{width:76px;height:76px}
+.mt-scene-few .mt-sign-row{margin-top:6px!important}
+.mt-scene-few .mt-sign{padding:6px 18px}
+.mt-scene-few h4{margin-top:8px!important}
+.mt-scene-few .mt-stage{min-height:0;padding:10px 14px 12px}
+.mt-scene-few .mt-stage::before{height:118px;bottom:-38px}
+.mt-scene-few .mt-stage .mt-participants{margin-top:10px;gap:18px 28px}
+.mt-scene-few .mt-stage .sb-avatar-img,.mt-scene-few .mt-stage .sb-medallion{width:92px!important;height:92px!important}
+.mt-scene-few .mt-stage .sb-medallion{font-size:54px!important}
+.mt-scene-few .mt-stage .mt-name{margin-top:6px}
+.mt-scene-few #mt-prejoin{padding-top:8px!important;padding-bottom:8px!important}
+.mt-scene-few #mt-prejoin p{margin-bottom:6px}
+.mt-scene-few #mt-live .mt-3{margin-top:6px!important}
+.mt-scene-few .mt-speak{padding:9px 30px}
+.mt-scene-few .mt-call-note{margin:8px 0 2px}
+.mt-scene-few #mt-call{height:60px}
+/* Clouds travel all the way across the sky and loop. Five of them,
+   in lanes that include the open band under the host row, sized and
+   shaded to read clearly against the pale sky (a soft drop shadow
+   plus a blue-grey underside — plain white at low opacity washed
+   out and Cece saw an empty sky). The negative delays spread their
+   phases along the route, and the route is only slightly wider
+   than the scene itself, so several clouds are mid-sky at any
+   moment instead of spending half the cycle off-stage. */
+.mt-cloud{left:0;width:110px;height:34px;background:#fff;border-radius:999px;opacity:.98;filter:drop-shadow(0 5px 6px rgba(70,110,160,.28));box-shadow:inset 0 -10px 14px rgba(125,180,235,.45);animation:mt-cloudtravel linear infinite}
+.mt-cloud::before{content:'';position:absolute;width:46px;height:46px;background:#fff;border-radius:50%;top:-21px;left:15px;box-shadow:inset 0 -8px 12px rgba(125,180,235,.45)}
+.mt-cloud::after{content:'';position:absolute;width:31px;height:31px;background:#fff;border-radius:50%;top:-13px;right:13px;box-shadow:inset 0 -6px 10px rgba(125,180,235,.45)}
+.mt-cloud-1{top:12px;width:118px;height:36px;animation-duration:96s;animation-delay:-10s}
+.mt-cloud-2{top:56px;width:88px;height:27px;animation-duration:120s;animation-delay:-52s;opacity:.95}
+.mt-cloud-3{top:122px;width:104px;height:32px;animation-duration:84s;animation-delay:-21s;opacity:.95}
+.mt-cloud-4{top:166px;width:76px;height:24px;animation-duration:106s;animation-delay:-74s;opacity:.9}
+.mt-cloud-5{top:84px;width:64px;height:20px;animation-duration:76s;animation-delay:-46s;opacity:.88}
+@keyframes mt-cloudtravel{from{transform:translateX(-280px)}to{transform:translateX(102vw)}}
 .mt-lantern{top:-4px;font-size:2.1rem;transform-origin:top center;animation:mt-sway 3.6s ease-in-out infinite alternate}
 .mt-lantern-l{left:24px}
 .mt-lantern-r{right:24px;animation-delay:-1.8s}
@@ -51,13 +80,13 @@
    canopy sways a little further on its own pivot, so the breeze is
    easy to see; the two trees run out of phase. The low bushes
    below share the whole-tree sway. */
-.mt-tree{height:auto;transform-origin:50% 100%;animation:mt-treesway 6.4s ease-in-out infinite alternate}
+.mt-tree{height:auto;transform-origin:50% 100%;animation:mt-treesway 5.2s ease-in-out infinite alternate}
 .mt-tree-l{left:2.6%;bottom:2px;width:118px}
-.mt-tree-r{right:2.6%;bottom:2px;width:94px;animation-duration:7.6s;animation-delay:-2.8s}
-.mt-tree-canopy{transform-box:fill-box;transform-origin:50% 88%;animation:mt-canopy 5.4s ease-in-out infinite alternate}
-.mt-tree-r .mt-tree-canopy{animation-duration:6.3s;animation-delay:-3.1s}
-@keyframes mt-treesway{from{transform:rotate(-2.1deg)}to{transform:rotate(2.3deg)}}
-@keyframes mt-canopy{from{transform:rotate(-2.8deg)}to{transform:rotate(3.1deg)}}
+.mt-tree-r{right:2.6%;bottom:2px;width:94px;animation-duration:6s;animation-delay:-2.6s}
+.mt-tree-canopy{transform-box:fill-box;transform-origin:50% 88%;animation:mt-canopy 4.4s ease-in-out infinite alternate}
+.mt-tree-r .mt-tree-canopy{animation-duration:5s;animation-delay:-2.2s}
+@keyframes mt-treesway{from{transform:rotate(-3.4deg)}to{transform:rotate(3.4deg)}}
+@keyframes mt-canopy{from{transform:rotate(-5deg)}to{transform:rotate(5.2deg)}}
 .mt-bush{background:radial-gradient(circle at 32% 28%,#7ed492,#43a047);border-radius:50% 50% 46% 46%/72% 72% 28% 28%;transform-origin:50% 100%;animation:mt-treesway 7.8s ease-in-out infinite alternate}
 .mt-bush-l{left:10.5%;bottom:2px;width:76px;height:42px}
 .mt-bush-r{right:10.5%;bottom:2px;width:60px;height:34px;animation-delay:-3.4s}
@@ -128,8 +157,9 @@
 #mt-call{width:100%;max-width:560px;height:96px;margin:0 auto;background:#0b1622;border:1px solid rgba(125,190,235,.25);border-radius:12px;overflow:hidden}
 @media (max-width:640px){
   .mt-scene{padding:18px 14px 22px}
-  .mt-scene-few{padding:16px 12px 20px}
-  .mt-scene-few .mt-stage{min-height:150px;padding:16px 8px 18px}
+  .mt-scene-few{padding:10px 12px 14px}
+  .mt-scene-few .mt-stage{min-height:0;padding:10px 8px 12px}
+  .mt-scene-few .mt-stage .sb-avatar-img,.mt-scene-few .mt-stage .sb-medallion{width:86px!important;height:86px!important}
   .mt-panda{width:76px;height:76px}
   .mt-clock{margin-left:0}
   .mt-stage{min-height:260px;padding:22px 8px 20px}
@@ -150,6 +180,20 @@
 }
 @media (prefers-reduced-motion:reduce){
   .mt-cloud,.mt-lantern,.mt-tree,.mt-tree-canopy,.mt-bush,.mt-tuft,.mt-flower,.mt-butterfly,.mt-butterfly::before,.mt-butterfly::after,.mt-graze-head,.mt-person.mt-speaking .mt-avatar-wrap,.mt-person.mt-speaking .mt-avatar-wrap::after{animation:none!important}
+  /* With the travel animation off, the clouds must PARK spread out
+     across the sky — left at left:0 they would pile up in one corner
+     behind the panda and the sky would look empty (Cece, 2026-12-05).
+     The trees simply rest upright at their natural angle. */
+  .mt-cloud-1{transform:translateX(7vw)}
+  .mt-cloud-2{transform:translateX(30vw)}
+  .mt-cloud-3{transform:translateX(52vw)}
+  .mt-cloud-4{transform:translateX(74vw)}
+  .mt-cloud-5{transform:translateX(88vw)}
+  .mt-butterfly{transform:translateX(42vw)}
+  @media (max-width:640px){
+    .mt-cloud-4{transform:translateX(56vw)}
+    .mt-cloud-5{transform:translateX(74vw)}
+  }
 }
 .mt-role{position:absolute;top:-8px;left:50%;transform:translateX(-50%);font-size:.6rem;font-weight:800;letter-spacing:.02em;padding:2px 7px;border-radius:999px;color:#fff;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .mt-role-teacher{background:#b45309}

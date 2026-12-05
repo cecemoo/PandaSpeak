@@ -264,10 +264,14 @@ class OptInAndRoomTests(TestCase):
         self.client.force_login(self.teacher)
         response = self.client.get(reverse('meeting_room', args=[live.pk]))
         self.assertEqual(response.status_code, 200)
-        # Four clouds ride the cross-sky travel animation (the old
-        # in-place drift is gone).
+        # Five clouds ride the cross-sky travel animation (the old
+        # in-place drift is gone), shaded so they read against the
+        # pale sky — plain faint white washed out and Cece saw an
+        # empty sky (2026-12-05).
         self.assertContains(response, 'mt-cloud-4')
+        self.assertContains(response, 'mt-cloud-5')
         self.assertContains(response, '@keyframes mt-cloudtravel')
+        self.assertContains(response, 'drop-shadow(0 5px 6px')
         self.assertNotContains(response, 'mt-drift')
         # Swaying trees and bushes at the sides of the scene.
         self.assertContains(response, 'mt-tree-l')
@@ -276,12 +280,17 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'mt-bush')
         # The trees read as trees (Cece, 2026-12-05): a visible brown
         # trunk and a fuller, layered canopy — and the breeze is
-        # perceptible: the whole tree rocks from its base while the
-        # canopy sways a little further on its own pivot.
+        # unmistakable: the whole tree rocks ±3.4° from its base
+        # while the canopy sways ±5° further on its own pivot (the
+        # first version's ±2° was too subtle to see live).
         self.assertContains(response, 'mt-tree-trunk')
         self.assertContains(response, 'mt-tree-canopy')
         self.assertContains(response, '@keyframes mt-canopy')
         self.assertContains(response, '.mt-tree-canopy{')
+        self.assertContains(response, 'rotate(-3.4deg)')
+        self.assertContains(response, 'rotate(3.4deg)')
+        self.assertContains(response, 'rotate(-5deg)')
+        self.assertContains(response, 'rotate(5.2deg)')
         # Rabbit, deer and sheep graze via the head-dip animation.
         self.assertContains(response, 'mt-animal-rabbit')
         self.assertContains(response, 'mt-animal-deer')
@@ -292,8 +301,17 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'mt-tuft')
         self.assertContains(response, 'mt-flower')
         self.assertContains(response, 'mt-butterfly')
-        # The whole scene still honours reduced-motion.
+        # The whole scene still honours reduced-motion — and with
+        # the animations off, the clouds park spread across the sky
+        # instead of piling up at left:0 behind the panda (Cece,
+        # 2026-12-05: under reduced motion the sky was empty).
         self.assertContains(response, 'prefers-reduced-motion')
+        self.assertContains(response,
+                            '.mt-cloud-1{transform:translateX(7vw)}')
+        self.assertContains(response,
+                            '.mt-cloud-3{transform:translateX(52vw)}')
+        self.assertContains(response,
+                            '.mt-cloud-5{transform:translateX(88vw)}')
 
     # Fragments of the comments in _meeting_scene_deco.html.
     DECO_COMMENT_FRAGMENTS = (
@@ -334,9 +352,10 @@ class OptInAndRoomTests(TestCase):
         self.assertNotContains(open_room, '#}')
 
     def test_scene_is_compact_with_few_participants(self):
-        # Cece (2026-12-05): with only a few people in the room the
-        # scene shrinks to fit one screen, so the animals grazing
-        # along the bottom are visible without scrolling.
+        # Cece (2026-12-05): "narrower" meant TOP TO BOTTOM — with
+        # only a few people in the room the whole page stack shrinks
+        # in height, so the clouds at the top and the animals grazing
+        # along the bottom are visible in one glance, no scrolling.
         live = _meeting(self.manager, starts_at=timezone.now())
         MeetingOptIn.objects.create(meeting=live, user=self.teacher)
         MeetingOptIn.objects.create(meeting=live, user=self.student)
@@ -344,10 +363,23 @@ class OptInAndRoomTests(TestCase):
         response = self.client.get(reverse('meeting_room', args=[live.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'mt-scene mt-scene-few')
-        # The compact rules are keyed to the class: a narrower box
-        # and a shorter stage than the full-size scene.
-        self.assertContains(response, '.mt-scene-few{max-width:880px')
-        self.assertContains(response, '.mt-scene-few .mt-stage{min-height:200px')
+        # The scene keeps its full width — the earlier 880px width
+        # cap was the wrong axis and is gone.
+        self.assertNotContains(response, '.mt-scene-few{max-width:880px')
+        # The height budget is cut everywhere it stacks up: slimmer
+        # page title + section padding above the scene (template
+        # classes + their rules), a content-height stage instead of
+        # a tall min-height, and a shorter voice bar below it.
+        self.assertContains(response,
+                            'page-title dark-background mt-title-few')
+        self.assertContains(response, 'section mt-section-few')
+        self.assertContains(response,
+                            '.page-title.mt-title-few{padding:92px 0 16px}')
+        self.assertContains(response,
+                            'section.mt-section-few{padding:16px 0 24px}')
+        self.assertContains(response,
+                            '.mt-scene-few .mt-stage{min-height:0')
+        self.assertContains(response, '.mt-scene-few #mt-call{height:60px')
         # The bottom-edge animals are still in the compact scene.
         self.assertContains(response, 'mt-animal-rabbit')
         self.assertContains(response, 'mt-animal-sheep')
@@ -364,6 +396,9 @@ class OptInAndRoomTests(TestCase):
         response = self.client.get(reverse('meeting_room', args=[live.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, 'mt-scene mt-scene-few')
+        self.assertNotContains(response,
+                               'page-title dark-background mt-title-few')
+        self.assertNotContains(response, 'section mt-section-few')
 
     def test_ended_room_shows_closing(self):
         ended = _meeting(self.manager,

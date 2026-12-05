@@ -3,13 +3,13 @@
 {% block title %}{{ meeting.topic }} | PandaSpeak Meeting{% endblock %}
 {% block content %}
 <main class="main">
-  <div class="page-title dark-background">
+  <div class="page-title dark-background{% if state != 'ended' and participants|length <= 4 %} mt-title-few{% endif %}">
     <div class="container position-relative">
       <h1>🐼 {{ meeting.topic }}</h1>
       <p>Panda Teacher's virtual meeting room</p>
     </div>
   </div>
-  <section class="section">
+  <section class="section{% if state != 'ended' and participants|length <= 4 %} mt-section-few{% endif %}">
     <div class="container-fluid" style="max-width:1400px">
       {% include 'student/_meeting_styles.html' %}
       {{ identity|json_script:"mt-identity" }}
@@ -67,7 +67,7 @@
           <div class="mt-clock" title="Time left in this meeting">⏰ <span class="mt-count" id="mt-count">…</span></div>
         </div>
 
-        <div class="text-center mt-3">
+        <div class="text-center mt-3 mt-sign-row">
           <span class="mt-sign">🪧 Topic: {{ meeting.topic }}</span>
         </div>
 
