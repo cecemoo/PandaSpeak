@@ -1069,6 +1069,9 @@ class SoloReplyTests(TestCase):
         transcribe_url, transcribe_kwargs = calls[0]
         self.assertIn('transcriptions', transcribe_url)
         self.assertEqual(transcribe_kwargs['data']['language'], 'zh')
+        # No prompt: an instruction-style prompt gets ANSWERED by
+        # the transcription model over silent audio (observed live).
+        self.assertNotIn('prompt', transcribe_kwargs['data'])
         filename, blob = transcribe_kwargs['files']['file']
         self.assertEqual(filename, 'utterance.webm')
         self.assertEqual(blob, b'fake-webm-audio')
@@ -1141,7 +1144,12 @@ class SoloReplyTests(TestCase):
         from .meeting_reply import is_silence_transcript
         for text in ('', '   ', '。！？', '字幕由阿麗塔字幕組提供',
                      '謝謝收看', '謝謝大家收看！', '字幕',
-                     '請訂閱我們的頻道'):
+                     '請訂閱我們的頻道',
+                     # The prompt-echo hallucination the real
+                     # transcription API produced over pure silence
+                     # in the EC2 end-to-end check.
+                     '可以，請把學習者的錄音或說話內容傳給我。'
+                     '我會用繁體中文記錄。'):
             self.assertTrue(is_silence_transcript(text), text)
         for text in ('你好', '我想練習說中文',
                      '我看電影的時候喜歡開字幕學中文',

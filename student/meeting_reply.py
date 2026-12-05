@@ -234,6 +234,11 @@ _AUDIO_EXTENSIONS = {
 # merely mentions subtitles is still answered.
 _SILENCE_CREDIT_MARKERS = (
     '字幕由', '字幕提供', '翻譯字幕', 'amara', 'sous-titres',
+    # Instruction-tuned transcription models can also "answer"
+    # over silence with a cooperative sentence about the (former)
+    # transcription prompt instead of transcribing; these phrases
+    # only ever come from that echo, never from a student.
+    '錄音或說話內容', '逐字記錄', '用繁體中文記錄',
 )
 _SILENCE_STOCK_PHRASES = (
     '字幕', '謝謝收看', '謝謝觀看', '感謝收看', '謝謝大家收看',
@@ -293,13 +298,18 @@ def transcribe_audio(audio_bytes, filename):
     last_error = None
     for model in _transcription_models():
         try:
+            # No prompt: an instruction-style prompt makes
+            # instruction-tuned transcription models ANSWER it over
+            # silent audio ("Sure, send me the recording…") instead
+            # of returning an empty transcript — observed live in
+            # the EC2 end-to-end check, 2026-12-05. The language
+            # hint is enough; _traditional() handles the script.
             response = requests.post(
                 'https://api.openai.com/v1/audio/transcriptions',
                 headers={'Authorization': 'Bearer {}'.format(_api_key())},
                 files={'file': (filename, audio_bytes)},
                 data={'model': model, 'language': 'zh',
-                      'response_format': 'json',
-                      'prompt': '以下是一位中文學習者說的普通話，請以繁體中文逐字記錄。'},
+                      'response_format': 'json'},
                 timeout=60)
             if response.status_code == 400 and model != 'whisper-1':
                 # The account may not have this model: fall through
