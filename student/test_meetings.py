@@ -229,7 +229,7 @@ class OptInAndRoomTests(TestCase):
         self.assertEqual(response.status_code, 200)
         # Video is off for everyone and the camera button is gone.
         self.assertContains(response, 'startWithVideoMuted: true')
-        self.assertContains(response, "TOOLBAR_BUTTONS: ['microphone', 'hangup']")
+        self.assertContains(response, "TOOLBAR_BUTTONS: []")
         self.assertContains(response, 'videoMuteStatusChanged')
         # The centered avatar stage renders both opted-in people big.
         self.assertContains(response, 'id="mt-stage"')
@@ -254,6 +254,47 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'mt-bubble')
         self.assertContains(response, 'mt-sign')
         self.assertContains(response, 'mt-clock')
+
+    def test_open_room_has_own_centered_call_bar(self):
+        # Cece (2026-12-05): in the slim Jitsi voice bar the logo sat
+        # at the left and the muted sign + red end-call button landed
+        # off-centre. The embed's native toolbar is now disabled and
+        # the room renders its OWN bar over the frame, with the mute
+        # sign and End button in one centred control group.
+        live = _meeting(self.manager, starts_at=timezone.now())
+        MeetingOptIn.objects.create(meeting=live, user=self.teacher)
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse('meeting_room', args=[live.pk]))
+        self.assertEqual(response.status_code, 200)
+        # The native Jitsi toolbar and watermark are off in the embed.
+        self.assertContains(response, 'toolbarButtons: []')
+        self.assertContains(response, 'TOOLBAR_BUTTONS: []')
+        self.assertContains(response, 'SHOW_JITSI_WATERMARK: false')
+        self.assertNotContains(response,
+                               "TOOLBAR_BUTTONS: ['microphone', 'hangup']")
+        self.assertNotContains(response,
+                               "toolbarButtons: ['microphone', 'hangup']")
+        # Our bar: centred control group with the mute sign + End.
+        self.assertContains(response, 'id="mt-bar"')
+        self.assertContains(response, 'id="mt-bar-controls"')
+        self.assertContains(response, 'id="mt-bar-mic"')
+        self.assertContains(response, 'id="mt-bar-end"')
+        self.assertContains(response,
+                            '.mt-bar{position:absolute;inset:0;z-index:2;'
+                            'display:flex;align-items:center;'
+                            'justify-content:center')
+        self.assertContains(response,
+                            '.mt-bar-controls{display:flex;'
+                            'align-items:center')
+        # The mute sign paints from the same state as Speak (one
+        # paint path), the bar's mic toggles through the API, and
+        # End runs the shared end-of-meeting flow.
+        self.assertContains(response, 'function paintBar()')
+        self.assertContains(response, 'paintBar();')
+        self.assertContains(response, "barMic.addEventListener('click'")
+        self.assertContains(response, "'mt-bar-end'")
+        # The bar keeps the compact height budget from the scene fix.
+        self.assertContains(response, '.mt-scene-few #mt-call{height:60px')
 
     def test_open_room_scene_is_alive(self):
         # Cece (2026-12-05): the garden background was too empty —

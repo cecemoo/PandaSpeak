@@ -92,7 +92,26 @@
             <p class="mt-muted mt-2 mb-0" id="mt-speak-hint">You are muted. Tap Speak to talk; tap again to mute. Or press and hold while you speak.</p>
           </div>
           <p class="mt-muted mt-call-note">🔊 Voice connection — audio only. There is no video in this meeting; watch the pictures above to see who is speaking.</p>
-          <div id="mt-call"></div>
+          <div id="mt-call">
+            <!-- Our own call bar, laid over the Jitsi frame: Jitsi's
+                 native toolbar renders its logo at the left and its
+                 buttons off-centre in this slim bar (Cece, 2026-12-05),
+                 so the embed's toolbar is disabled entirely and the
+                 mute state + end-call controls live here, centred.
+                 The frame underneath still carries the audio. -->
+            <div class="mt-bar" id="mt-bar">
+              <div class="mt-bar-controls" id="mt-bar-controls">
+                <button type="button" id="mt-bar-mic" class="mt-bar-mic is-muted" aria-pressed="false" aria-label="You are muted — tap to talk">
+                  <span class="mt-bar-mic-icon" id="mt-bar-mic-icon" aria-hidden="true">🔇</span>
+                  <span class="mt-bar-mic-label" id="mt-bar-mic-label">Muted</span>
+                </button>
+                <button type="button" id="mt-bar-end" class="mt-bar-end" aria-label="Leave the meeting">
+                  <span class="mt-bar-end-icon" aria-hidden="true">📞</span>
+                  <span>End</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div id="mt-ended" class="text-center py-4" hidden>
@@ -188,12 +207,33 @@
         }
 
         var speakBtn = document.getElementById('mt-speak');
+        var barMic = document.getElementById('mt-bar-mic');
+        var barMicIcon = document.getElementById('mt-bar-mic-icon');
+        var barMicLabel = document.getElementById('mt-bar-mic-label');
+        // The custom call bar's mute sign mirrors the same `muted`
+        // state as the Speak button. paintSpeak() is the single
+        // place that paints both, and it runs on every
+        // audioMuteStatusChanged from Jitsi — so a mute change made
+        // anywhere (Speak button, bar button, Jitsi itself) updates
+        // both controls together.
+        function paintBar(){
+          if (!barMic) return;
+          barMic.classList.toggle('is-muted', muted);
+          barMic.classList.toggle('is-live', !muted);
+          barMicIcon.textContent = muted ? '🔇' : '🎤';
+          barMicLabel.textContent = muted ? 'Muted' : 'Live';
+          barMic.setAttribute('aria-pressed', muted ? 'false' : 'true');
+          barMic.setAttribute('aria-label', muted
+            ? 'You are muted — tap to talk'
+            : 'You are live — tap to mute');
+        }
         function paintSpeak(){
           speakBtn.textContent = muted ? '🎤 Speak' : '🔊 You are live — tap to mute';
           speakBtn.classList.toggle('speaking', !muted);
           document.getElementById('mt-speak-hint').textContent = muted
             ? 'You are muted. Tap Speak to talk; tap again to mute. Or press and hold while you speak.'
             : 'Everyone can hear you now. Tap the button again when you finish speaking.';
+          paintBar();
         }
 
         function endMeeting(){
@@ -269,12 +309,19 @@
               // so there is no live video anywhere in the meeting.
               startWithAudioMuted: true,
               startWithVideoMuted: true,
-              toolbarButtons: ['microphone', 'hangup'],
+              // No native toolbar at all: in this slim bar Jitsi's
+              // toolbar puts its logo at the left and the mute/hangup
+              // buttons off-centre. The room's own centred bar
+              // (#mt-bar) carries those controls instead, driven
+              // through the API below.
+              toolbarButtons: [],
               prejoinPageEnabled: false,
               disableDeepLinking: true
             },
             interfaceConfigOverwrite: {
-              TOOLBAR_BUTTONS: ['microphone', 'hangup']
+              TOOLBAR_BUTTONS: [],
+              SHOW_JITSI_WATERMARK: false,
+              SHOW_WATERMARK_FOR_GUESTS: false
             }
           });
           if (avatarUrl) {
@@ -353,6 +400,19 @@
               api.executeCommand('toggleAudio'); // push-to-talk release
             }
             // A short tap leaves the mic on (toggle behaviour).
+          });
+
+          // The custom call bar's controls. The mute sign is also a
+          // toggle: it issues the same command as Speak, and the
+          // resulting audioMuteStatusChanged repaints both controls.
+          barMic.addEventListener('click', function(){
+            if (api) api.executeCommand('toggleAudio');
+          });
+          // End call: run the same end-of-meeting flow the 15:00
+          // auto-hangup and Jitsi's readyToClose already use — it
+          // hangs up through the API and shows the ended panel.
+          document.getElementById('mt-bar-end').addEventListener('click', function(){
+            endMeeting();
           });
           paintSpeak();
         });
