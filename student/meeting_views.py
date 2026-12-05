@@ -244,6 +244,9 @@ def meeting_audio_file(request, pk, kind):
 def teacher_identity_settings(request):
     if not getattr(request.user, 'is_teacher', False):
         raise Http404('Teacher identity settings are for teachers.')
+    # A blocked (deactivated) teacher keeps no meeting identity: the
+    # identity only exists to appear in meeting rooms they may not use.
+    _require_eligible(request)
     profile = meeting_helpers.get_or_create_teacher_profile(request.user)
     if request.method == 'POST':
         nickname = (request.POST.get('nickname') or '').strip()

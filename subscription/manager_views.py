@@ -226,6 +226,9 @@ def sync_existing_stripe_dispute(request, user_id):
         "is_active",
         "plus_is_active",
     ])
+    # Same consequence as the webhook path: a verified dispute blocks
+    # the account itself, permanently (manual reactivation only).
+    stripe_subscription_views._block_user_for_dispute(local)
 
     if newly_blocked:
         _notify_dispute_suspension(local)

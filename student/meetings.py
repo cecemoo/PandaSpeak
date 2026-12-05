@@ -32,8 +32,18 @@ def meetings_eligible(user):
     """Who may see meetings and opt in: staff/managers, teachers, and
     students with an active base subscription — the same convention
     as subscription_required, extended to teachers (who hold no
-    student subscription)."""
+    student subscription).
+
+    A blocked account is never eligible. The codebase's only
+    account-level blocked state is deactivation (``is_active=False`` —
+    set from the admin, and set automatically when a subscription
+    payment dispute is recorded). Django's auth backend already
+    refuses to authenticate a deactivated account at all; this check
+    is the same rule stated at the meeting layer, so eligibility
+    never depends on how (or whether) the user reached the view."""
     if not user or not user.is_authenticated:
+        return False
+    if not user.is_active:
         return False
     if user.is_staff or user.is_superuser or getattr(user, 'is_teacher', False):
         return True
@@ -64,8 +74,13 @@ def participant_identity(user):
 
 
 def participants_for(meeting):
-    """The participant strip: everyone who opted in, with identities."""
-    opt_ins = (meeting.opt_ins.select_related('user').order_by('created_at'))
+    """The participant strip: everyone who opted in, with identities.
+
+    Opt-ins belonging to blocked (deactivated) accounts are left out:
+    a user blocked after opting in no longer appears in the roster
+    shown to other participants or to managers."""
+    opt_ins = (meeting.opt_ins.select_related('user')
+               .filter(user__is_active=True).order_by('created_at'))
     participants = []
     for opt_in in opt_ins:
         entry = participant_identity(opt_in.user)
@@ -123,6 +138,8 @@ def notify_new_meeting(meeting):
         minutes=meeting.duration_minutes, topic=meeting.topic,
         when=when, zone=meeting.timezone_name,
         early=VirtualMeeting.JOIN_EARLY_MINUTES)
+    # is_active=True excludes blocked (deactivated) accounts: a blocked
+    # user is never notified about a meeting.
     recipients = CustomUser.objects.filter(
         is_active=True, is_staff=False, is_superuser=False)
     Notification.objects.bulk_create([

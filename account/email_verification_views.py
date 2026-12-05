@@ -42,6 +42,7 @@ def _send_manager_registration_email(new_user, user_type):
     except Exception:
         logger.exception(
             'Registration notification email failed for %s', new_user.email)
+from subscription.models import Subscription
 from subscription.referrals import (
     REFERRAL_COOKIE_MAX_AGE,
     REFERRAL_COOKIE_NAME,
@@ -49,6 +50,25 @@ from subscription.referrals import (
     attach_referral_from_code,
     remember_referral,
 )
+
+
+def _is_pending_verification(user):
+    """True only for an account still awaiting its FIRST verification.
+
+    Verification (re)activation must apply to new signups only. An
+    account that has signed in before is already verified, and an
+    account with a payment dispute on record is blocked permanently
+    (see subscription.stripe_subscription_views._block_user_for_dispute):
+    neither may be reactivated by a verification link, or the block
+    could be undone by simply asking for a fresh link.
+    """
+    if user.is_active or user.last_login is not None:
+        return False
+    subscription = Subscription.objects.filter(user=user).first()
+    return not (
+        subscription
+        and (subscription.is_disputed or subscription.disputed_at is not None)
+    )
 
 
 def _send_verification_email(request, user):
@@ -199,9 +219,15 @@ def verify_email(request, uidb64, token):
         user = None
 
     if user is not None and default_token_generator.check_token(user, token):
-        if not user.is_active:
+        if not user.is_active and _is_pending_verification(user):
             user.is_active = True
             user.save(update_fields=['is_active'])
+        if not user.is_active:
+            # A valid token, but this account is not awaiting
+            # verification — it was blocked (e.g. after a payment
+            # dispute). Verification never reactivates a blocked
+            # account; reactivation is a manual decision only.
+            return render(request, 'account/verification_invalid.html', status=400)
         messages.success(request, 'Your email has been verified. You can now sign in to PandaSpeak.')
         return redirect('my_login')
 
@@ -233,7 +259,7 @@ def resend_verification(request):
                 cache.set(email_key, email_count + 1, 3600)
                 cache.set(ip_key, ip_count + 1, 3600)
                 user = CustomUser.objects.filter(email__iexact=email, is_active=False).first()
-                if user is not None:
+                if user is not None and _is_pending_verification(user):
                     try:
                         _send_verification_email(request, user)
                     except Exception:

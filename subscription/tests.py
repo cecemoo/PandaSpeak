@@ -13,7 +13,10 @@ from account.models import Notification
 
 from .models import Subscription, SubscriptionConsentEvent
 from .plan_access import has_base_access
-from .stripe_subscription_views import _update_subscription_dispute_status
+from .stripe_subscription_views import (
+    _record_subscription_dispute,
+    _update_subscription_dispute_status,
+)
 
 
 User = get_user_model()
@@ -357,3 +360,129 @@ class SchoolSubscriptionTests(TestCase):
         self.client.force_login(self.student)
         response = self.client.get(reverse("manager_school_subscriptions"))
         self.assertEqual(response.status_code, 302)
+
+
+class DisputeAccountBlockTests(TestCase):
+    """Cece's rule (2026-12-05): "Dispute their subscription will
+    always be blocked." Recording a subscription payment dispute
+    blocks the student's ACCOUNT (is_active=False) at that moment,
+    permanently: no later dispute outcome lifts it, and the blocked
+    user falls under the blocked rules everywhere (meetings
+    included). Lifting it is a manual decision only."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="dispute-block@example.com",
+            password="test-password",
+            first_name="Dispute",
+            last_name="Block",
+        )
+        self.user.last_login = timezone.now()
+        self.user.save(update_fields=["last_login"])
+        self.subscription = Subscription.objects.create(
+            user=self.user,
+            subscription_plan="standard",
+            subscription_cost=15.00,
+            stripe_subscription_id="sub_block_123",
+            is_active=True,
+            plus_is_active=True,
+        )
+
+    def _record_dispute(self, dispute_id="dp_block_123"):
+        dispute = {"id": dispute_id, "status": "under_review",
+                   "charge": "ch_block_123"}
+        charge = {"id": "ch_block_123", "invoice": "in_block_123",
+                  "payment_intent": "pi_block_123"}
+        invoice = {"id": "in_block_123", "subscription": "sub_block_123"}
+        remote = {"id": "sub_block_123", "status": "active"}
+        with patch("subscription.stripe_subscription_views.stripe.Charge.retrieve",
+                   return_value=charge), \
+             patch("subscription.stripe_subscription_views.stripe.Invoice.retrieve",
+                   return_value=invoice), \
+             patch("subscription.stripe_subscription_views.stripe.Subscription.retrieve",
+                   return_value=remote):
+            _record_subscription_dispute(dispute)
+
+    def test_dispute_created_blocks_the_account(self):
+        self._record_dispute()
+        self.subscription.refresh_from_db()
+        self.user.refresh_from_db()
+        self.assertTrue(self.subscription.is_disputed)
+        self.assertFalse(self.subscription.is_active)
+        self.assertFalse(self.user.is_active)
+
+    def test_duplicate_dispute_delivery_blocks_once(self):
+        self._record_dispute()
+        self._record_dispute()  # same event delivered twice
+        self.subscription.refresh_from_db()
+        self.user.refresh_from_db()
+        self.assertTrue(self.subscription.is_disputed)
+        self.assertEqual(self.subscription.dispute_external_id, "dp_block_123")
+        self.assertFalse(self.user.is_active)
+
+    def test_dispute_won_does_not_unblock_the_account(self):
+        self._record_dispute()
+        mail.outbox.clear()
+        remote = {"id": "sub_block_123", "status": "active",
+                  "current_period_end": int(
+                      (timezone.now() + timedelta(days=30)).timestamp())}
+        with patch("subscription.stripe_subscription_views.stripe.Subscription.retrieve",
+                   return_value=remote):
+            _update_subscription_dispute_status(
+                {"id": "dp_block_123", "status": "won"})
+        self.subscription.refresh_from_db()
+        self.user.refresh_from_db()
+        # The subscription record is restored...
+        self.assertFalse(self.subscription.is_disputed)
+        self.assertTrue(self.subscription.is_active)
+        # ...but the account block is permanent.
+        self.assertFalse(self.user.is_active)
+        # And the student was not told their sign-in access returned.
+        self.assertFalse(any(
+            "Access Restored" in message.subject
+            for message in mail.outbox))
+
+    def test_dispute_lost_does_not_unblock_the_account(self):
+        self._record_dispute()
+        _update_subscription_dispute_status(
+            {"id": "dp_block_123", "status": "lost"})
+        self.subscription.refresh_from_db()
+        self.user.refresh_from_db()
+        self.assertTrue(self.subscription.is_disputed)
+        self.assertFalse(self.subscription.is_active)
+        self.assertFalse(self.user.is_active)
+
+    def test_dispute_blocked_user_refused_by_meetings(self):
+        from student.meetings import meetings_eligible, notify_new_meeting
+        from student.models import MeetingOptIn, VirtualMeeting
+
+        manager = User.objects.create_user(
+            email="dispute-block-mgr@example.com", password="test-password")
+        manager.is_staff = True
+        manager.is_superuser = True
+        manager.save()
+        meeting = VirtualMeeting.objects.create(
+            topic="Dispute block check",
+            starts_at=timezone.now() + timedelta(hours=2),
+            duration_minutes=15, timezone_name="America/Chicago",
+            room_name="pandaspeak-dispute-block-test",
+            created_by=manager)
+        # Opted in while still in good standing.
+        MeetingOptIn.objects.create(meeting=meeting, user=self.user)
+
+        self._record_dispute()
+
+        self.assertFalse(meetings_eligible(self.user))
+        notify_new_meeting(meeting)
+        self.assertFalse(Notification.objects.filter(
+            user=self.user,
+            title="📅 New Panda Teacher Meeting").exists())
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("meeting_opt_in", args=[meeting.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("my_login"), response.url)
+        response = self.client.get(
+            reverse("meeting_room", args=[meeting.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("my_login"), response.url)

@@ -522,3 +522,106 @@ class DashboardStripTests(TestCase):
         response = self.client.get(reverse('student_dashboard'))
         self.assertContains(response, 'Virtual Meetings with Panda Teacher')
         self.assertContains(response, 'Ordering food')
+
+
+class BlockedUserMeetingTests(TestCase):
+    """Cece's rule (2026-12-05): a blocked user is never notified
+    about a meeting, can never opt in, and can never enter the room —
+    including a user blocked after opting in. "Blocked" is the
+    account-level state is_active=False (deactivation — set from the
+    admin, and set automatically when a subscription payment dispute
+    is recorded). Django's auth backend stops authenticating a
+    deactivated account entirely, so a blocked user's requests arrive
+    anonymous and login_required bounces them to the login page; the
+    meeting layer additionally checks the flag itself
+    (meetings_eligible) and the roster/notification queries filter on
+    it, so the exclusion does not rest on one mechanism."""
+
+    def setUp(self):
+        # Room renders must not spawn real voice-generation threads.
+        patcher = mock.patch(
+            'student.meeting_audio.ensure_audio', return_value='ready')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.manager = _user('blocked-mgr@example.com', staff=True,
+                             subscribed=False)
+        self.student = _user('blocked-student@example.com')
+        self.teacher = _user('blocked-teacher@example.com', teacher=True,
+                             subscribed=False)
+        self.blocked_student = _user('blocked-out-student@example.com')
+        self.blocked_teacher = _user('blocked-out-teacher@example.com',
+                                     teacher=True, subscribed=False)
+        for user in (self.blocked_student, self.blocked_teacher):
+            user.is_active = False
+            user.save(update_fields=['is_active'])
+        self.meeting = _meeting(self.manager)
+        self.room_url = reverse('meeting_room', args=[self.meeting.pk])
+
+    def test_blocked_users_are_not_notified(self):
+        sent = meeting_helpers.notify_new_meeting(self.meeting)
+        notes = Notification.objects.filter(
+            title='📅 New Panda Teacher Meeting')
+        notified = set(notes.values_list('user_id', flat=True))
+        self.assertIn(self.student.pk, notified)
+        self.assertIn(self.teacher.pk, notified)
+        self.assertNotIn(self.blocked_student.pk, notified)
+        self.assertNotIn(self.blocked_teacher.pk, notified)
+        self.assertEqual(sent, 2)
+
+    def test_blocked_student_and_teacher_cannot_opt_in(self):
+        url = reverse('meeting_opt_in', args=[self.meeting.pk])
+        for user in (self.blocked_student, self.blocked_teacher):
+            self.client.force_login(user)
+            # No longer authenticated at all: bounced to the login
+            # page, and no opt-in is recorded.
+            response = self.client.post(url)
+            self.assertEqual(response.status_code, 302)
+            self.assertIn(reverse('my_login'), response.url)
+            response = self.client.get(reverse('meetings_home'))
+            self.assertEqual(response.status_code, 302)
+            self.assertIn(reverse('my_login'), response.url)
+        self.assertEqual(MeetingOptIn.objects.count(), 0)
+        # The meeting layer itself also refuses them outright.
+        self.assertFalse(
+            meeting_helpers.meetings_eligible(self.blocked_student))
+        self.assertFalse(
+            meeting_helpers.meetings_eligible(self.blocked_teacher))
+
+    def test_blocked_after_opt_in_cannot_enter_room(self):
+        MeetingOptIn.objects.create(meeting=self.meeting, user=self.student)
+        # The block lands after the opt-in was recorded.
+        self.student.is_active = False
+        self.student.save(update_fields=['is_active'])
+        self.client.force_login(self.student)
+        for url in (self.room_url,
+                    reverse('meeting_audio_status',
+                            args=[self.meeting.pk])):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 302)
+            self.assertIn(reverse('my_login'), response.url)
+        self.assertFalse(meeting_helpers.meetings_eligible(self.student))
+
+    def test_blocked_opt_in_drops_off_the_roster(self):
+        other = _user('blocked-roster-other@example.com')
+        MeetingOptIn.objects.create(meeting=self.meeting, user=other)
+        MeetingOptIn.objects.create(
+            meeting=self.meeting, user=self.blocked_student)
+        roster_ids = [entry['user_id'] for entry in
+                      meeting_helpers.participants_for(self.meeting)]
+        self.assertIn(other.pk, roster_ids)
+        self.assertNotIn(self.blocked_student.pk, roster_ids)
+
+    def test_unblocked_control_user_unaffected(self):
+        meeting_helpers.notify_new_meeting(self.meeting)
+        self.assertTrue(Notification.objects.filter(
+            user=self.student,
+            title='📅 New Panda Teacher Meeting').exists())
+        self.client.force_login(self.student)
+        self.client.post(reverse('meeting_opt_in', args=[self.meeting.pk]))
+        self.assertTrue(MeetingOptIn.objects.filter(
+            meeting=self.meeting, user=self.student).exists())
+        response = self.client.get(self.room_url)
+        self.assertEqual(response.status_code, 200)
+        roster_ids = [entry['user_id'] for entry in
+                      meeting_helpers.participants_for(self.meeting)]
+        self.assertIn(self.student.pk, roster_ids)

@@ -148,6 +148,26 @@ def _stripe_subscription_from_dispute(dispute):
     return None, charge_id
 
 
+def _block_user_for_dispute(local):
+    """Block the disputing student's account, permanently (Cece's rule:
+    "Dispute their subscription will always be blocked").
+
+    The account-level blocked state in this codebase is deactivation
+    (``CustomUser.is_active = False``): Django's auth backend refuses
+    to authenticate a deactivated account at all — new sign-ins and
+    existing sessions alike — and surfaces that check the flag at
+    request time (meetings included) exclude the user as well. Nothing
+    automatic ever reverses it — no dispute outcome, repayment, or
+    resubscription reactivates the account; lifting the block is a
+    manual decision (the account's "active" flag in the admin).
+    Idempotent: blocking an already blocked account changes nothing.
+    """
+    user = local.user
+    if user is not None and user.is_active:
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+
+
 def _record_subscription_dispute(dispute):
     """Block only a student who had active annual learning access when disputed."""
     remote, charge_id = _stripe_subscription_from_dispute(dispute)
@@ -168,6 +188,7 @@ def _record_subscription_dispute(dispute):
     local.is_active = False
     local.plus_is_active = False
     local.save(update_fields=["is_disputed", "dispute_status", "dispute_provider", "dispute_external_id", "dispute_charge_id", "disputed_at", "is_active", "plus_is_active"])
+    _block_user_for_dispute(local)
 
 
 def _send_dispute_resolution_email(local, restored):
@@ -236,8 +257,17 @@ def _update_subscription_dispute_status(dispute):
             local.is_disputed = False
             local.is_active = restore_access
             local.access_until = access_until
-            _send_dispute_resolution_email(local, restored=restore_access)
-            _send_dispute_resolution_notification(local, restored=restore_access)
+            # The subscription record is restored, but a dispute blocked
+            # the ACCOUNT permanently (_block_user_for_dispute) and no
+            # dispute outcome lifts that — so a blocked student must
+            # never be told their sign-in access was restored. If the
+            # account is ever manually reactivated, the restored
+            # subscription above is what they come back to.
+            if restore_access and not local.user.is_active:
+                pass
+            else:
+                _send_dispute_resolution_email(local, restored=restore_access)
+                _send_dispute_resolution_notification(local, restored=restore_access)
         return
     if final_lost:
         Subscription.objects.filter(pk=local.pk).update(dispute_status=status, is_disputed=True, is_active=False, plus_is_active=False)
