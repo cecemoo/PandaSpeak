@@ -123,12 +123,14 @@
       </div>
 
       {{ audio_urls|json_script:"mt-audio-urls" }}
+      {{ solo_prompts|json_script:"mt-solo-prompts" }}
       <script src="https://meet.jit.si/external_api.js"></script>
       <script>
       (function(){
         var me = JSON.parse(document.getElementById('mt-identity').textContent);
         var avatarUrl = JSON.parse(document.getElementById('mt-avatar').textContent);
         var audioUrls = JSON.parse(document.getElementById('mt-audio-urls').textContent);
+        var soloPrompts = JSON.parse(document.getElementById('mt-solo-prompts').textContent);
         var audioState = '{{ audio_state }}';
         var endsAt = {{ ends_at_epoch }} * 1000;
         var api = null, muted = true, ended = false;
@@ -196,6 +198,74 @@
           speak(zh, 'zh-TW');
           speak(en, 'en-US');
         }
+        function showBubble(zh, en){
+          var gz = document.getElementById('mt-greet-zh');
+          var ge = document.getElementById('mt-greet-en');
+          if (gz) gz.textContent = zh;
+          if (ge) ge.textContent = en;
+        }
+
+        // --- Panda Teacher keeps a lone participant company -------
+        // (Cece, 2026-12-05): when the room holds exactly one human,
+        // sitting in silence is discouraging, so after a short while
+        // alone the panda speaks up with a rotating practice prompt
+        // — bubble text plus the server-generated clip, like the
+        // greeting. The moment a second person joins, the panda
+        // stops; if the room empties back to one person, it resumes.
+        // The timings are constants; window.MT_SOLO can override
+        // them (the room's automated checks run the cycle fast).
+        var soloTiming = window.MT_SOLO || {};
+        var SOLO_FIRST_DELAY_MS = soloTiming.firstDelayMs || 25000;
+        var SOLO_INTERVAL_MS = soloTiming.intervalMs || 90000;
+        var SOLO_RETRY_MS = 5000;
+        var remoteCount = 0;
+        var aloneSince = null;
+        var nextSoloAt = 0;
+        var soloIndex = 0;
+        function stopSoloAudio(){
+          Object.keys(audioCache).forEach(function(kind){
+            if (kind.indexOf('solo-') === 0) {
+              try { audioCache[kind].pause(); } catch (e) {}
+            }
+          });
+        }
+        function pandaSolo(prompt){
+          showBubble(prompt.zh, prompt.en);
+          // Server audio only: if the clip is not ready yet or
+          // fails, the bubble text alone keeps the student company —
+          // no speechSynthesis here (it mispronounces on devices
+          // without a Chinese voice; that is why the panda's voice
+          // is server-generated at all).
+          playClip(prompt.zh_kind).then(function(ok){
+            if (ok && !ended && remoteCount === 0) {
+              return playClip(prompt.en_kind);
+            }
+          });
+        }
+        function soloTick(){
+          if (ended || aloneSince === null || remoteCount > 0) return;
+          var now = Date.now();
+          if (now < nextSoloAt) return;
+          if (!muted) {
+            // Never talk over the student: while they are live,
+            // hold the prompt and check again shortly.
+            nextSoloAt = now + SOLO_RETRY_MS;
+            return;
+          }
+          var prompt = soloPrompts[soloIndex % soloPrompts.length];
+          soloIndex += 1;
+          nextSoloAt = now + SOLO_INTERVAL_MS;
+          pandaSolo(prompt);
+        }
+        function soloAloneStarted(){
+          aloneSince = Date.now();
+          nextSoloAt = aloneSince + SOLO_FIRST_DELAY_MS;
+        }
+        function soloAloneEnded(){
+          aloneSince = null;
+          stopSoloAudio();
+        }
+        setInterval(soloTick, 1000);
 
         function markLive(name, on){
           document.querySelectorAll('.mt-person').forEach(function(person){
@@ -239,6 +309,10 @@
         function endMeeting(){
           if (ended) return;
           ended = true;
+          // The companion prompts stop with the meeting (soloTick
+          // also checks `ended`); silence any prompt still playing
+          // so it cannot talk over the closing lines.
+          soloAloneEnded();
           pandaSpeaks('{{ closing.zh|escapejs }}', '{{ closing.en|escapejs }}', 'closing-zh', 'closing-en');
           if (api) {
             try { api.executeCommand('hangup'); } catch (e) {}
@@ -248,10 +322,7 @@
             p.classList.remove('mt-speaking');
           });
           // Panda Teacher's speech bubble delivers the closing lines.
-          var gz = document.getElementById('mt-greet-zh');
-          var ge = document.getElementById('mt-greet-en');
-          if (gz) gz.textContent = '{{ closing.zh|escapejs }}';
-          if (ge) ge.textContent = '{{ closing.en|escapejs }}';
+          showBubble('{{ closing.zh|escapejs }}', '{{ closing.en|escapejs }}');
           document.getElementById('mt-live').hidden = true;
           document.getElementById('mt-ended').hidden = false;
         }
@@ -347,14 +418,23 @@
           api.addEventListener('videoConferenceJoined', function(e){
             if (e && e.id) idToName[e.id] = e.displayName || me.name;
             markLive(me.name, true);
+            // Alone until a remote participant shows up: start the
+            // lone-participant clock for the panda companion.
+            if (remoteCount === 0) soloAloneStarted();
           });
           api.addEventListener('participantJoined', function(e){
             if (e && e.id) idToName[e.id] = e.displayName;
             markLive(e.displayName, true);
+            // A second human is here: the panda companion stops.
+            remoteCount += 1;
+            soloAloneEnded();
           });
           api.addEventListener('participantLeft', function(e){
             var name = e && idToName[e.id];
             if (name) { markLive(name, false); delete idToName[e.id]; }
+            remoteCount = Math.max(0, remoteCount - 1);
+            // Back to one human: the companion resumes its clock.
+            if (remoteCount === 0 && !ended) soloAloneStarted();
           });
           // Whoever Jitsi names the dominant speaker gets the big
           // picture on the stage.

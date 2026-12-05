@@ -199,3 +199,54 @@ def closing_lines():
         'en': "Time's up! Today's chat room is over. "
               'You all did great — see you next time!',
     }
+
+
+def solo_prompt_lines(meeting):
+    """Panda Teacher's company for a participant who is alone in the
+    room (Cece, 2026-12-05): when only one person has joined, the
+    panda speaks up every so often so they are not sitting in
+    silence — short practice prompts tied to the meeting's topic
+    (quoted through spoken_topic, like the greeting) plus gentle
+    encouragement. The room page cycles through these in order;
+    each line is narrated by the same server-audio pipeline as the
+    greeting (see meeting_audio.py) and shown in the speech bubble
+    at the same time."""
+    topic = spoken_topic(meeting.topic)
+    return [
+        {
+            'zh': '現在房間裡只有我們兩個，不要害羞！'
+                  '先用中文跟熊貓老師說說你自己吧。',
+            'en': "It's just the two of us in the room right now — "
+                  "don't be shy! Tell Panda Teacher about yourself "
+                  'in Chinese.',
+        },
+        {
+            'zh': '我們先來練習今天的主題「{}」：'
+                  '試著用一句中文說說看，慢慢說就好。'.format(topic),
+            'en': 'Let\'s practice today\'s topic, "{}": try saying '
+                  'one sentence about it in Chinese — take your '
+                  'time.'.format(topic),
+        },
+        {
+            'zh': '想到「{}」，你會先想到哪一個中文詞呢？'
+                  '大聲說出來吧！'.format(topic),
+            'en': 'When you think of "{}", which Chinese word comes '
+                  'to mind first? Say it out '
+                  'loud!'.format(topic),
+        },
+        {
+            'zh': '你做得很好！說中文就是要多開口，說錯了也沒關係。',
+            'en': 'You are doing great! Speaking Chinese means '
+                  'opening your mouth — mistakes are perfectly okay.',
+        },
+        {
+            'zh': '跟著熊貓老師一起說一次今天的主題：「{}」。'.format(topic),
+            'en': 'Say today\'s topic together with Panda Teacher: '
+                  '"{}".'.format(topic),
+        },
+        {
+            'zh': '我們一邊等其他同學，一邊聊聊天：你今天過得好嗎？',
+            'en': "While we wait for the others, let's chat a "
+                  'little: how is your day going?',
+        },
+    ]

@@ -49,6 +49,44 @@ AUDIO_KINDS = ('greeting-zh', 'greeting-en', 'closing-zh', 'closing-en')
 GENERATING_FRESH_SECONDS = 180
 FAILED_FRESH_SECONDS = 600
 
+
+# ---------------------------------------------------------------------------
+# Solo-companion clips: Panda Teacher keeps a lone participant company
+# (Cece, 2026-12-05). The prompts themselves live in
+# meetings.solo_prompt_lines(); here they get clip kinds of the form
+# 'solo-<index>-<lang>', generated and cached exactly like the
+# greeting/closing clips, in the same per-meeting directory.
+# ---------------------------------------------------------------------------
+
+def solo_kind(index, lang):
+    return 'solo-{}-{}'.format(index, lang)
+
+
+def solo_kinds(meeting):
+    prompts = meeting_helpers.solo_prompt_lines(meeting)
+    return [solo_kind(i, lang)
+            for i in range(len(prompts)) for lang in ('zh', 'en')]
+
+
+def all_kinds(meeting):
+    """Every clip kind the room may ask for: the four host clips
+    plus the solo-companion set."""
+    return list(AUDIO_KINDS) + solo_kinds(meeting)
+
+
+def is_valid_kind(meeting, kind):
+    return kind in all_kinds(meeting)
+
+
+def solo_payload(meeting):
+    """The solo prompts as the room page consumes them: bubble text
+    plus the clip kinds to play for each line."""
+    return [
+        {'zh': prompt['zh'], 'en': prompt['en'],
+         'zh_kind': solo_kind(i, 'zh'), 'en_kind': solo_kind(i, 'en')}
+        for i, prompt in enumerate(
+            meeting_helpers.solo_prompt_lines(meeting))]
+
 _locks = {}
 _locks_guard = threading.Lock()
 
@@ -96,6 +134,13 @@ def audio_ready(meeting):
         os.path.isfile(audio_path(meeting, kind))
         and os.path.getsize(audio_path(meeting, kind)) > 0
         for kind in AUDIO_KINDS)
+
+
+def solo_audio_ready(meeting):
+    return all(
+        os.path.isfile(audio_path(meeting, kind))
+        and os.path.getsize(audio_path(meeting, kind)) > 0
+        for kind in solo_kinds(meeting))
 
 
 def audio_state(meeting):
@@ -193,18 +238,41 @@ def _lines_for(meeting):
     }
 
 
+def _solo_lines_for(meeting):
+    lines = {}
+    for i, prompt in enumerate(meeting_helpers.solo_prompt_lines(meeting)):
+        lines[solo_kind(i, 'zh')] = (prompt['zh'], 'zh')
+        lines[solo_kind(i, 'en')] = (prompt['en'], 'en')
+    return lines
+
+
+def _write_clip(meeting, kind, text, lang):
+    path = audio_path(meeting, kind)
+    if os.path.isfile(path) and os.path.getsize(path) > 0:
+        return
+    tmp_path = '{}.tmp-{}'.format(path, threading.get_ident())
+    synthesize_speech(text, lang, tmp_path)
+    os.replace(tmp_path, path)
+
+
 def generate_audio_files(meeting):
-    """Generate (or top up) the meeting's four clips synchronously.
-    Writes via temp files + rename so a clip is never served
-    half-written. Raises if any clip cannot be produced."""
+    """Generate (or top up) the meeting's clips synchronously: the
+    four host clips first, then the solo-companion set. Writes via
+    temp files + rename so a clip is never served half-written.
+    Raises if a host clip cannot be produced; solo clips are
+    best-effort (a missing one just means that prompt shows as
+    bubble text without audio) so a solo failure never marks the
+    meeting's voice as failed."""
     os.makedirs(audio_dir(meeting), exist_ok=True)
     for kind, (text, lang) in _lines_for(meeting).items():
-        path = audio_path(meeting, kind)
-        if os.path.isfile(path) and os.path.getsize(path) > 0:
-            continue
-        tmp_path = '{}.tmp-{}'.format(path, threading.get_ident())
-        synthesize_speech(text, lang, tmp_path)
-        os.replace(tmp_path, path)
+        _write_clip(meeting, kind, text, lang)
+    for kind, (text, lang) in _solo_lines_for(meeting).items():
+        try:
+            _write_clip(meeting, kind, text, lang)
+        except Exception:
+            logger.warning(
+                'Meeting %s solo clip %s could not be generated',
+                meeting.pk, kind, exc_info=True)
 
 
 def _generate_in_background(meeting_id):
@@ -233,18 +301,26 @@ def _generate_in_background(meeting_id):
 
 def ensure_audio(meeting):
     """Kick off generation if needed; returns the current state.
-    Safe to call on every room view and status poll."""
+    Safe to call on every room view and status poll.
+
+    The returned state tracks the four host clips (they gate the
+    Join button). The solo-companion clips ride along in the same
+    background pass; if the host clips are ready but some solo
+    clips are missing, a top-up pass is kicked off while the state
+    still reports 'ready'."""
     state = audio_state(meeting)
-    if state != 'pending':
+    if state == 'failed':
         return state
+    if state == 'ready' and solo_audio_ready(meeting):
+        return 'ready'
     if _marker_fresh(meeting, '.generating', GENERATING_FRESH_SECONDS):
-        return 'pending'
+        return state
     lock = _lock_for(meeting.pk)
     if not lock.acquire(blocking=False):
-        return 'pending'
+        return state
     try:
         # Re-check inside the lock: another thread may have finished.
-        if audio_ready(meeting):
+        if audio_ready(meeting) and solo_audio_ready(meeting):
             return 'ready'
         os.makedirs(audio_dir(meeting), exist_ok=True)
         with open(_marker_path(meeting, '.generating'), 'w') as fh:
@@ -253,6 +329,6 @@ def ensure_audio(meeting):
             target=_generate_in_background, args=(meeting.pk,),
             daemon=True)
         thread.start()
-        return 'pending'
+        return state
     finally:
         lock.release()

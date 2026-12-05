@@ -193,7 +193,7 @@ def meeting_room(request, pk):
         audio_state = meeting_audio.ensure_audio(meeting)
     audio_urls = {
         kind: reverse('meeting_audio_file', args=[meeting.pk, kind])
-        for kind in meeting_audio.AUDIO_KINDS
+        for kind in meeting_audio.all_kinds(meeting)
     }
     return render(request, 'student/meeting_room.html', {
         'meeting': meeting,
@@ -208,6 +208,7 @@ def meeting_room(request, pk):
         'closing': meeting_helpers.closing_lines(),
         'audio_state': audio_state,
         'audio_urls': audio_urls,
+        'solo_prompts': meeting_audio.solo_payload(meeting),
         'audio_status_url': reverse('meeting_audio_status',
                                     args=[meeting.pk]),
     })
@@ -230,9 +231,10 @@ def meeting_audio_status(request, pk):
 
 @login_required(login_url='my_login')
 def meeting_audio_file(request, pk, kind):
-    """Serve one cached voice clip (greeting/closing, zh/en)."""
+    """Serve one cached voice clip (greeting/closing and the
+    solo-companion prompts, zh/en)."""
     meeting = _require_room_member(request, pk)
-    if kind not in meeting_audio.AUDIO_KINDS:
+    if not meeting_audio.is_valid_kind(meeting, kind):
         raise Http404('Unknown audio clip.')
     path = meeting_audio.audio_path(meeting, kind)
     if not meeting_audio.audio_file_exists(meeting, kind):

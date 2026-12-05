@@ -441,6 +441,50 @@ class OptInAndRoomTests(TestCase):
                                'page-title dark-background mt-title-few')
         self.assertNotContains(response, 'section mt-section-few')
 
+    def test_open_room_solo_companion_and_host_row(self):
+        # Cece (2026-12-05), three room changes in one test:
+        # (1) Panda Teacher talks to a lone participant — the page
+        # carries the solo prompts and the companion engine (alone
+        # clock from the Jitsi participant events, prompts skipped
+        # while the student is live, stopped when a second person
+        # joins or the meeting ends);
+        # (2) the host row (panda picture + clock) is moved DOWN so
+        # the hanging lanterns in the top corners are visible;
+        # (3) the panda picture is a circle like the avatars.
+        live = _meeting(self.manager, starts_at=timezone.now())
+        MeetingOptIn.objects.create(meeting=live, user=self.teacher)
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse('meeting_room', args=[live.pk]))
+        self.assertEqual(response.status_code, 200)
+        # (1) Solo companion: prompts payload + engine wiring.
+        self.assertContains(response, 'id="mt-solo-prompts"')
+        self.assertContains(response, 'solo-0-zh')
+        self.assertContains(response, 'function pandaSolo(prompt)')
+        self.assertContains(response, 'function soloTick()')
+        self.assertContains(response, 'SOLO_FIRST_DELAY_MS')
+        self.assertContains(response, '25000')
+        self.assertContains(response, 'SOLO_INTERVAL_MS')
+        self.assertContains(response, '90000')
+        self.assertContains(response, 'window.MT_SOLO')
+        self.assertContains(response, 'remoteCount += 1')
+        self.assertContains(response, 'soloAloneStarted()')
+        self.assertContains(response, 'soloAloneEnded()')
+        # Prompts never talk over a live student and never use the
+        # fallback speechSynthesis voice.
+        self.assertContains(response, 'if (!muted)')
+        # (2) Host row moved down, further in the compact room.
+        self.assertContains(
+            response,
+            '.mt-scene-top{display:flex;gap:16px;align-items:flex-start;'
+            'flex-wrap:wrap;margin-top:14px}')
+        self.assertContains(response,
+                            '.mt-scene-few .mt-scene-top{margin-top:28px}')
+        # (3) The panda picture is circular.
+        self.assertContains(
+            response,
+            '.mt-panda{width:104px;height:104px;object-fit:cover;'
+            'border-radius:50%')
+
     def test_ended_room_shows_closing(self):
         ended = _meeting(self.manager,
                          starts_at=timezone.now() - timedelta(hours=1))
@@ -533,6 +577,56 @@ class MeetingAudioTests(TestCase):
         self.assertContains(response, 'pandaSpeaks')
         self.assertContains(response, 'greeting-zh')
         self.assertNotContains(response, 'warming up her voice')
+
+    def test_solo_prompts_quote_the_topic(self):
+        # The lone-participant companion lines (Cece, 2026-12-05):
+        # a rotating set in the greeting's style, with the topic
+        # quoted by its Chinese title only — never the BoPoMoFo /
+        # Pinyin display gloss, which no voice can read aloud.
+        prompts = meeting_helpers.solo_prompt_lines(self.meeting)
+        self.assertGreaterEqual(len(prompts), 4)
+        joined_zh = ''.join(p['zh'] for p in prompts)
+        self.assertIn('「自我介紹」', joined_zh)
+        for prompt in prompts:
+            self.assertTrue(prompt['zh'])
+            self.assertTrue(prompt['en'])
+            self.assertNotIn('ㄗ', prompt['zh'])
+            self.assertNotIn('Zìwǒ', prompt['en'])
+
+    def test_generation_writes_solo_clips_too(self):
+        from . import meeting_audio
+        self._make_clips()
+        self.assertTrue(meeting_audio.solo_audio_ready(self.meeting))
+        kinds = meeting_audio.solo_kinds(self.meeting)
+        self.assertEqual(len(kinds),
+                         2 * len(meeting_helpers.solo_prompt_lines(
+                             self.meeting)))
+        for kind in kinds:
+            self.assertTrue(meeting_audio.audio_file_exists(
+                self.meeting, kind))
+        # The payload the room page consumes pairs each line with
+        # its clip kinds.
+        payload = meeting_audio.solo_payload(self.meeting)
+        self.assertEqual(payload[0]['zh_kind'], 'solo-0-zh')
+        self.assertEqual(payload[0]['en_kind'], 'solo-0-en')
+        self.assertIn('自我介紹', payload[1]['zh'])
+
+    def test_solo_audio_file_view_gating(self):
+        self._make_clips()
+        url = reverse('meeting_audio_file',
+                      args=[self.meeting.pk, 'solo-0-zh'])
+        self.client.force_login(self.student)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'audio/mpeg')
+        # Eligible but not opted in: no access to the solo clips.
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        # A solo kind past the end of the set is unknown: 404.
+        self.client.force_login(self.student)
+        bad = reverse('meeting_audio_file',
+                      args=[self.meeting.pk, 'solo-99-zh'])
+        self.assertEqual(self.client.get(bad).status_code, 404)
 
     def test_room_shows_warming_up_while_pending(self):
         with mock.patch('student.meeting_audio.ensure_audio',
