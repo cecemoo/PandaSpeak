@@ -73,7 +73,13 @@ def grant_referral_rewards(referred_user):
         # free-month behaviour is unchanged from before teachers could be
         # recorded as referrers.
         return False
-    PlusReward.objects.get_or_create(user=referral.referrer, referral=referral)
+    if referral.referrer.is_active:
+        PlusReward.objects.get_or_create(user=referral.referrer, referral=referral)
+    # A blocked referrer (is_active=False) is granted no free Plus month:
+    # while the block stands none of their rewards are paid out or granted
+    # (the cash program freezes their balance the same way). The referred
+    # student's own free month is unaffected, and the one-time reward event
+    # is still consumed (rewarded_at below) — it is not re-granted later.
     PlusReward.objects.get_or_create(user=referral.referred_user, referral=referral)
     referral.rewarded_at = timezone.now()
     referral.save(update_fields=["rewarded_at"])

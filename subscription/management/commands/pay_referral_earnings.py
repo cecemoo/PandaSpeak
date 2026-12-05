@@ -4,6 +4,9 @@ For every user whose pending referral balance is at least $10 and whose
 connected Stripe account has payouts enabled, transfer the pending balance
 to their connected account and mark the covered earnings paid. Smaller
 balances and users without a ready Stripe account carry over to next month.
+Blocked users (is_active=False) are never paid: no transfer is created for
+them and their pending earnings stay frozen — recorded, not voided — until
+a manual reactivation makes them payable again at a later run.
 Safe to re-run: paid earnings are never selected again, and each payout uses
 a deterministic Stripe idempotency key.
 """
@@ -53,10 +56,15 @@ class Command(BaseCommand):
         self.stdout.write(
             f"Referral payout scan complete. Paid {paid_count} user(s); "
             f"skipped {skipped_count} (below threshold after locking, no Stripe "
-            "account, or payouts not enabled)."
+            "account, payouts not enabled, or account blocked)."
         )
 
     def _pay_user(self, user, api_key):
+        if not user.is_active:
+            # Blocked account: never transfer. The pending earnings stay
+            # frozen (untouched) for a possible manual reactivation.
+            # Checked before any Stripe call is made for this user.
+            return False
         if not user.stripe_account_id:
             return False
         account = refresh_stripe_payout_status(user)

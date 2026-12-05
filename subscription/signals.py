@@ -66,7 +66,10 @@ def notify_managers_on_subscription(sender, instance, created, **kwargs):
         if grant_referral_rewards(student):
             activate_available_free_months(student)
             referral = getattr(student, "referral_received", None)
-            if referral:
+            if referral and referral.referrer.is_active:
+                # A blocked referrer's already-earned free months are not
+                # applied while the block stands (same freeze as their
+                # cash referral balance); they stay available, unapplied.
                 activate_available_free_months(referral.referrer)
 
         # The activation transition occurs only after the payment flow has

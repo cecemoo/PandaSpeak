@@ -648,3 +648,202 @@ class ReferralChainEndToEndTests(TestCase):
         })
         student = User.objects.get(email="chain-student-two@example.com")
         self.assertEqual(Referral.objects.get(referred_user=student).referrer, self.referrer_b)
+
+
+class BlockedReferrerMoneyTests(TestCase):
+    """Cece's rule (2026-12-05): "When block is activated, all of their
+    earned rewards or cash transfer will be automatically blocked too."
+
+    A blocked referrer (is_active=False — including the automatic
+    dispute block) accrues no new earnings, is never paid out, and is
+    granted no free Plus month. Earnings they already have stay pending:
+    frozen, never voided or deleted — and become payable again at the
+    next monthly run after a manual reactivation.
+    """
+
+    def _block(self, user):
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        return user
+
+    def _user_with_earnings(self, email, count, **user_kwargs):
+        user = make_user(email, **user_kwargs)
+        referred = make_user(f"refd-{email}")
+        referral = make_referral(user, referred)
+        for i in range(count):
+            make_earning(user, referred, referral, f"stripe_invoice:in_{email}_{i}")
+        return user
+
+    def _run_payout_command(self):
+        account = Mock(payouts_enabled=True, details_submitted=True)
+        with patch(
+            "subscription.referral_payout_views.stripe.Account.retrieve", return_value=account,
+        ), patch(
+            "subscription.management.commands.pay_referral_earnings.stripe.Transfer.create",
+        ) as transfer_create:
+            transfer_create.return_value = Mock(id="tr_test")
+            out = io.StringIO()
+            call_command("pay_referral_earnings", stdout=out)
+            return transfer_create, out.getvalue()
+
+    def _pending_count(self, user):
+        return ReferralEarning.objects.filter(
+            referrer=user, status=ReferralEarning.STATUS_PENDING,
+        ).count()
+
+    # -- No new earnings while blocked -------------------------------------
+
+    def test_blocked_referrer_credit_returns_none(self):
+        referrer = make_user("blk-direct-ref@example.com")
+        payer = make_user("blk-direct-payer@example.com")
+        make_referral(referrer, payer)
+        self._block(referrer)
+        result = cash_referrals.credit_earning(
+            payer=payer, source="base", provider="stripe",
+            payment_reference="stripe_invoice:in_blocked",
+        )
+        self.assertIsNone(result)
+        self.assertEqual(ReferralEarning.objects.count(), 0)
+
+    @override_settings(STRIPE_SUBSCRIPTION_WEBHOOK_SECRET="whsec_test")
+    def test_blocked_referrer_earns_nothing_via_stripe_invoice_paid(self):
+        referrer = make_user("blk-hook-ref@example.com")
+        payer = make_user("blk-hook-payer@example.com")
+        make_referral(referrer, payer)
+        self._block(referrer)
+        remote = _remote_subscription(payer, "pandaspeak_annual_subscription", "sub_blk")
+        invoice = {
+            "id": "in_blk", "subscription": "sub_blk", "amount_paid": 1500,
+            "charge": "ch_in_blk", "payment_intent": "pi_in_blk",
+            "billing_reason": "subscription_cycle", "metadata": {},
+        }
+        event = {"type": "invoice.paid", "data": {"object": invoice}}
+        with patch(
+            "subscription.stripe_subscription_views.stripe.Webhook.construct_event",
+            return_value=event,
+        ), patch(
+            "subscription.stripe_subscription_views.stripe.Subscription.retrieve",
+            return_value=remote,
+        ):
+            response = self.client.post(
+                reverse("stripe_subscription_webhook"),
+                data=b"{}", content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ReferralEarning.objects.count(), 0)
+
+    def test_blocked_referrer_earns_nothing_via_paypal_sale_completed(self):
+        referrer = make_user("blk-pp-ref@example.com")
+        payer = make_user("blk-pp-payer@example.com")
+        make_referral(referrer, payer)
+        self._block(referrer)
+        details = {
+            "id": "I-SUBBLK", "custom_id": str(payer.pk), "status": "ACTIVE",
+            "billing_info": {"next_billing_time": "2027-12-05T00:00:00Z"},
+        }
+        event = {
+            "event_type": "PAYMENT.SALE.COMPLETED",
+            "resource": {"id": "SALEBLK", "billing_agreement_id": "I-SUBBLK"},
+        }
+        with patch(
+            "subscription.paypal_subscription_views._paypal_access_token", return_value="tok",
+        ), patch(
+            "subscription.paypal_subscription_views._verify_paypal_webhook", return_value=True,
+        ), patch(
+            "subscription.paypal_subscription_views._paypal_subscription_details",
+            return_value=details,
+        ):
+            response = self.client.post(
+                reverse("paypal_subscription_webhook"),
+                data=json.dumps(event), content_type="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ReferralEarning.objects.count(), 0)
+
+    # -- No payouts while blocked ------------------------------------------
+
+    def test_payout_skips_blocked_user_and_pays_unblocked_control(self):
+        blocked = self._user_with_earnings(
+            "blk-pay@example.com", 12, stripe_account_id="acct_blocked")
+        self._block(blocked)
+        control = self._user_with_earnings(
+            "ctl-pay@example.com", 12, stripe_account_id="acct_control")
+        transfer_create, _ = self._run_payout_command()
+        self.assertEqual(transfer_create.call_count, 1)
+        self.assertEqual(transfer_create.call_args.kwargs["destination"], "acct_control")
+        self.assertFalse(ReferralPayout.objects.filter(user=blocked).exists())
+        self.assertEqual(self._pending_count(blocked), 12)
+        self.assertEqual(
+            ReferralEarning.objects.filter(
+                referrer=control, status=ReferralEarning.STATUS_PAID).count(),
+            12,
+        )
+
+    def test_earnings_frozen_while_blocked_then_paid_after_reactivation(self):
+        user = self._user_with_earnings(
+            "frozen@example.com", 12, stripe_account_id="acct_frozen")
+        self._block(user)
+        transfer_create, _ = self._run_payout_command()
+        transfer_create.assert_not_called()
+        self.assertFalse(ReferralPayout.objects.filter(user=user).exists())
+        # Frozen, not voided or deleted: the full balance is still recorded.
+        self.assertEqual(self._pending_count(user), 12)
+        self.assertEqual(
+            cash_referrals.earnings_summary(user)["pending_balance"],
+            Decimal("12.00"),
+        )
+        # Manual reactivation (the admin "active" toggle) unfreezes it:
+        # the next monthly run pays the same balance under the normal rules.
+        user.is_active = True
+        user.save(update_fields=["is_active"])
+        transfer_create, _ = self._run_payout_command()
+        self.assertEqual(transfer_create.call_count, 1)
+        payout = ReferralPayout.objects.get(user=user)
+        self.assertEqual(payout.status, ReferralPayout.STATUS_PAID)
+        self.assertEqual(payout.amount, Decimal("12.00"))
+        self.assertEqual(
+            ReferralEarning.objects.filter(
+                referrer=user, status=ReferralEarning.STATUS_PAID).count(),
+            12,
+        )
+
+    def test_dispute_blocked_referrer_gets_no_payout(self):
+        from .stripe_subscription_views import _record_subscription_dispute
+
+        referrer = self._user_with_earnings(
+            "disputer@example.com", 12, stripe_account_id="acct_disputer")
+        Subscription.objects.create(
+            user=referrer, subscription_plan="standard", subscription_cost=15,
+            stripe_subscription_id="sub_disputer", is_active=True,
+        )
+        dispute = {"id": "dp_money_1", "status": "under_review", "charge": "ch_money_1"}
+        charge = {"id": "ch_money_1", "invoice": "in_money_1",
+                  "payment_intent": "pi_money_1"}
+        invoice = {"id": "in_money_1", "subscription": "sub_disputer"}
+        remote = {"id": "sub_disputer", "status": "active"}
+        with patch("subscription.stripe_subscription_views.stripe.Charge.retrieve",
+                   return_value=charge), \
+             patch("subscription.stripe_subscription_views.stripe.Invoice.retrieve",
+                   return_value=invoice), \
+             patch("subscription.stripe_subscription_views.stripe.Subscription.retrieve",
+                   return_value=remote):
+            _record_subscription_dispute(dispute)
+        referrer.refresh_from_db()
+        self.assertFalse(referrer.is_active)  # the automatic dispute block
+        transfer_create, _ = self._run_payout_command()
+        transfer_create.assert_not_called()
+        self.assertFalse(ReferralPayout.objects.filter(user=referrer).exists())
+        self.assertEqual(self._pending_count(referrer), 12)
+
+    # -- Free Plus month ----------------------------------------------------
+
+    def test_free_plus_month_not_granted_to_blocked_referrer(self):
+        referrer = make_user("blk-plus-ref@example.com")
+        student = make_user("blk-plus-student@example.com")
+        make_referral(referrer, student)
+        self._block(referrer)
+        self.assertTrue(grant_referral_rewards(student))
+        # The blocked referrer gets no free Plus month...
+        self.assertFalse(PlusReward.objects.filter(user=referrer).exists())
+        # ...while the referred student's own free month is unaffected.
+        self.assertTrue(PlusReward.objects.filter(user=student).exists())

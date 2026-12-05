@@ -49,6 +49,12 @@ def credit_earning(*, payer, source, provider, payment_reference,
     if referrer.pk == payer.pk:
         return None  # No self-referral earnings, ever.
     if referrer.is_staff or not referrer.is_active:
+        # Staff never earn. A blocked referrer (is_active=False — the
+        # account-level block, e.g. after a subscription dispute) earns
+        # nothing new while the block stands; earnings they already have
+        # stay pending and frozen, never voided (see the payout command).
+        # Both webhook crediting paths (Stripe invoice.paid, PayPal sale
+        # completed) route through here, so this is the single choke point.
         return None
     earning, created = ReferralEarning.objects.get_or_create(
         payment_reference=payment_reference,
@@ -184,9 +190,16 @@ def cash_referral_context(request):
 
 @transaction.atomic
 def pending_balances_at_least(minimum=MINIMUM_PAYOUT):
-    """User ids whose pending referral balance reaches the payout minimum."""
+    """User ids whose pending referral balance reaches the payout minimum.
+
+    Blocked users (is_active=False) are excluded: their pending balance is
+    frozen — the rows stay pending and untouched — and becomes payable
+    again at the next payout run after a manual reactivation.
+    """
     rows = (
-        ReferralEarning.objects.filter(status=ReferralEarning.STATUS_PENDING)
+        ReferralEarning.objects.filter(
+            status=ReferralEarning.STATUS_PENDING, referrer__is_active=True,
+        )
         .values("referrer_id")
         .annotate(total=Sum("amount"))
         .filter(total__gte=minimum)
