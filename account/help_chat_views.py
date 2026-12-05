@@ -14,8 +14,9 @@ import requests
 from opencc import OpenCC
 from django.core.cache import cache
 from django.http import JsonResponse
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
+from . import help_guide
 from .visitor_tracking import record_action
 
 logger = logging.getLogger(__name__)
@@ -158,3 +159,34 @@ def help_chat(request):
         logger.exception('help_chat: AI call failed')
         return JsonResponse({'reply': FALLBACK_REPLY})
     return JsonResponse({'reply': reply})
+
+
+@require_http_methods(['GET', 'POST'])
+def help_guide_view(request):
+    """Guided "I don't know where to start" flow (see account/help_guide.py).
+
+    GET returns the question tree for the widget; POST takes the collected
+    answers and returns the final suggestion. Fully deterministic — no AI
+    call — but shares the chat's per-IP rate limit.
+    """
+    if request.method == 'GET':
+        return JsonResponse({'tree': help_guide.guide_tree_payload()})
+
+    try:
+        body = json.loads(request.body.decode('utf-8'))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'error': 'Invalid request.'}, status=400)
+
+    if _rate_limited(request):
+        return JsonResponse({'reply': "You've asked a lot of questions in the last hour — "
+                                      'please try again a little later, or email us at '
+                                      'pandaspeaksupport@gmail.com and a person will help you.'})
+
+    try:
+        answers = help_guide.validate_answers(body.get('answers'))
+    except ValueError:
+        return JsonResponse({'error': 'Please answer the questions so I can suggest a starting point.'},
+                            status=400)
+
+    record_action(request, 'help_guide')
+    return JsonResponse({'reply': help_guide.suggestion_reply(answers)})

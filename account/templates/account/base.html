@@ -239,6 +239,7 @@
     <div class="ps-help-header"><img class="ps-help-avatar" src="{% static 'assets/img/panda-assistant.png' %}" alt="PandaSpeak panda assistant"><div class="ps-help-title">PandaSpeak Assistant<div class="ps-help-sub">Ask about courses, pricing, or getting started</div></div><button id="ps-help-close" type="button" aria-label="Close help">&times;</button></div>
     <div id="ps-help-messages"></div>
     <div id="ps-help-chips">
+      <button type="button" class="ps-chip" data-guide-action="start">I don't know where to start</button>
       <button type="button" class="ps-chip">How much does it cost?</button>
       <button type="button" class="ps-chip">How do I join?</button>
       <button type="button" class="ps-chip">What is the Plus plan?</button>
@@ -305,9 +306,87 @@
     }
     bubble.addEventListener('click',function(){toggle(true);});
     closeBtn.addEventListener('click',function(){toggle(false);});
+    var defaultChips=chips.innerHTML;
+    var guideTree=null,guideAnswers=null,guideBusy=false;
+    function guideActive(){return guideAnswers!==null;}
+    function exitGuide(){guideAnswers=null;chips.innerHTML=defaultChips;}
+    function guideChip(label,attrs){
+      var b=document.createElement('button');
+      b.type='button';b.className='ps-chip';b.textContent=label;
+      for(var k in attrs){b.setAttribute(k,attrs[k]);}
+      chips.appendChild(b);
+    }
+    function askGuideQuestion(id){
+      var q=guideTree.questions[id];
+      var typing=addTyping();
+      setTimeout(function(){
+        typing.remove();
+        addMsg(q.text,'bot');
+        chips.innerHTML='';
+        q.options.forEach(function(o){
+          guideChip(o.label,{'data-guide-option':id,'data-guide-value':o.value,'data-guide-next':o.next||''});
+        });
+        guideChip('✖ Never mind',{'data-guide-action':'cancel'});
+      },350);
+    }
+    function startGuide(){
+      if(guideBusy||sending)return;
+      guideBusy=true;
+      var typing=addTyping();
+      function begin(tree){
+        guideTree=tree;guideBusy=false;typing.remove();
+        guideAnswers={};
+        addMsg("I don't know where to start",'user');
+        addMsg(tree.intro,'bot');
+        askGuideQuestion(tree.start);
+      }
+      if(guideTree){begin(guideTree);return;}
+      fetch("{% url 'help_guide' %}",{headers:{'Accept':'application/json'}})
+        .then(function(r){return r.json();})
+        .then(function(data){
+          if(data&&data.tree){begin(data.tree);}
+          else{guideBusy=false;typing.remove();send("I don't know where to start");}
+        })
+        .catch(function(){guideBusy=false;typing.remove();send("I don't know where to start");});
+    }
+    function finishGuide(){
+      var typing=addTyping();
+      fetch("{% url 'help_guide' %}",{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body:JSON.stringify({answers:guideAnswers})})
+        .then(function(r){return r.json();})
+        .then(function(data){
+          typing.remove();
+          var reply=data.reply||"Sorry, I couldn't work out a suggestion. Please try again or email pandaspeaksupport@gmail.com.";
+          addMsg(reply,'bot');
+          history.push({role:'user',content:"I don't know where to start"},{role:'assistant',content:reply});
+          guideAnswers=null;
+          chips.innerHTML='';
+          guideChip('🔁 Start over',{'data-guide-action':'start'});
+          guideChip('💬 Ask something else',{'data-guide-action':'done'});
+        })
+        .catch(function(){
+          typing.remove();
+          addMsg("Sorry, something went wrong. You can email us at pandaspeaksupport@gmail.com and a person will help you.",'bot');
+          exitGuide();
+        });
+    }
+    function guideClick(btn){
+      var action=btn.getAttribute('data-guide-action');
+      if(action==='start'){startGuide();return;}
+      if(action==='cancel'){exitGuide();addMsg("No problem! Ask me anything below, or tap one of these 👇",'bot');return;}
+      if(action==='done'){chips.innerHTML=defaultChips;input.focus();return;}
+      var qid=btn.getAttribute('data-guide-option');
+      if(qid&&guideActive()){
+        guideAnswers[qid]=btn.getAttribute('data-guide-value');
+        addMsg(btn.textContent,'user');
+        var next=btn.getAttribute('data-guide-next');
+        chips.innerHTML='';
+        if(next){askGuideQuestion(next);}else{finishGuide();}
+      }
+    }
     function send(text){
       text=(text||'').trim();
       if(!text||sending)return;
+      if(guideActive()){exitGuide();}
       sending=true;sendBtn.disabled=true;input.value='';
       addMsg(text,'user');
       var typing=addTyping();
@@ -326,7 +405,12 @@
         .finally(function(){sending=false;sendBtn.disabled=false;input.focus();});
     }
     form.addEventListener('submit',function(e){e.preventDefault();send(input.value);});
-    chips.addEventListener('click',function(e){if(e.target.classList.contains('ps-chip')){send(e.target.textContent);}});
+    chips.addEventListener('click',function(e){
+      var btn=e.target.closest?e.target.closest('.ps-chip'):null;
+      if(!btn)return;
+      if(btn.hasAttribute('data-guide-action')||btn.hasAttribute('data-guide-option')){guideClick(btn);return;}
+      send(btn.textContent);
+    });
   })();
   </script>
 </body></html>
