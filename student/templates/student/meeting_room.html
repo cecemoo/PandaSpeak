@@ -25,10 +25,7 @@
 
       {% elif state == 'upcoming' %}
       <div class="mt-scene">
-        <div class="mt-deco mt-cloud mt-cloud-1"></div>
-        <div class="mt-deco mt-cloud mt-cloud-2"></div>
-        <div class="mt-deco mt-lantern mt-lantern-l">🏮</div>
-        <div class="mt-deco mt-lantern mt-lantern-r">🏮</div>
+        {% include 'student/_meeting_scene_deco.html' %}
         <div class="mt-scene-top">
           <img class="mt-panda" src="{% static 'assets/img/panda-assistant.png' %}" alt="Panda Teacher">
           <div class="mt-bubble">
@@ -58,11 +55,7 @@
 
       {% else %}
       <div class="mt-scene">
-        <div class="mt-deco mt-cloud mt-cloud-1"></div>
-        <div class="mt-deco mt-cloud mt-cloud-2"></div>
-        <div class="mt-deco mt-cloud mt-cloud-3"></div>
-        <div class="mt-deco mt-lantern mt-lantern-l">🏮</div>
-        <div class="mt-deco mt-lantern mt-lantern-r">🏮</div>
+        {% include 'student/_meeting_scene_deco.html' %}
 
         <div class="mt-scene-top">
           <img class="mt-panda" src="{% static 'assets/img/panda-assistant.png' %}" alt="Panda Teacher">

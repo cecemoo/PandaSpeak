@@ -11,27 +11,78 @@
 .mt-person{text-align:center;width:84px}
 .mt-avatar-wrap{position:relative;display:inline-block;border-radius:50%;transition:transform .35s ease,box-shadow .35s ease}
 /* === Virtual scene: the room is a cheerful game-like garden ========
-   Sky, drifting clouds, swaying lanterns, a grassy stage. The
+   Sky with clouds that travel across it, swaying trees and lanterns,
+   animals grazing at the edges of the clearing, a grassy stage. The
    participants' profile pictures live in the scene as characters —
-   there is no live video anywhere. Decorations are pure CSS shapes
-   (no image text), animated with transform/opacity only. */
+   there is no live video anywhere. Decorations are pure CSS/SVG art
+   (no image assets), animated with transform/opacity only. */
 .mt-scene{position:relative;overflow:hidden;border-radius:24px;padding:26px 26px 30px;color:#23405a;background:linear-gradient(180deg,#a8e0ff 0%,#d6f2ff 42%,#fdf6d8 78%,#eaf7d2 100%);border:1px solid rgba(125,190,235,.5);box-shadow:0 12px 30px rgba(0,0,0,.12)}
 .mt-scene>*{position:relative;z-index:1}
 .mt-scene>.mt-deco{position:absolute;z-index:0;pointer-events:none}
 .mt-scene .mt-muted{color:#47617a}
 .mt-scene .mt-participants{justify-content:center}
 .mt-scene .mt-name{color:#23405a}
-.mt-cloud{width:92px;height:30px;background:#fff;border-radius:999px;opacity:.92;animation:mt-drift 9s ease-in-out infinite alternate}
+/* Clouds travel all the way across the sky and loop; the negative
+   delays scatter them along the route so the sky is never empty.
+   Distance is in vw so the crossing works at any scene width. */
+.mt-cloud{left:0;width:92px;height:30px;background:#fff;border-radius:999px;opacity:.92;animation:mt-cloudtravel linear infinite}
 .mt-cloud::before{content:'';position:absolute;width:44px;height:44px;background:#fff;border-radius:50%;top:-20px;left:14px}
 .mt-cloud::after{content:'';position:absolute;width:30px;height:30px;background:#fff;border-radius:50%;top:-12px;right:12px}
-.mt-cloud-1{top:30px;left:5%}
-.mt-cloud-2{top:78px;right:7%;width:64px;height:22px;animation-duration:12s;animation-delay:-4s}
-.mt-cloud-3{top:150px;left:16%;width:52px;height:18px;animation-duration:11s;animation-delay:-7s;opacity:.7}
+.mt-cloud-1{top:26px;animation-duration:88s;animation-delay:-34s}
+.mt-cloud-2{top:88px;width:64px;height:22px;animation-duration:118s;animation-delay:-78s;opacity:.85}
+.mt-cloud-3{top:152px;width:52px;height:18px;animation-duration:68s;animation-delay:-14s;opacity:.65}
+.mt-cloud-4{top:58px;width:40px;height:15px;animation-duration:102s;animation-delay:-58s;opacity:.55}
+@keyframes mt-cloudtravel{from{transform:translateX(-260px)}to{transform:translateX(118vw)}}
 .mt-lantern{top:-4px;font-size:2.1rem;transform-origin:top center;animation:mt-sway 3.6s ease-in-out infinite alternate}
 .mt-lantern-l{left:24px}
 .mt-lantern-r{right:24px;animation-delay:-1.8s}
-@keyframes mt-drift{from{transform:translateX(-14px)}to{transform:translateX(22px)}}
 @keyframes mt-sway{from{transform:rotate(4deg)}to{transform:rotate(-4deg)}}
+/* Trees sway gently from the trunk base; --ts scales the whole tree. */
+.mt-tree{--ts:100px;width:calc(var(--ts)*.16);height:calc(var(--ts)*.62);background:linear-gradient(180deg,#96622e,#6d4423);border-radius:calc(var(--ts)*.08);transform-origin:50% 100%;animation:mt-treesway 6.4s ease-in-out infinite alternate}
+.mt-tree::before{content:'';position:absolute;left:50%;bottom:calc(var(--ts)*.38);width:var(--ts);height:var(--ts);margin-left:calc(var(--ts)*-.5);background:radial-gradient(circle at 35% 30%,#86d894,#3f9e4d);border-radius:50%}
+.mt-tree::after{content:'';position:absolute;left:50%;bottom:calc(var(--ts)*.8);width:calc(var(--ts)*.64);height:calc(var(--ts)*.64);margin-left:calc(var(--ts)*-.32);background:radial-gradient(circle at 35% 30%,#9ae6a8,#46a758);border-radius:50%}
+.mt-tree-l{left:3.4%;bottom:4px}
+.mt-tree-r{right:3.4%;bottom:4px;--ts:78px;animation-duration:7.4s;animation-delay:-2.6s}
+@keyframes mt-treesway{from{transform:rotate(-1.6deg)}to{transform:rotate(1.8deg)}}
+.mt-bush{background:radial-gradient(circle at 32% 28%,#7ed492,#43a047);border-radius:50% 50% 46% 46%/72% 72% 28% 28%;transform-origin:50% 100%;animation:mt-treesway 7.8s ease-in-out infinite alternate}
+.mt-bush-l{left:10.5%;bottom:2px;width:76px;height:42px}
+.mt-bush-r{right:10.5%;bottom:2px;width:60px;height:34px;animation-delay:-3.4s}
+/* Grazing animals (inline SVG): each head group dips to the grass,
+   nibbles with little pauses, then lifts again — out of sync so the
+   clearing feels alive. They hug the edges, behind everything. */
+.mt-animal{height:auto}
+.mt-animal-rabbit{left:1.6%;bottom:6px;width:92px;transform:scaleX(-1)}
+.mt-animal-deer{left:8.5%;bottom:78px;width:56px;transform:scaleX(-1);opacity:.95}
+.mt-animal-sheep{right:1.6%;bottom:6px;width:104px}
+.mt-graze-head{transform-box:view-box;animation:mt-graze ease-in-out infinite}
+.mt-animal-rabbit .mt-graze-head{transform-origin:47px 50px}
+.mt-animal-sheep .mt-graze-head{transform-origin:36px 52px}
+.mt-animal-deer .mt-graze-head{transform-origin:38px 42px}
+.mt-graze-a{animation-duration:6.5s}
+.mt-graze-b{animation-duration:8.5s;animation-delay:-3.2s}
+.mt-graze-c{animation-duration:7.4s;animation-delay:-5.6s}
+@keyframes mt-graze{0%,14%{transform:rotate(0deg)}24%,58%{transform:rotate(-23deg)}34%{transform:rotate(-19deg)}44%{transform:rotate(-24deg)}54%{transform:rotate(-20deg)}70%,100%{transform:rotate(0deg)}}
+/* Grass tufts and little flowers nod in the same breeze. */
+.mt-tuft{width:34px;height:22px;background:linear-gradient(180deg,#66bb6a,#43a047);clip-path:polygon(0 100%,6% 38%,14% 100%,24% 22%,34% 100%,46% 8%,56% 100%,66% 26%,76% 100%,86% 40%,100% 100%);transform-origin:50% 100%;animation:mt-tuftsway 4.6s ease-in-out infinite alternate}
+.mt-tuft-1{left:15%;bottom:5px}
+.mt-tuft-2{left:26%;bottom:2px;width:26px;height:17px;animation-delay:-1.7s}
+.mt-tuft-3{right:15%;bottom:5px;animation-delay:-3s}
+.mt-tuft-4{right:26%;bottom:2px;width:26px;height:17px;animation-delay:-.8s}
+@keyframes mt-tuftsway{from{transform:rotate(-3.5deg)}to{transform:rotate(3.5deg)}}
+.mt-flower{width:11px;height:11px;border-radius:50%;background:#f9a8d4;border:2px solid #ec4899;transform-origin:50% 100%;animation:mt-tuftsway 5.2s ease-in-out infinite alternate}
+.mt-flower::after{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;background:#fde047;border-radius:50%}
+.mt-flower-1{left:20.5%;bottom:16px}
+.mt-flower-2{right:20.5%;bottom:14px;background:#fff;border-color:#cbd5e1;animation-delay:-2.2s}
+.mt-flower-3{left:33%;bottom:6px;background:#c4b5fd;border-color:#8b5cf6;animation-delay:-3.9s}
+/* A butterfly wanders across the sky, wings fluttering. */
+.mt-butterfly{top:118px;left:0;width:24px;height:16px;animation:mt-fly 36s linear infinite;animation-delay:-16s}
+.mt-bfly-body{position:absolute;left:50%;top:2px;width:4px;height:13px;margin-left:-2px;background:#7c2d12;border-radius:2px}
+.mt-butterfly::before,.mt-butterfly::after{content:'';position:absolute;top:1px;width:11px;height:14px;background:linear-gradient(135deg,#fcd34d,#f97316);border-radius:70% 30% 70% 30%}
+.mt-butterfly::before{right:50%;transform-origin:100% 50%;animation:mt-flap-l .34s ease-in-out infinite alternate}
+.mt-butterfly::after{left:50%;transform-origin:0 50%;transform:scaleX(-1);animation:mt-flap-r .34s ease-in-out infinite alternate}
+@keyframes mt-fly{0%{transform:translate(-40px,0) rotate(5deg)}22%{transform:translate(26vw,-30px) rotate(-6deg)}45%{transform:translate(50vw,4px) rotate(6deg)}70%{transform:translate(74vw,-24px) rotate(-5deg)}100%{transform:translate(108vw,-6px) rotate(4deg)}}
+@keyframes mt-flap-l{from{transform:scaleX(1) rotate(-8deg)}to{transform:scaleX(.5) rotate(-26deg)}}
+@keyframes mt-flap-r{from{transform:scaleX(-1) rotate(8deg)}to{transform:scaleX(-.5) rotate(26deg)}}
 @keyframes mt-bob{from{transform:translateY(0)}to{transform:translateY(-6px)}}
 @keyframes mt-ring{from{box-shadow:0 0 0 4px #fbbf24,0 0 18px rgba(251,191,36,.55)}to{box-shadow:0 0 0 6px #f59e0b,0 0 38px rgba(251,191,36,.95)}}
 /* Panda Teacher, the host character, with its speech bubble + clock. */
@@ -71,9 +122,18 @@
   .mt-stage .sb-medallion{font-size:50px!important}
   .mt-lantern{font-size:1.6rem}
   .mt-person.mt-speaking .mt-avatar-wrap{transform:scale(1.3)}
+  /* Small screens: shrink the scenery and drop the far-back deer
+     and the butterfly so nothing crowds the participants. */
+  .mt-tree{--ts:64px}
+  .mt-tree-r{--ts:52px}
+  .mt-bush-l{width:52px;height:30px}
+  .mt-bush-r{width:44px;height:26px}
+  .mt-animal-rabbit{width:62px}
+  .mt-animal-sheep{width:72px}
+  .mt-animal-deer,.mt-butterfly{display:none}
 }
 @media (prefers-reduced-motion:reduce){
-  .mt-cloud,.mt-lantern,.mt-person.mt-speaking .mt-avatar-wrap,.mt-person.mt-speaking .mt-avatar-wrap::after{animation:none!important}
+  .mt-cloud,.mt-lantern,.mt-tree,.mt-bush,.mt-tuft,.mt-flower,.mt-butterfly,.mt-butterfly::before,.mt-butterfly::after,.mt-graze-head,.mt-person.mt-speaking .mt-avatar-wrap,.mt-person.mt-speaking .mt-avatar-wrap::after{animation:none!important}
 }
 .mt-role{position:absolute;top:-8px;left:50%;transform:translateX(-50%);font-size:.6rem;font-weight:800;letter-spacing:.02em;padding:2px 7px;border-radius:999px;color:#fff;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .mt-role-teacher{background:#b45309}

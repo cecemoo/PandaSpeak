@@ -1,0 +1,91 @@
+{# Decorative layer of the virtual meeting-room scene: clouds that
+   travel across the sky, swaying trees and lanterns, a few animals
+   grazing at the edges of the clearing, grass tufts, flowers and a
+   butterfly. Pure CSS/SVG art (no image assets, no hotlinks), every
+   animation transform/opacity only, and everything carries .mt-deco
+   so it sits behind the room content and never intercepts clicks. #}
+<div class="mt-deco mt-cloud mt-cloud-1"></div>
+<div class="mt-deco mt-cloud mt-cloud-2"></div>
+<div class="mt-deco mt-cloud mt-cloud-3"></div>
+<div class="mt-deco mt-cloud mt-cloud-4"></div>
+<div class="mt-deco mt-lantern mt-lantern-l">🏮</div>
+<div class="mt-deco mt-lantern mt-lantern-r">🏮</div>
+<div class="mt-deco mt-tree mt-tree-l"></div>
+<div class="mt-deco mt-tree mt-tree-r"></div>
+<div class="mt-deco mt-bush mt-bush-l"></div>
+<div class="mt-deco mt-bush mt-bush-r"></div>
+
+{# Rabbit grazing at the bottom-left corner (drawn facing left,
+   flipped by CSS so it faces into the scene). The head group dips
+   down to the grass and back up with nibbling pauses. #}
+<svg class="mt-deco mt-animal mt-animal-rabbit" viewBox="0 0 110 84" aria-hidden="true" focusable="false">
+  <circle cx="96" cy="54" r="9" fill="#ffffff"/>
+  <ellipse cx="60" cy="56" rx="30" ry="20" fill="#edf2f5"/>
+  <ellipse cx="76" cy="58" rx="16" ry="14" fill="#e2e8f0"/>
+  <ellipse cx="74" cy="72" rx="13" ry="5" fill="#dbe4ea"/>
+  <ellipse cx="38" cy="72" rx="9" ry="4.5" fill="#dbe4ea"/>
+  <g class="mt-graze-head mt-graze-a">
+    <ellipse cx="42" cy="15" rx="5.5" ry="15" fill="#dbe4ea" transform="rotate(10 42 15)"/>
+    <ellipse cx="33" cy="13" rx="5.5" ry="15" fill="#edf2f5" transform="rotate(-8 33 13)"/>
+    <ellipse cx="33" cy="14" rx="2.6" ry="9" fill="#f9a8d4" transform="rotate(-8 33 14)"/>
+    <circle cx="33" cy="42" r="15" fill="#f7fafc"/>
+    <circle cx="26" cy="48" r="4" fill="#fbcfe8" opacity=".75"/>
+    <circle cx="27" cy="39" r="2.3" fill="#334155"/>
+    <circle cx="19.5" cy="46" r="2.4" fill="#f472b6"/>
+  </g>
+</svg>
+
+{# Little deer standing further back on the left of the clearing. #}
+<svg class="mt-deco mt-animal mt-animal-deer" viewBox="0 0 110 88" aria-hidden="true" focusable="false">
+  <rect x="36" y="60" width="5.5" height="20" rx="2.5" fill="#b57e46"/>
+  <rect x="47" y="60" width="5.5" height="20" rx="2.5" fill="#b57e46"/>
+  <rect x="72" y="60" width="5.5" height="20" rx="2.5" fill="#b57e46"/>
+  <rect x="83" y="60" width="5.5" height="20" rx="2.5" fill="#b57e46"/>
+  <ellipse cx="97" cy="42" rx="5" ry="9" fill="#c98a4b" transform="rotate(24 97 42)"/>
+  <ellipse cx="62" cy="46" rx="30" ry="17" fill="#d99a55"/>
+  <ellipse cx="62" cy="54" rx="24" ry="10" fill="#e8b075" opacity=".7"/>
+  <circle cx="52" cy="40" r="3" fill="#ffffff" opacity=".8"/>
+  <circle cx="66" cy="50" r="2.6" fill="#ffffff" opacity=".8"/>
+  <circle cx="46" cy="50" r="2.2" fill="#ffffff" opacity=".8"/>
+  <circle cx="74" cy="38" r="2.2" fill="#ffffff" opacity=".8"/>
+  <g class="mt-graze-head mt-graze-c">
+    <polygon points="34,34 44,40 40,54 30,48" fill="#d99a55"/>
+    <ellipse cx="36" cy="21" rx="4" ry="9" fill="#c98a4b" transform="rotate(18 36 21)"/>
+    <ellipse cx="25" cy="19" rx="4" ry="9" fill="#e2a866" transform="rotate(-12 25 19)"/>
+    <ellipse cx="25" cy="33" rx="12" ry="10" fill="#e2a866"/>
+    <ellipse cx="15" cy="39" rx="7" ry="5.5" fill="#f3d3ac"/>
+    <circle cx="9.5" cy="39" r="2.2" fill="#6b4423"/>
+    <circle cx="23" cy="31" r="2.2" fill="#3f2a17"/>
+  </g>
+</svg>
+
+{# Sheep grazing at the bottom-right corner. #}
+<svg class="mt-deco mt-animal mt-animal-sheep" viewBox="0 0 120 88" aria-hidden="true" focusable="false">
+  <rect x="36" y="64" width="6.5" height="15" rx="3" fill="#57534e"/>
+  <rect x="50" y="64" width="6.5" height="15" rx="3" fill="#57534e"/>
+  <rect x="74" y="64" width="6.5" height="15" rx="3" fill="#57534e"/>
+  <rect x="88" y="64" width="6.5" height="15" rx="3" fill="#57534e"/>
+  <ellipse cx="62" cy="50" rx="31" ry="17" fill="#f1f5f9"/>
+  <circle cx="62" cy="42" r="19" fill="#f8fafc"/>
+  <circle cx="44" cy="48" r="14" fill="#f8fafc"/>
+  <circle cx="80" cy="48" r="14" fill="#f8fafc"/>
+  <circle cx="52" cy="32" r="13" fill="#f8fafc"/>
+  <circle cx="72" cy="32" r="13" fill="#f8fafc"/>
+  <circle cx="94" cy="44" r="7" fill="#f1f5f9"/>
+  <g class="mt-graze-head mt-graze-b">
+    <ellipse cx="25" cy="50" rx="11" ry="13" fill="#65544a"/>
+    <ellipse cx="36" cy="44" rx="7.5" ry="4" fill="#65544a" transform="rotate(-24 36 44)"/>
+    <circle cx="27" cy="37" r="8.5" fill="#f8fafc"/>
+    <circle cx="20" cy="49" r="2.1" fill="#f8fafc"/>
+    <circle cx="15.5" cy="56" r="1.8" fill="#3e322b"/>
+  </g>
+</svg>
+
+<div class="mt-deco mt-tuft mt-tuft-1"></div>
+<div class="mt-deco mt-tuft mt-tuft-2"></div>
+<div class="mt-deco mt-tuft mt-tuft-3"></div>
+<div class="mt-deco mt-tuft mt-tuft-4"></div>
+<div class="mt-deco mt-flower mt-flower-1"></div>
+<div class="mt-deco mt-flower mt-flower-2"></div>
+<div class="mt-deco mt-flower mt-flower-3"></div>
+<div class="mt-deco mt-butterfly"><span class="mt-bfly-body"></span></div>

@@ -201,6 +201,9 @@ class OptInAndRoomTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'getting ready')
         self.assertContains(response, 'Ordering food')
+        # The waiting room shows the same living garden scene.
+        self.assertContains(response, 'mt-animal-sheep')
+        self.assertContains(response, 'mt-tree')
 
     def test_open_room_renders_jitsi_and_speak_button(self):
         live = _meeting(self.manager, starts_at=timezone.now())
@@ -251,6 +254,38 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'mt-bubble')
         self.assertContains(response, 'mt-sign')
         self.assertContains(response, 'mt-clock')
+
+    def test_open_room_scene_is_alive(self):
+        # Cece (2026-12-05): the garden background was too empty —
+        # clouds now travel across the sky, trees sway in the breeze
+        # and animals graze at the edges of the clearing.
+        live = _meeting(self.manager, starts_at=timezone.now())
+        MeetingOptIn.objects.create(meeting=live, user=self.teacher)
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse('meeting_room', args=[live.pk]))
+        self.assertEqual(response.status_code, 200)
+        # Four clouds ride the cross-sky travel animation (the old
+        # in-place drift is gone).
+        self.assertContains(response, 'mt-cloud-4')
+        self.assertContains(response, '@keyframes mt-cloudtravel')
+        self.assertNotContains(response, 'mt-drift')
+        # Swaying trees and bushes at the sides of the scene.
+        self.assertContains(response, 'mt-tree-l')
+        self.assertContains(response, 'mt-tree-r')
+        self.assertContains(response, '@keyframes mt-treesway')
+        self.assertContains(response, 'mt-bush')
+        # Rabbit, deer and sheep graze via the head-dip animation.
+        self.assertContains(response, 'mt-animal-rabbit')
+        self.assertContains(response, 'mt-animal-deer')
+        self.assertContains(response, 'mt-animal-sheep')
+        self.assertContains(response, 'mt-graze-head')
+        self.assertContains(response, '@keyframes mt-graze')
+        # Small extras: grass tufts, flowers and a wandering butterfly.
+        self.assertContains(response, 'mt-tuft')
+        self.assertContains(response, 'mt-flower')
+        self.assertContains(response, 'mt-butterfly')
+        # The whole scene still honours reduced-motion.
+        self.assertContains(response, 'prefers-reduced-motion')
 
     def test_ended_room_shows_closing(self):
         ended = _meeting(self.manager,
