@@ -274,6 +274,14 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'mt-tree-r')
         self.assertContains(response, '@keyframes mt-treesway')
         self.assertContains(response, 'mt-bush')
+        # The trees read as trees (Cece, 2026-12-05): a visible brown
+        # trunk and a fuller, layered canopy — and the breeze is
+        # perceptible: the whole tree rocks from its base while the
+        # canopy sways a little further on its own pivot.
+        self.assertContains(response, 'mt-tree-trunk')
+        self.assertContains(response, 'mt-tree-canopy')
+        self.assertContains(response, '@keyframes mt-canopy')
+        self.assertContains(response, '.mt-tree-canopy{')
         # Rabbit, deer and sheep graze via the head-dip animation.
         self.assertContains(response, 'mt-animal-rabbit')
         self.assertContains(response, 'mt-animal-deer')
@@ -286,6 +294,76 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'mt-butterfly')
         # The whole scene still honours reduced-motion.
         self.assertContains(response, 'prefers-reduced-motion')
+
+    # Fragments of the comments in _meeting_scene_deco.html.
+    DECO_COMMENT_FRAGMENTS = (
+        'Decorative layer of the virtual meeting-room scene',
+        'Rabbit grazing at the bottom-left corner',
+        'Little deer standing further back',
+        'Sheep grazing at the bottom-right corner',
+        'Keep template comments in this file on ONE line each',
+        'the first closing delimiter ends the comment early',
+        'Trees at the left and right edges',
+    )
+
+    def test_room_html_has_no_template_comment_text(self):
+        # Cece (2026-12-05): the decorative partial's multi-line
+        # {# #} comments rendered as visible words at the top of the
+        # room — Django's template lexer only recognises {# #} on a
+        # single line. No comment text may ever reach the page, in
+        # either the waiting or the open state.
+        MeetingOptIn.objects.create(meeting=self.meeting, user=self.student)
+        self.client.force_login(self.student)
+        waiting = self.client.get(self.room_url)
+        self.assertEqual(waiting.status_code, 200)
+        for fragment in self.DECO_COMMENT_FRAGMENTS:
+            self.assertNotContains(waiting, fragment)
+        self.assertNotContains(waiting, '{#')
+        self.assertNotContains(waiting, '#}')
+        # One person on the roster: the waiting scene is compact too.
+        self.assertContains(waiting, 'mt-scene mt-scene-few')
+
+        live = _meeting(self.manager, starts_at=timezone.now())
+        MeetingOptIn.objects.create(meeting=live, user=self.teacher)
+        self.client.force_login(self.teacher)
+        open_room = self.client.get(reverse('meeting_room', args=[live.pk]))
+        self.assertEqual(open_room.status_code, 200)
+        for fragment in self.DECO_COMMENT_FRAGMENTS:
+            self.assertNotContains(open_room, fragment)
+        self.assertNotContains(open_room, '{#')
+        self.assertNotContains(open_room, '#}')
+
+    def test_scene_is_compact_with_few_participants(self):
+        # Cece (2026-12-05): with only a few people in the room the
+        # scene shrinks to fit one screen, so the animals grazing
+        # along the bottom are visible without scrolling.
+        live = _meeting(self.manager, starts_at=timezone.now())
+        MeetingOptIn.objects.create(meeting=live, user=self.teacher)
+        MeetingOptIn.objects.create(meeting=live, user=self.student)
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse('meeting_room', args=[live.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'mt-scene mt-scene-few')
+        # The compact rules are keyed to the class: a narrower box
+        # and a shorter stage than the full-size scene.
+        self.assertContains(response, '.mt-scene-few{max-width:880px')
+        self.assertContains(response, '.mt-scene-few .mt-stage{min-height:200px')
+        # The bottom-edge animals are still in the compact scene.
+        self.assertContains(response, 'mt-animal-rabbit')
+        self.assertContains(response, 'mt-animal-sheep')
+
+    def test_scene_is_full_size_with_many_participants(self):
+        live = _meeting(self.manager, starts_at=timezone.now())
+        crowd = [self.teacher, self.student, self.other]
+        for i in range(3):
+            crowd.append(_user('room-crowd{}@example.com'.format(i)))
+        for person in crowd:
+            MeetingOptIn.objects.create(meeting=live, user=person)
+        self.assertEqual(len(crowd), 6)
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse('meeting_room', args=[live.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'mt-scene mt-scene-few')
 
     def test_ended_room_shows_closing(self):
         ended = _meeting(self.manager,

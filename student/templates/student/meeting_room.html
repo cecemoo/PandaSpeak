@@ -24,7 +24,7 @@
       </div>
 
       {% elif state == 'upcoming' %}
-      <div class="mt-scene">
+      <div class="mt-scene{% if participants|length <= 4 %} mt-scene-few{% endif %}">
         {% include 'student/_meeting_scene_deco.html' %}
         <div class="mt-scene-top">
           <img class="mt-panda" src="{% static 'assets/img/panda-assistant.png' %}" alt="Panda Teacher">
@@ -54,7 +54,7 @@
       </script>
 
       {% else %}
-      <div class="mt-scene">
+      <div class="mt-scene{% if participants|length <= 4 %} mt-scene-few{% endif %}">
         {% include 'student/_meeting_scene_deco.html' %}
 
         <div class="mt-scene-top">

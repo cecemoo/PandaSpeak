@@ -22,6 +22,14 @@
 .mt-scene .mt-muted{color:#47617a}
 .mt-scene .mt-participants{justify-content:center}
 .mt-scene .mt-name{color:#23405a}
+/* Compact scene (Cece, 2026-12-05): with only a few participants the
+   room adds .mt-scene-few (4 or fewer on the roster) and the whole
+   garden shrinks — narrower and shorter — so it fits on one screen
+   and the grazing animals along the bottom edge are visible without
+   scrolling. With more people the scene keeps its full size. */
+.mt-scene-few{max-width:880px;margin-left:auto;margin-right:auto;padding:20px 20px 24px}
+.mt-scene-few .mt-stage{min-height:200px;padding:20px 14px 22px}
+.mt-scene-few .mt-panda{width:88px;height:88px}
 /* Clouds travel all the way across the sky and loop; the negative
    delays scatter them along the route so the sky is never empty.
    Distance is in vw so the crossing works at any scene width. */
@@ -37,13 +45,19 @@
 .mt-lantern-l{left:24px}
 .mt-lantern-r{right:24px;animation-delay:-1.8s}
 @keyframes mt-sway{from{transform:rotate(4deg)}to{transform:rotate(-4deg)}}
-/* Trees sway gently from the trunk base; --ts scales the whole tree. */
-.mt-tree{--ts:100px;width:calc(var(--ts)*.16);height:calc(var(--ts)*.62);background:linear-gradient(180deg,#96622e,#6d4423);border-radius:calc(var(--ts)*.08);transform-origin:50% 100%;animation:mt-treesway 6.4s ease-in-out infinite alternate}
-.mt-tree::before{content:'';position:absolute;left:50%;bottom:calc(var(--ts)*.38);width:var(--ts);height:var(--ts);margin-left:calc(var(--ts)*-.5);background:radial-gradient(circle at 35% 30%,#86d894,#3f9e4d);border-radius:50%}
-.mt-tree::after{content:'';position:absolute;left:50%;bottom:calc(var(--ts)*.8);width:calc(var(--ts)*.64);height:calc(var(--ts)*.64);margin-left:calc(var(--ts)*-.32);background:radial-gradient(circle at 35% 30%,#9ae6a8,#46a758);border-radius:50%}
-.mt-tree-l{left:3.4%;bottom:4px}
-.mt-tree-r{right:3.4%;bottom:4px;--ts:78px;animation-duration:7.4s;animation-delay:-2.6s}
-@keyframes mt-treesway{from{transform:rotate(-1.6deg)}to{transform:rotate(1.8deg)}}
+/* Trees (inline SVG): a visible brown trunk rising from the ground
+   line with a fuller, layered canopy on top, taller than the
+   animals. The whole tree rocks gently from its base and the
+   canopy sways a little further on its own pivot, so the breeze is
+   easy to see; the two trees run out of phase. The low bushes
+   below share the whole-tree sway. */
+.mt-tree{height:auto;transform-origin:50% 100%;animation:mt-treesway 6.4s ease-in-out infinite alternate}
+.mt-tree-l{left:2.6%;bottom:2px;width:118px}
+.mt-tree-r{right:2.6%;bottom:2px;width:94px;animation-duration:7.6s;animation-delay:-2.8s}
+.mt-tree-canopy{transform-box:fill-box;transform-origin:50% 88%;animation:mt-canopy 5.4s ease-in-out infinite alternate}
+.mt-tree-r .mt-tree-canopy{animation-duration:6.3s;animation-delay:-3.1s}
+@keyframes mt-treesway{from{transform:rotate(-2.1deg)}to{transform:rotate(2.3deg)}}
+@keyframes mt-canopy{from{transform:rotate(-2.8deg)}to{transform:rotate(3.1deg)}}
 .mt-bush{background:radial-gradient(circle at 32% 28%,#7ed492,#43a047);border-radius:50% 50% 46% 46%/72% 72% 28% 28%;transform-origin:50% 100%;animation:mt-treesway 7.8s ease-in-out infinite alternate}
 .mt-bush-l{left:10.5%;bottom:2px;width:76px;height:42px}
 .mt-bush-r{right:10.5%;bottom:2px;width:60px;height:34px;animation-delay:-3.4s}
@@ -114,6 +128,8 @@
 #mt-call{width:100%;max-width:560px;height:96px;margin:0 auto;background:#0b1622;border:1px solid rgba(125,190,235,.25);border-radius:12px;overflow:hidden}
 @media (max-width:640px){
   .mt-scene{padding:18px 14px 22px}
+  .mt-scene-few{padding:16px 12px 20px}
+  .mt-scene-few .mt-stage{min-height:150px;padding:16px 8px 18px}
   .mt-panda{width:76px;height:76px}
   .mt-clock{margin-left:0}
   .mt-stage{min-height:260px;padding:22px 8px 20px}
@@ -124,8 +140,8 @@
   .mt-person.mt-speaking .mt-avatar-wrap{transform:scale(1.3)}
   /* Small screens: shrink the scenery and drop the far-back deer
      and the butterfly so nothing crowds the participants. */
-  .mt-tree{--ts:64px}
-  .mt-tree-r{--ts:52px}
+  .mt-tree-l{width:76px}
+  .mt-tree-r{width:62px}
   .mt-bush-l{width:52px;height:30px}
   .mt-bush-r{width:44px;height:26px}
   .mt-animal-rabbit{width:62px}
@@ -133,7 +149,7 @@
   .mt-animal-deer,.mt-butterfly{display:none}
 }
 @media (prefers-reduced-motion:reduce){
-  .mt-cloud,.mt-lantern,.mt-tree,.mt-bush,.mt-tuft,.mt-flower,.mt-butterfly,.mt-butterfly::before,.mt-butterfly::after,.mt-graze-head,.mt-person.mt-speaking .mt-avatar-wrap,.mt-person.mt-speaking .mt-avatar-wrap::after{animation:none!important}
+  .mt-cloud,.mt-lantern,.mt-tree,.mt-tree-canopy,.mt-bush,.mt-tuft,.mt-flower,.mt-butterfly,.mt-butterfly::before,.mt-butterfly::after,.mt-graze-head,.mt-person.mt-speaking .mt-avatar-wrap,.mt-person.mt-speaking .mt-avatar-wrap::after{animation:none!important}
 }
 .mt-role{position:absolute;top:-8px;left:50%;transform:translateX(-50%);font-size:.6rem;font-weight:800;letter-spacing:.02em;padding:2px 7px;border-radius:999px;color:#fff;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .mt-role-teacher{background:#b45309}

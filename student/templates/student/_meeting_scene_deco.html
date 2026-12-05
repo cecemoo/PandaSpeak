@@ -1,23 +1,41 @@
-{# Decorative layer of the virtual meeting-room scene: clouds that
-   travel across the sky, swaying trees and lanterns, a few animals
-   grazing at the edges of the clearing, grass tufts, flowers and a
-   butterfly. Pure CSS/SVG art (no image assets, no hotlinks), every
-   animation transform/opacity only, and everything carries .mt-deco
-   so it sits behind the room content and never intercepts clicks. #}
+{# Decorative layer of the virtual meeting-room scene: travelling clouds, swaying trees and lanterns, animals grazing at the edges of the clearing, grass tufts, flowers and a butterfly. Pure CSS/SVG art (no image assets, no hotlinks), transform/opacity animations only; everything carries .mt-deco so it sits behind the room content and never intercepts clicks. Keep template comments in this file on ONE line each: Django's lexer does not span lines, so a multi-line comment renders as visible page text (that bug put words at the top of the room, 2026-12-05). Never write the comment delimiters inside a comment either: the first closing delimiter ends the comment early and the rest leaks onto the page. #}
 <div class="mt-deco mt-cloud mt-cloud-1"></div>
 <div class="mt-deco mt-cloud mt-cloud-2"></div>
 <div class="mt-deco mt-cloud mt-cloud-3"></div>
 <div class="mt-deco mt-cloud mt-cloud-4"></div>
 <div class="mt-deco mt-lantern mt-lantern-l">🏮</div>
 <div class="mt-deco mt-lantern mt-lantern-r">🏮</div>
-<div class="mt-deco mt-tree mt-tree-l"></div>
-<div class="mt-deco mt-tree mt-tree-r"></div>
+{# Trees at the left and right edges: a brown trunk rising from the ground line with a fuller, layered canopy on top; the whole tree rocks from its base and the canopy sways a little further on its own pivot, the two trees out of phase. #}
+<svg class="mt-deco mt-tree mt-tree-l" viewBox="0 0 120 190" aria-hidden="true" focusable="false">
+  <rect class="mt-tree-trunk" x="55" y="110" width="11" height="74" rx="5" fill="#7c4f22"/>
+  <rect x="36" y="102" width="27" height="7" rx="3.5" fill="#8a5a28" transform="rotate(-30 50 105)"/>
+  <g class="mt-tree-canopy">
+    <circle cx="60" cy="58" r="40" fill="#3f9e4d"/>
+    <circle cx="33" cy="78" r="26" fill="#46a758"/>
+    <circle cx="87" cy="78" r="26" fill="#46a758"/>
+    <circle cx="46" cy="38" r="22" fill="#66bb6a"/>
+    <circle cx="74" cy="34" r="15" fill="#81c784" opacity=".85"/>
+    <circle cx="44" cy="66" r="4" fill="#ef5350"/>
+    <circle cx="76" cy="56" r="4" fill="#ef5350"/>
+  </g>
+</svg>
+<svg class="mt-deco mt-tree mt-tree-r" viewBox="0 0 120 190" aria-hidden="true" focusable="false">
+  <rect class="mt-tree-trunk" x="55" y="110" width="11" height="74" rx="5" fill="#7c4f22"/>
+  <rect x="57" y="102" width="27" height="7" rx="3.5" fill="#8a5a28" transform="rotate(30 70 105)"/>
+  <g class="mt-tree-canopy">
+    <circle cx="60" cy="58" r="40" fill="#3f9e4d"/>
+    <circle cx="33" cy="78" r="26" fill="#46a758"/>
+    <circle cx="87" cy="78" r="26" fill="#46a758"/>
+    <circle cx="46" cy="38" r="22" fill="#66bb6a"/>
+    <circle cx="74" cy="34" r="15" fill="#81c784" opacity=".85"/>
+    <circle cx="52" cy="60" r="4" fill="#ef5350"/>
+    <circle cx="82" cy="68" r="4" fill="#ef5350"/>
+  </g>
+</svg>
 <div class="mt-deco mt-bush mt-bush-l"></div>
 <div class="mt-deco mt-bush mt-bush-r"></div>
 
-{# Rabbit grazing at the bottom-left corner (drawn facing left,
-   flipped by CSS so it faces into the scene). The head group dips
-   down to the grass and back up with nibbling pauses. #}
+{# Rabbit grazing at the bottom-left corner (drawn facing left, flipped by CSS so it faces into the scene); the head group dips down to the grass and back up with nibbling pauses. #}
 <svg class="mt-deco mt-animal mt-animal-rabbit" viewBox="0 0 110 84" aria-hidden="true" focusable="false">
   <circle cx="96" cy="54" r="9" fill="#ffffff"/>
   <ellipse cx="60" cy="56" rx="30" ry="20" fill="#edf2f5"/>
