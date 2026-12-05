@@ -15,9 +15,12 @@ Chinese on devices without a Chinese voice, Cece's 2026-12-05 trial
 report); speechSynthesis remains only as the fallback when audio
 generation has failed.
 """
+import json
 import uuid
 from datetime import datetime, time as dt_time
 from zoneinfo import ZoneInfo
+
+import requests
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
@@ -30,8 +33,9 @@ from django.views.decorators.http import require_POST
 from account.views import admin_only
 from course.timezone_utils import get_detected_timezone
 
-from . import meeting_audio
+from . import meeting_audio, meeting_reply
 from . import meetings as meeting_helpers
+from .ai_conversation_views import _traditional
 from .models import MeetingOptIn, VirtualMeeting
 from .study_buddy import ANIMAL_CHOICES, AVATAR_CHOICES
 from .study_buddy_views import _picker_choices, _process_identity_upload
@@ -211,6 +215,7 @@ def meeting_room(request, pk):
         'solo_prompts': meeting_audio.solo_payload(meeting),
         'audio_status_url': reverse('meeting_audio_status',
                                     args=[meeting.pk]),
+        'reply_url': reverse('meeting_solo_reply', args=[meeting.pk]),
     })
 
 
@@ -227,6 +232,58 @@ def meeting_audio_status(request, pk):
     """Poll target while Panda Teacher's voice clips generate."""
     meeting = _require_room_member(request, pk)
     return JsonResponse({'state': meeting_audio.ensure_audio(meeting)})
+
+
+@login_required(login_url='my_login')
+@require_POST
+def meeting_solo_reply(request, pk):
+    """Panda Teacher answers what a lone participant just said.
+
+    The room page transcribes the student (browser speech
+    recognition, solo mode only) and POSTs each finished utterance
+    here; the reply comes back as JSON — Traditional Chinese, a
+    one-line English gloss, and the URL of Panda Teacher's spoken
+    answer ('' when the voice could not be generated; the bubble
+    then shows the text silently). Same gating as the room and the
+    audio views — signed in, meeting-eligible, opted in — plus the
+    meeting must be live, and the per-meeting exchange cap / gap in
+    meeting_reply apply. Transcripts and replies are never stored;
+    only the reply's mp3 lands in the meeting's audio cache."""
+    meeting = _require_room_member(request, pk)
+    if meeting.state(timezone.now()) != 'open':
+        return JsonResponse(
+            {'error': 'This meeting is not live right now.'}, status=400)
+    try:
+        body = json.loads(request.body.decode('utf-8'))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'error': 'Invalid request.'}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({'error': 'Invalid request.'}, status=400)
+    text = _traditional(str(body.get('text', '')).strip())
+    text = text[:meeting_reply.MAX_TEXT_CHARS]
+    if not text:
+        return JsonResponse(
+            {'error': 'Panda Teacher did not hear anything to answer.'},
+            status=400)
+    reason = meeting_reply.limit_error(meeting, request.user)
+    if reason == 'cap':
+        return JsonResponse(
+            {'error': 'Panda Teacher has chatted a lot in this '
+                      'meeting — time to practise with the group!'},
+            status=429)
+    if reason == 'gap':
+        return JsonResponse(
+            {'error': 'One moment — Panda Teacher is still answering.'},
+            status=429)
+    try:
+        result = meeting_reply.make_reply(
+            meeting, request.user, text, body.get('history'))
+    except (requests.RequestException, RuntimeError, ValueError):
+        return JsonResponse(
+            {'error': 'Panda Teacher could not answer just now — '
+                      'please try again in a moment.'}, status=503)
+    meeting_reply.record_exchange(meeting, request.user)
+    return JsonResponse(result)
 
 
 @login_required(login_url='my_login')

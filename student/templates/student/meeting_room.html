@@ -246,6 +246,12 @@
           if (ended || aloneSince === null || remoteCount > 0) return;
           var now = Date.now();
           if (now < nextSoloAt) return;
+          if (replyBusy) {
+            // A real answer is being fetched or spoken: hold the
+            // prompt so it cannot pile on top of it.
+            nextSoloAt = now + SOLO_RETRY_MS;
+            return;
+          }
           if (!muted) {
             // Never talk over the student: while they are live,
             // hold the prompt and check again shortly.
@@ -266,6 +272,192 @@
           stopSoloAudio();
         }
         setInterval(soloTick, 1000);
+
+        // --- Panda Teacher ANSWERS the lone participant -----------
+        // (Cece, 2026-12-05: "Panda teacher supposed to respond
+        // after Agustin spoke" — the timed prompts above only talk
+        // on a clock and hold back while the student speaks, so a
+        // spoken hello got no answer.) This is the real
+        // conversation: while the lone participant is Live, the
+        // browser's speech recognition (the same zh-TW engine the
+        // AI Conversation Practice page uses) transcribes them;
+        // when they pause (~1.2s) or mute, the finished utterance
+        // goes to the reply endpoint and Panda Teacher answers what
+        // they actually said — bubble text plus her server voice.
+        // Recognition runs ONLY while the student is deliberately
+        // unmuted in solo mode, and stops while an answer is being
+        // fetched or played (so the panda never transcribes
+        // herself). Browsers without speech recognition (Safari,
+        // Firefox) simply keep the timed prompts — nothing breaks
+        // and no error shows. Timings can be shortened through
+        // window.MT_CONVO for the room's automated checks.
+        var convoTiming = window.MT_CONVO || {};
+        var REPLY_PAUSE_MS = convoTiming.pauseMs || 1200;
+        var REPLY_GAP_MS = convoTiming.gapMs || 3000;
+        var replyUrl = '{{ reply_url }}';
+        var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        var inConference = false;
+        var recog = null, recogOn = false, recogWanted = false;
+        var recogDead = false;
+        var heardBuffer = '', heardTimer = null, gapTimer = null;
+        var replyBusy = false;
+        var replyAudio = null;
+        var replyHistory = [];
+        var lastReplyAt = 0;
+        var convoEpoch = 0;
+
+        function convoActive(){
+          return !ended && inConference && remoteCount === 0;
+        }
+        function csrfToken(){
+          var m = document.cookie.match(/csrftoken=([^;]+)/);
+          return m ? decodeURIComponent(m[1]) : '';
+        }
+        function buildRecog(){
+          recog = new SR();
+          recog.lang = 'zh-TW';
+          recog.interimResults = true;
+          recog.continuous = true;
+          recog.maxAlternatives = 1;
+          recog.onstart = function(){ recogOn = true; };
+          recog.onend = function(){
+            recogOn = false;
+            // Chrome ends recognition after long silences even in
+            // continuous mode: restart while the student is still
+            // live, alone and waiting to be heard.
+            if (recogWanted && convoActive() && !muted && !replyBusy) {
+              try { recog.start(); } catch (e) {}
+            }
+          };
+          recog.onerror = function(e){
+            if (e && (e.error === 'not-allowed'
+                      || e.error === 'service-not-allowed')) {
+              // Mic permission refused: the conversation quietly
+              // turns off; the timed prompts remain.
+              recogDead = true;
+              recogWanted = false;
+            }
+          };
+          recog.onresult = function(e){
+            var finals = '';
+            for (var i = e.resultIndex; i < e.results.length; i++) {
+              if (e.results[i].isFinal) {
+                finals += e.results[i][0].transcript;
+              }
+            }
+            if (!finals) return;
+            heardBuffer += finals;
+            if (heardTimer) clearTimeout(heardTimer);
+            heardTimer = setTimeout(function(){
+              heardTimer = null;
+              flushHeard();
+            }, REPLY_PAUSE_MS);
+          };
+        }
+        function maybeStartListening(){
+          if (!SR || recogDead || !convoActive() || muted || replyBusy) {
+            return;
+          }
+          if (!recog) buildRecog();
+          recogWanted = true;
+          if (!recogOn) {
+            try { recog.start(); } catch (e) {}
+          }
+        }
+        function stopListening(){
+          recogWanted = false;
+          if (heardTimer) { clearTimeout(heardTimer); heardTimer = null; }
+          if (recog && recogOn) {
+            try { recog.stop(); } catch (e) {}
+          }
+        }
+        function flushHeard(){
+          var text = heardBuffer.trim();
+          heardBuffer = '';
+          if (heardTimer) { clearTimeout(heardTimer); heardTimer = null; }
+          if (!text || !convoActive() || replyBusy) return;
+          var wait = REPLY_GAP_MS - (Date.now() - lastReplyAt);
+          if (wait > 0) {
+            // Too soon after the last exchange: hold the words and
+            // send them when the gap has passed. (Its own timer:
+            // muting in the meantime must not strand the words.)
+            heardBuffer = text;
+            if (gapTimer) clearTimeout(gapTimer);
+            gapTimer = setTimeout(function(){
+              gapTimer = null;
+              flushHeard();
+            }, wait);
+            return;
+          }
+          sendReply(text);
+        }
+        function sendReply(text){
+          replyBusy = true;
+          stopListening();
+          var epoch = convoEpoch;
+          var gz = document.getElementById('mt-greet-zh');
+          var ge = document.getElementById('mt-greet-en');
+          var prevZh = gz ? gz.textContent : '';
+          var prevEn = ge ? ge.textContent : '';
+          showBubble('🐼 …', '');
+          var settled = false;
+          function done(restore){
+            if (settled) return;
+            settled = true;
+            if (epoch !== convoEpoch) return;
+            if (restore) showBubble(prevZh, prevEn);
+            replyBusy = false;
+            replyAudio = null;
+            maybeStartListening();
+          }
+          fetch(replyUrl, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json',
+                      'X-CSRFToken': csrfToken()},
+            body: JSON.stringify({text: text, history: replyHistory})
+          }).then(function(r){
+            return r.json().then(function(d){ return {ok: r.ok, data: d}; });
+          }).then(function(res){
+            if (epoch !== convoEpoch) { done(false); return; }
+            if (!res.ok || !res.data || !res.data.zh) { done(true); return; }
+            var zh = res.data.zh, en = res.data.en || '';
+            replyHistory.push({role: 'user', content: text});
+            replyHistory.push({role: 'assistant', content: zh});
+            if (replyHistory.length > 6) {
+              replyHistory = replyHistory.slice(-6);
+            }
+            lastReplyAt = Date.now();
+            // A real exchange just happened: restart the timed
+            // prompt clock so a prompt doesn't pile onto the answer.
+            if (aloneSince !== null) {
+              nextSoloAt = Date.now() + SOLO_INTERVAL_MS;
+            }
+            showBubble(zh, en);
+            if (res.data.audio_url) {
+              replyAudio = new Audio(res.data.audio_url);
+              replyAudio.onended = function(){ done(false); };
+              replyAudio.onerror = function(){ done(false); };
+              var p = replyAudio.play();
+              if (p && p.catch) p.catch(function(){ done(false); });
+            } else {
+              done(false);
+            }
+          }).catch(function(){ done(true); });
+        }
+        function stopConversation(){
+          // A second participant arrived (or the meeting ended):
+          // stop listening, drop any unsent words, silence any
+          // answer still playing, and invalidate an in-flight reply.
+          convoEpoch += 1;
+          heardBuffer = '';
+          if (gapTimer) { clearTimeout(gapTimer); gapTimer = null; }
+          stopListening();
+          if (replyAudio) {
+            try { replyAudio.pause(); } catch (e) {}
+            replyAudio = null;
+          }
+          replyBusy = false;
+        }
 
         function markLive(name, on){
           document.querySelectorAll('.mt-person').forEach(function(person){
@@ -313,6 +505,10 @@
           // also checks `ended`); silence any prompt still playing
           // so it cannot talk over the closing lines.
           soloAloneEnded();
+          // The solo conversation stops too: no more listening,
+          // no answer may land after the closing lines.
+          stopConversation();
+          inConference = false;
           pandaSpeaks('{{ closing.zh|escapejs }}', '{{ closing.en|escapejs }}', 'closing-zh', 'closing-en');
           if (api) {
             try { api.executeCommand('hangup'); } catch (e) {}
@@ -418,9 +614,11 @@
           api.addEventListener('videoConferenceJoined', function(e){
             if (e && e.id) idToName[e.id] = e.displayName || me.name;
             markLive(me.name, true);
+            inConference = true;
             // Alone until a remote participant shows up: start the
             // lone-participant clock for the panda companion.
             if (remoteCount === 0) soloAloneStarted();
+            maybeStartListening();
           });
           api.addEventListener('participantJoined', function(e){
             if (e && e.id) idToName[e.id] = e.displayName;
@@ -428,6 +626,9 @@
             // A second human is here: the panda companion stops.
             remoteCount += 1;
             soloAloneEnded();
+            // …and so does the solo conversation: Panda Teacher
+            // only holds one-on-one chats with a lone participant.
+            stopConversation();
           });
           api.addEventListener('participantLeft', function(e){
             var name = e && idToName[e.id];
@@ -435,6 +636,7 @@
             remoteCount = Math.max(0, remoteCount - 1);
             // Back to one human: the companion resumes its clock.
             if (remoteCount === 0 && !ended) soloAloneStarted();
+            maybeStartListening();
           });
           // Whoever Jitsi names the dominant speaker gets the big
           // picture on the stage.
@@ -451,6 +653,11 @@
           });
           api.addEventListener('audioMuteStatusChanged', function(e){
             muted = !!e.muted; paintSpeak();
+            // Solo conversation follows the mic: going Live starts
+            // the listening; muting ends the current utterance (it
+            // is sent for its answer) and stops the recognition.
+            if (muted) { flushHeard(); stopListening(); }
+            else { maybeStartListening(); }
             // Fallback highlight for our own tile, used only until
             // the real dominant-speaker signal has been seen.
             if (!sawDominant) {

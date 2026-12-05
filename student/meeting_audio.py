@@ -26,6 +26,7 @@ BoPoMoFo / Pinyin / English glosses that no voice can read aloud.
 """
 import logging
 import os
+import re
 import threading
 import time
 
@@ -74,8 +75,19 @@ def all_kinds(meeting):
     return list(AUDIO_KINDS) + solo_kinds(meeting)
 
 
+# Solo-conversation reply clips (meeting_reply.py): Panda Teacher's
+# spoken answers to a lone participant are generated per exchange,
+# so their kinds cannot be enumerated ahead of time. The strict
+# shape (the prefix plus 16 hex chars, exactly what the reply flow
+# mints) keeps the audio-file view safe against path tricks while
+# letting it serve them from the same per-meeting directory.
+REPLY_KIND_RE = re.compile(r'^reply-[0-9a-f]{16}$')
+
+
 def is_valid_kind(meeting, kind):
-    return kind in all_kinds(meeting)
+    if kind in all_kinds(meeting):
+        return True
+    return bool(REPLY_KIND_RE.match(kind or ''))
 
 
 def solo_payload(meeting):
