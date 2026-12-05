@@ -92,6 +92,7 @@ urlpatterns = [
     path('meetings/<int:pk>/audio/status/', meeting_views.meeting_audio_status, name='meeting_audio_status'),
     path('meetings/<int:pk>/audio/<str:kind>.mp3', meeting_views.meeting_audio_file, name='meeting_audio_file'),
     path('meetings/<int:pk>/reply/', meeting_views.meeting_solo_reply, name='meeting_solo_reply'),
+    path('meetings/<int:pk>/beacon/', meeting_views.meeting_room_beacon, name='meeting_room_beacon'),
     path('meetings/teacher-identity/', meeting_views.teacher_identity_settings, name='teacher_identity_settings'),
     path('meetings/manager/', meeting_views.manager_meetings, name='manager_meetings'),
     path('meetings/manager/<int:pk>/cancel/', meeting_views.manager_cancel_meeting, name='manager_cancel_meeting'),

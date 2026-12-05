@@ -279,33 +279,65 @@
         // spoken hello got no answer.)
         //
         // The first build listened with the browser's Web Speech
-        // API and failed the live test
-        // anyway: Chrome's speech service tries to capture the same
-        // microphone the Jitsi iframe already holds through WebRTC,
-        // and the resulting audio-capture / no-speech / network
-        // errors disappeared into an onerror handler that only
-        // treated permission errors as fatal — no log, no visible
-        // state, the bubble simply never moved.
+        // API and failed the live test anyway: Chrome's speech
+        // service tries to capture the same microphone the Jitsi
+        // iframe already holds through WebRTC, and the resulting
+        // errors disappeared into a silent onerror handler.
         //
-        // This build captures instead of recognising: while the
-        // lone participant is Live, a SEPARATE getUserMedia +
-        // MediaRecorder stream records them (browsers share the
-        // microphone with the WebRTC call; the speech service would
-        // not). An AnalyserNode watches the level: when speech has
-        // been heard and ~1.8s of silence follows — or the student
-        // mutes, which ends the turn at once — the clip is POSTed
+        // The second build captured instead of recognising — a
+        // separate getUserMedia + MediaRecorder stream, transcribed
+        // on the server — and the server half proved out end to
+        // end. It still failed the live test, silently, in the
+        // START path:
+        //   * getUserMedia was only ever called from the Jitsi
+        //     audioMuteStatusChanged event — no user gesture in
+        //     the stack — on the pandaspeak.org origin, which holds
+        //     no microphone grant (the grant from Join belongs to
+        //     the meet.jit.si iframe). If that call pended on a
+        //     permission prompt, the starting latch shut every
+        //     retry and the state line was never touched (it was
+        //     only set after the recorder started); if it rejected,
+        //     the catch hid the state line and latched the feature
+        //     off for the whole visit.
+        //   * participantJoined counted EVERY join as a second
+        //     person — including the student's own second tab with
+        //     the same display name — and the stage tiles are the
+        //     opt-in roster, not live presence, so nothing on
+        //     screen could reveal it.
+        //   * the level meter's AudioContext was created inside
+        //     the mic promise and never resumed or state-checked;
+        //     a suspended context reads as permanent silence.
+        //
+        // This build fixes the start path; the server is untouched:
+        //   * The mic is PRIMED synchronously inside the Speak
+        //     button's pointerdown / the bar mic's click — a real
+        //     gesture on the right origin. The stream, and an
+        //     AudioContext created/resumed in that same gesture,
+        //     are held for the whole solo session; each utterance
+        //     only starts/stops a MediaRecorder on the held stream.
+        //   * A remote participant whose display name matches the
+        //     student's own counts as SELF (a second tab/device),
+        //     not as a second person.
+        //   * The panda-state line tells the truth at all times in
+        //     solo mode: asking for the microphone, listening,
+        //     thinking — and plain-language problems (a blocked
+        //     microphone shows how to allow it) instead of failing
+        //     silently.
+        //   * State transitions are beaconed to the server log
+        //     (solo_engaged, capture_started, capture_error:<name>,
+        //     clip_sent, reply_status:<code>) so the next failure
+        //     is diagnosable from the log, not from a screenshot.
+        //
+        // Capture mechanics (unchanged): an AnalyserNode watches
+        // the level — when speech has been heard and ~1.8s of
+        // silence follows, or the student mutes, the clip is POSTed
         // to the reply endpoint, which transcribes it on the
-        // server, and Panda Teacher answers what was actually
-        // said, in the bubble and out loud. Pure-silence clips are
-        // answered by the server with a 204 and simply dropped.
-        // Capture stops while an answer is fetched or played, so
-        // the panda never records herself. The panda-state line in
-        // the bubble shows "listening" while recording and "🐼 …"
-        // while an answer is on its way, so the feature's state is
-        // visible instead of failing silently. Browsers that refuse
-        // or lack mic capture keep the timed prompts — nothing
-        // breaks and no error shows. Timings can be shortened
-        // through window.MT_CONVO for the room's automated checks.
+        // server; Panda Teacher answers what was actually said, in
+        // the bubble and out loud. Pure-silence clips are answered
+        // with a 204 and simply dropped. Capture stops while an
+        // answer is fetched or played, so the panda never records
+        // herself. Timings can be shortened through window.MT_CONVO
+        // for the room's automated checks.
         var convoTiming = window.MT_CONVO || {};
         var SILENCE_MS = convoTiming.silenceMs || 1800;
         var REPLY_GAP_MS = convoTiming.gapMs || 3000;
@@ -313,6 +345,7 @@
         var LEVEL_EVERY_MS = 200;
         var SPEECH_LEVEL = 0.02;
         var replyUrl = '{{ reply_url }}';
+        var beaconUrl = '{{ beacon_url }}';
         var inConference = false;
         var replyBusy = false;
         var replyAudio = null;
@@ -321,12 +354,25 @@
         var convoEpoch = 0;
         var gapTimer = null;
         var pendingBlob = null;
-        // The capture stream (separate from the Jitsi call's mic).
-        var capStream = null, capRecorder = null, capChunks = [];
+        // The capture session: one mic stream + one AudioContext,
+        // held from the priming Speak gesture until the
+        // conversation stops; a MediaRecorder per utterance rides
+        // on the held stream.
+        var capStream = null, capPending = null, capRecorder = null;
+        var capChunks = [];
         var capCtx = null, capAnalyser = null, capTimer = null;
-        var capOn = false, capStarting = false, capDead = false;
+        var capOn = false;
+        var capProblem = '';   // '' | 'denied' | 'unsupported'
         var capHeard = false, capSilenceSince = null, capStartedAt = 0;
         var capStopReason = '';
+        var soloBeaconSent = false;
+        var selfTabIds = {};
+
+        var STATE_WAITING = '🐼 正在等麥克風… Panda Teacher is asking for your microphone…';
+        var STATE_LISTENING = '🐼 正在聽你說話… Panda Teacher is listening…';
+        var STATE_THINKING = '🐼 …';
+        var STATE_DENIED = '🐼 麥克風還沒開啟，熊貓老師聽不到你。請點網址列的 🎙 圖示，允許這個網站使用麥克風，再按一次 Speak。Panda Teacher needs microphone access — tap the 🎙 icon in the address bar, allow the microphone, then tap Speak again.';
+        var STATE_UNSUPPORTED = '🐼 這個瀏覽器沒辦法讓熊貓老師聽你說話，我們先用提示一起練習。Panda Teacher can\'t listen in this browser — let\'s practise with the prompts instead.';
 
         function convoActive(){
           return !ended && inConference && remoteCount === 0;
@@ -340,6 +386,31 @@
           if (!el) return;
           if (text) { el.textContent = text; el.hidden = false; }
           else { el.textContent = ''; el.hidden = true; }
+        }
+        function beacon(event){
+          // Fire-and-forget state report for the server log; a
+          // failed beacon must never disturb the room.
+          try {
+            fetch(beaconUrl, {
+              method: 'POST',
+              headers: {'X-CSRFToken': csrfToken(),
+                        'Content-Type':
+                          'application/x-www-form-urlencoded'},
+              body: 'event=' + encodeURIComponent(event),
+              keepalive: true
+            }).catch(function(){});
+          } catch (e) {}
+        }
+        function beaconSoloEngaged(){
+          if (soloBeaconSent) return;
+          soloBeaconSent = true;
+          beacon('solo_engaged');
+        }
+        function showProblem(){
+          if (capProblem === 'denied') pandaState(STATE_DENIED);
+          else if (capProblem === 'unsupported') {
+            pandaState(STATE_UNSUPPORTED);
+          }
         }
         function captureSupported(){
           return !!(navigator.mediaDevices
@@ -360,69 +431,150 @@
           }
           return '';
         }
-        function maybeStartListening(){
-          if (capDead || capOn || capStarting || replyBusy) return;
-          if (!convoActive() || muted || !captureSupported()) return;
-          capStarting = true;
+        function ensureAudioContext(){
+          // Created (and resumed) from inside the priming gesture
+          // wherever possible: a context born in a promise callback
+          // can start 'suspended', and a suspended context's meter
+          // reads as flat silence forever.
+          if (!capCtx) {
+            try {
+              var AC = window.AudioContext || window.webkitAudioContext;
+              if (AC) capCtx = new AC();
+            } catch (e) { capCtx = null; }
+          }
+          if (capCtx && capCtx.resume) {
+            try { capCtx.resume(); } catch (e) {}
+          }
+          return capCtx;
+        }
+        function openMic(){
+          // Ask for the microphone NOW and wire the outcome to the
+          // state line and the beacon. Called from primeCapture
+          // this runs inside the Speak gesture; event-driven
+          // callers use the same wiring as a fallback. Either way
+          // the outcome is visible — never a silent latch-off.
+          if (capStream || capPending) return;
+          if (!captureSupported()) {
+            capProblem = 'unsupported';
+            showProblem();
+            beacon('capture_error:Unsupported');
+            return;
+          }
+          pandaState(STATE_WAITING);
           var epoch = convoEpoch;
-          navigator.mediaDevices.getUserMedia({audio: true})
-          .then(function(stream){
-            capStarting = false;
-            if (epoch !== convoEpoch || !convoActive() || muted
-                || replyBusy) {
-              // The room moved on while the mic was opening.
+          var promise;
+          try {
+            promise = navigator.mediaDevices.getUserMedia({audio: true});
+          } catch (e) {
+            beacon('capture_error:' + ((e && e.name) || 'Error'));
+            capProblem = 'denied';
+            showProblem();
+            return;
+          }
+          capPending = promise;
+          promise.then(function(stream){
+            if (capPending === promise) capPending = null;
+            if (epoch !== convoEpoch) {
+              // The conversation ended while the mic was opening.
               stream.getTracks().forEach(function(t){ t.stop(); });
               return;
             }
             capStream = stream;
-            capChunks = [];
-            capHeard = false;
-            capSilenceSince = null;
-            capStartedAt = Date.now();
+            capProblem = '';
+            if (convoActive() && !muted && !replyBusy && !capOn) {
+              startRecorder();
+            } else if (!replyBusy) {
+              pandaState('');
+            }
+          }, function(err){
+            if (capPending === promise) capPending = null;
+            if (epoch !== convoEpoch) return;
+            beacon('capture_error:' + ((err && err.name) || 'Error'));
+            // Not a latch: the problem stays on screen, and the
+            // next Speak tap primes again — the student may have
+            // just allowed the microphone in the address bar.
+            capProblem = 'denied';
+            showProblem();
+          });
+        }
+        function primeCapture(){
+          // Called synchronously from the Speak button's
+          // pointerdown and the bar mic's click — the gesture that
+          // is about to unmute — so the microphone request and the
+          // AudioContext belong to a real user gesture on this
+          // origin (the pandaspeak.org grant is separate from the
+          // meet.jit.si one Jitsi asked for). Only primes when a
+          // solo conversation is even possible; the unmute event
+          // does the rest.
+          if (ended || !inConference || remoteCount > 0) return;
+          ensureAudioContext();
+          if (!capStream && !capPending) openMic();
+        }
+        function startRecorder(){
+          if (capOn || !capStream) return;
+          ensureAudioContext();
+          capAnalyser = null;
+          if (capCtx) {
             try {
-              var AC = window.AudioContext || window.webkitAudioContext;
-              capCtx = new AC();
-              var src = capCtx.createMediaStreamSource(stream);
+              var src = capCtx.createMediaStreamSource(capStream);
               capAnalyser = capCtx.createAnalyser();
               capAnalyser.fftSize = 512;
               src.connect(capAnalyser);
-            } catch (e) { capCtx = null; capAnalyser = null; }
-            var mime = pickMimeType();
-            try {
-              capRecorder = mime
-                ? new MediaRecorder(stream, {mimeType: mime})
-                : new MediaRecorder(stream);
-            } catch (e) {
-              teardownCapture();
-              capDead = true;
-              return;
-            }
-            capRecorder.ondataavailable = function(e){
-              if (e.data && e.data.size) capChunks.push(e.data);
-            };
-            capRecorder.onstop = onRecorderStop;
-            try { capRecorder.start(250); }
-            catch (e) { teardownCapture(); capDead = true; return; }
-            capOn = true;
-            pandaState('🐼 正在聽你說話… Panda Teacher is listening…');
-            capTimer = setInterval(watchLevel, LEVEL_EVERY_MS);
-          }).catch(function(err){
-            capStarting = false;
-            // A refused permission (or no microphone at all) turns
-            // the conversation off for this visit; a transient
-            // device error just waits for the next Speak tap.
-            if (err && (err.name === 'NotAllowedError'
-                        || err.name === 'NotFoundError'
-                        || err.name === 'SecurityError')) {
-              capDead = true;
-            }
-            pandaState('');
-          });
+            } catch (e) { capAnalyser = null; }
+          }
+          var mime = pickMimeType();
+          try {
+            capRecorder = mime
+              ? new MediaRecorder(capStream, {mimeType: mime})
+              : new MediaRecorder(capStream);
+          } catch (e) {
+            beacon('capture_error:' + ((e && e.name) || 'RecorderError'));
+            capProblem = 'unsupported';
+            showProblem();
+            return;
+          }
+          capChunks = [];
+          capHeard = false;
+          capSilenceSince = null;
+          capStartedAt = Date.now();
+          capRecorder.ondataavailable = function(e){
+            if (e.data && e.data.size) capChunks.push(e.data);
+          };
+          capRecorder.onstop = onRecorderStop;
+          try { capRecorder.start(250); }
+          catch (e) {
+            capRecorder = null;
+            beacon('capture_error:' + ((e && e.name) || 'RecorderError'));
+            capProblem = 'unsupported';
+            showProblem();
+            return;
+          }
+          capOn = true;
+          beacon('capture_started');
+          pandaState(STATE_LISTENING);
+          capTimer = setInterval(watchLevel, LEVEL_EVERY_MS);
+        }
+        function maybeStartListening(){
+          if (capOn || replyBusy) return;
+          if (!convoActive() || muted) return;
+          if (capStream) { startRecorder(); return; }
+          if (capPending) { pandaState(STATE_WAITING); return; }
+          // No gesture-primed stream (e.g. the room emptied back
+          // to one person while we were already Live): ask from
+          // here — the outcome is wired to the state line and the
+          // beacon either way, never silent.
+          ensureAudioContext();
+          openMic();
         }
         function watchLevel(){
           if (!capOn) return;
           var now = Date.now();
-          if (capAnalyser) {
+          // The meter is only trustworthy while its context is
+          // actually running; a suspended context hands back flat
+          // resting values that look exactly like silence.
+          var meterLive = !!(capAnalyser && capCtx
+                             && capCtx.state === 'running');
+          if (meterLive) {
             var data = new Uint8Array(capAnalyser.fftSize);
             capAnalyser.getByteTimeDomainData(data);
             var sum = 0;
@@ -441,31 +593,37 @@
               }
             }
           } else {
-            // No level meter (no AudioContext): send every turn
-            // and let the server's silence filter drop the empty
-            // ones.
+            // No trustworthy meter: send every turn and let the
+            // server's silence filter drop the empty ones.
             capHeard = true;
           }
           if (now - capStartedAt >= MAX_UTTER_MS) stopCapture(true);
         }
-        function teardownCapture(){
+        function teardownTurn(){
+          // Ends one utterance: recorder and meter stop, but the
+          // held stream and context stay for the next turn.
           if (capTimer) { clearInterval(capTimer); capTimer = null; }
-          if (capCtx) {
-            try { capCtx.close(); } catch (e) {}
-            capCtx = null;
-            capAnalyser = null;
-          }
+          capRecorder = null;
+          capAnalyser = null;
+          capOn = false;
+        }
+        function releaseCapture(){
+          // The conversation is over: give the microphone back.
+          teardownTurn();
           if (capStream) {
             capStream.getTracks().forEach(function(t){
               try { t.stop(); } catch (e) {}
             });
             capStream = null;
           }
-          capRecorder = null;
-          capOn = false;
+          capPending = null;
+          if (capCtx) {
+            try { capCtx.close(); } catch (e) {}
+            capCtx = null;
+          }
         }
         function stopCapture(send){
-          if (!capOn || !capRecorder) { teardownCapture(); return; }
+          if (!capOn || !capRecorder) { teardownTurn(); return; }
           // 'send': an utterance worth answering. 'silent': a turn
           // that held no speech — drop it and listen again.
           // 'discard': the caller (the answer flow, or the
@@ -474,7 +632,7 @@
           capStopReason = send ? (capHeard ? 'send' : 'silent')
                                : 'discard';
           try { capRecorder.stop(); }
-          catch (e) { teardownCapture(); }
+          catch (e) { teardownTurn(); }
         }
         function onRecorderStop(){
           var mime = (capRecorder && capRecorder.mimeType)
@@ -483,11 +641,12 @@
           var reason = capStopReason;
           capStopReason = '';
           capChunks = [];
-          teardownCapture();
+          teardownTurn();
           if (reason === 'send' && chunks.length) {
             queueReply(new Blob(chunks, {type: mime}));
           } else if (reason === 'silent') {
-            if (muted) pandaState('');
+            if (capProblem) showProblem();
+            else if (muted) pandaState('');
             else maybeStartListening();
           }
         }
@@ -513,7 +672,8 @@
         function sendAudio(blob){
           replyBusy = true;
           stopCapture(false);
-          pandaState('🐼 …');
+          pandaState(STATE_THINKING);
+          beacon('clip_sent');
           var epoch = convoEpoch;
           var settled = false;
           function done(){
@@ -522,7 +682,8 @@
             if (epoch !== convoEpoch) return;
             replyBusy = false;
             replyAudio = null;
-            pandaState('');
+            if (capProblem) showProblem();
+            else pandaState('');
             maybeStartListening();
           }
           var ext = 'webm';
@@ -536,6 +697,7 @@
             headers: {'X-CSRFToken': csrfToken()},
             body: form
           }).then(function(r){
+            beacon('reply_status:' + r.status);
             if (r.status === 204) {
               // The clip held no words: the panda stays quiet and
               // listening resumes — no exchange was spent.
@@ -574,21 +736,27 @@
             } else {
               done();
             }
-          }).catch(function(){ done(); });
+          }).catch(function(){
+            beacon('reply_status:error');
+            done();
+          });
         }
         function stopConversation(){
           // A second participant arrived (or the meeting ended):
           // stop recording, drop any unsent clip, silence any
-          // answer still playing, and invalidate an in-flight reply.
+          // answer still playing, invalidate an in-flight reply,
+          // and give the microphone back.
           convoEpoch += 1;
           pendingBlob = null;
           if (gapTimer) { clearTimeout(gapTimer); gapTimer = null; }
           stopCapture(false);
+          releaseCapture();
           if (replyAudio) {
             try { replyAudio.pause(); } catch (e) {}
             replyAudio = null;
           }
           replyBusy = false;
+          capProblem = '';
           pandaState('');
         }
 
@@ -745,30 +913,58 @@
             });
           }
           api.addEventListener('videoConferenceJoined', function(e){
-            if (e && e.id) idToName[e.id] = e.displayName || me.name;
+            if (e && e.id) {
+              idToName[e.id] = e.displayName || me.name;
+              selfTabIds[e.id] = true;
+            }
             markLive(me.name, true);
             inConference = true;
             // Alone until a remote participant shows up: start the
             // lone-participant clock for the panda companion.
-            if (remoteCount === 0) soloAloneStarted();
+            if (remoteCount === 0) {
+              soloAloneStarted();
+              beaconSoloEngaged();
+            }
             maybeStartListening();
           });
           api.addEventListener('participantJoined', function(e){
             if (e && e.id) idToName[e.id] = e.displayName;
+            if (e && e.displayName && e.displayName === me.name) {
+              // Our own account on a second tab or device: the
+              // same person, NOT a second participant — the
+              // companion and the solo conversation carry on, and
+              // the matching participantLeft is ignored the same
+              // way. (The stage tiles cannot reveal this case:
+              // they are the opt-in roster, not live presence.)
+              if (e.id) selfTabIds[e.id] = true;
+              beacon('solo_self_tab');
+              return;
+            }
             markLive(e.displayName, true);
             // A second human is here: the panda companion stops.
             remoteCount += 1;
+            soloBeaconSent = false;
             soloAloneEnded();
             // …and so does the solo conversation: Panda Teacher
             // only holds one-on-one chats with a lone participant.
             stopConversation();
           });
           api.addEventListener('participantLeft', function(e){
+            if (e && selfTabIds[e.id]) {
+              // Our own second tab left: we are still here, still
+              // solo — the count does not change.
+              delete selfTabIds[e.id];
+              delete idToName[e.id];
+              return;
+            }
             var name = e && idToName[e.id];
             if (name) { markLive(name, false); delete idToName[e.id]; }
             remoteCount = Math.max(0, remoteCount - 1);
             // Back to one human: the companion resumes its clock.
-            if (remoteCount === 0 && !ended) soloAloneStarted();
+            if (remoteCount === 0 && !ended) {
+              soloAloneStarted();
+              beaconSoloEngaged();
+            }
             maybeStartListening();
           });
           // Whoever Jitsi names the dominant speaker gets the big
@@ -806,7 +1002,13 @@
           speakBtn.addEventListener('pointerdown', function(ev){
             ev.preventDefault();
             downAt = Date.now();
-            if (muted) { api.executeCommand('toggleAudio'); holdTalk = true; }
+            if (muted) {
+              // Prime the solo-conversation mic from inside this
+              // gesture, before the unmute event arrives: the
+              // request then belongs to a real tap on this origin.
+              primeCapture();
+              api.executeCommand('toggleAudio'); holdTalk = true;
+            }
           });
           speakBtn.addEventListener('pointerup', function(){
             if (!holdTalk) {
@@ -826,6 +1028,8 @@
           // toggle: it issues the same command as Speak, and the
           // resulting audioMuteStatusChanged repaints both controls.
           barMic.addEventListener('click', function(){
+            // Same gesture priming as the Speak button.
+            if (muted) primeCapture();
             if (api) api.executeCommand('toggleAudio');
           });
           // End call: run the same end-of-meeting flow the 15:00

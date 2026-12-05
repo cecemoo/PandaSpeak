@@ -1013,6 +1013,53 @@ class SoloReplyTests(TestCase):
         self.assertContains(
             response, 'nextSoloAt = Date.now() + SOLO_INTERVAL_MS')
 
+    def test_room_wires_the_start_path_fix(self):
+        # The capture-and-send build failed Cece's live test a third
+        # time in the START path (see the room template's comment):
+        # getUserMedia was only called from a Jitsi event (no
+        # gesture, wrong origin's grant), its failure exits hid the
+        # state line and latched the feature off, and a same-name
+        # second tab counted as a second person. The room now primes
+        # the mic inside the Speak gesture, holds the stream, treats
+        # a same-display-name join as self, shows plain-language
+        # problems on the state line, and beacons its state
+        # transitions to the server log.
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        beacon_url = reverse(
+            'meeting_room_beacon', args=[self.meeting.pk])
+        self.assertContains(response, beacon_url)
+        # Gesture priming, wired into both mute controls.
+        self.assertContains(response, 'function primeCapture()')
+        self.assertContains(response, 'function openMic()')
+        self.assertContains(response, 'function startRecorder()')
+        self.assertContains(
+            response, 'if (muted) primeCapture();')
+        self.assertContains(response, 'primeCapture();\n'
+                            '              api.executeCommand'
+                            "('toggleAudio')")
+        # The silent latch is gone; problems are shown, not hidden.
+        self.assertNotContains(response, 'capDead')
+        self.assertContains(response, 'function showProblem()')
+        self.assertContains(response, 'Panda Teacher needs '
+                            'microphone access')
+        self.assertContains(response, '正在等麥克風')
+        # The meter is only trusted while its context is running.
+        self.assertContains(response, "capCtx.state === 'running'")
+        # A same-display-name join counts as self, not a person.
+        self.assertContains(response, 'e.displayName === me.name')
+        self.assertContains(response, 'selfTabIds')
+        # State transitions are beaconed for the server log.
+        self.assertContains(response, 'function beacon(event)')
+        self.assertContains(response, "beacon('solo_engaged')")
+        self.assertContains(response, "beacon('capture_started')")
+        self.assertContains(response, "beacon('capture_error:'")
+        self.assertContains(response, "beacon('clip_sent')")
+        self.assertContains(response, "beacon('reply_status:'")
+        self.assertContains(response, "beacon('solo_self_tab')")
+
     # -- The spoken path: recorded audio in, transcription + reply
     # out. OpenAI's transcription and reply calls are both faked at
     # the requests boundary; TTS uses the existing fake.
@@ -1155,3 +1202,88 @@ class SoloReplyTests(TestCase):
                      '我看電影的時候喜歡開字幕學中文',
                      '謝謝老師，我明白了'):
             self.assertFalse(is_silence_transcript(text), text)
+
+
+class RoomBeaconTests(TestCase):
+    """The room page beacons its solo-conversation state
+    transitions (solo_engaged, capture_started, capture_error:<name>,
+    clip_sent, reply_status:<code>) to a gated endpoint that writes
+    them to the server log — the start path failed two live tests
+    silently, so the next failure must be readable from the log."""
+
+    def setUp(self):
+        patcher = mock.patch(
+            'student.meeting_audio.ensure_audio', return_value='ready')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.manager = _user('beacon-mgr@example.com', staff=True,
+                             subscribed=False)
+        self.student = _user('beacon-student@example.com')
+        self.other = _user('beacon-other@example.com')
+        self.meeting = _meeting(self.manager, starts_at=timezone.now())
+        MeetingOptIn.objects.create(meeting=self.meeting,
+                                    user=self.student)
+        self.url = reverse(
+            'meeting_room_beacon', args=[self.meeting.pk])
+
+    def test_beacon_is_logged_with_meeting_and_user(self):
+        self.client.force_login(self.student)
+        with self.assertLogs('student.meeting_views', level='WARNING') \
+                as logs:
+            response = self.client.post(
+                self.url, {'event': 'capture_error:NotAllowedError'})
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('meeting room beacon', logs.output[0])
+        self.assertIn('meeting={}'.format(self.meeting.pk),
+                      logs.output[0])
+        self.assertIn('user={}'.format(self.student.pk),
+                      logs.output[0])
+        self.assertIn('event=capture_error:NotAllowedError',
+                      logs.output[0])
+
+    def test_beacon_accepts_the_plain_state_tokens(self):
+        self.client.force_login(self.student)
+        for event in ('solo_engaged', 'capture_started', 'clip_sent',
+                      'reply_status:200', 'reply_status:error',
+                      'solo_self_tab'):
+            with self.assertLogs('student.meeting_views',
+                                 level='WARNING') as logs:
+                response = self.client.post(self.url, {'event': event})
+            self.assertEqual(response.status_code, 204, event)
+            self.assertIn('event={}'.format(event), logs.output[0])
+
+    def test_beacon_ignores_unshaped_events(self):
+        # Anything that is not a plain token never reaches the log,
+        # so page content cannot be spoofed into it.
+        self.client.force_login(self.student)
+        import logging
+
+        class _Capture(logging.Handler):
+            def __init__(self):
+                super().__init__()
+                self.messages = []
+
+            def emit(self, record):
+                self.messages.append(record.getMessage())
+
+        handler = _Capture()
+        beacon_logger = logging.getLogger('student.meeting_views')
+        beacon_logger.addHandler(handler)
+        self.addCleanup(beacon_logger.removeHandler, handler)
+        for event in ('', 'has spaces', '<script>alert(1)</script>',
+                      'event with\nnewline', 'a:b:c'):
+            response = self.client.post(self.url, {'event': event})
+            self.assertEqual(response.status_code, 204, event)
+        self.assertEqual(handler.messages, [])
+
+    def test_beacon_gating(self):
+        # Anonymous: bounced to login. Signed in but not opted in:
+        # the same 404 wall as the room itself.
+        response = self.client.post(self.url, {'event': 'clip_sent'})
+        self.assertEqual(response.status_code, 302)
+        self.client.force_login(self.other)
+        response = self.client.post(self.url, {'event': 'clip_sent'})
+        self.assertEqual(response.status_code, 404)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 405)

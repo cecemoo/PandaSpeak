@@ -17,6 +17,7 @@ generation has failed.
 """
 import json
 import logging
+import re
 import uuid
 from datetime import datetime, time as dt_time
 from zoneinfo import ZoneInfo
@@ -219,6 +220,7 @@ def meeting_room(request, pk):
         'audio_status_url': reverse('meeting_audio_status',
                                     args=[meeting.pk]),
         'reply_url': reverse('meeting_solo_reply', args=[meeting.pk]),
+        'beacon_url': reverse('meeting_room_beacon', args=[meeting.pk]),
     })
 
 
@@ -342,6 +344,40 @@ def _solo_reply_from_audio(request, meeting, upload):
         return HttpResponse(status=204)
     meeting_reply.record_exchange(meeting, request.user)
     return JsonResponse(result)
+
+
+# Room-page state beacons: the solo conversation's start path lives
+# entirely in the room page (mic permission, capture, the clip POST),
+# and its first two builds failed Cece's live tests silently — the
+# page knew where it stopped and told nobody. The room now POSTs its
+# state transitions here and they land in the server log with the
+# meeting and user ids, so after a live test the log says exactly
+# where her room stopped: solo_engaged, capture_started,
+# capture_error:<name>, clip_sent, reply_status:<code>.
+_BEACON_EVENT_RE = re.compile(r'^[a-z0-9_]+(:[A-Za-z0-9_.\-]+)?$')
+
+
+@login_required(login_url='my_login')
+@require_POST
+def meeting_room_beacon(request, pk):
+    """Log one room-page state transition (see above). Same gating
+    as the room itself — signed in, meeting-eligible, opted in. The
+    event string is whitelisted to a plain token (optionally with a
+    ':detail' suffix, e.g. an error name or an HTTP status) so the
+    log line can never be spoofed into carrying page content."""
+    meeting = _require_room_member(request, pk)
+    event = (request.POST.get('event') or '')[:80]
+    if _BEACON_EVENT_RE.match(event):
+        # WARNING, deliberately: the project configures no LOGGING,
+        # so under Django's defaults an INFO record from this
+        # module never reaches the server log — and reaching the
+        # log is the entire point. The codebase's other meeting
+        # diagnostics (TTS and reply failures) use WARNING for the
+        # same reason.
+        logger.warning(
+            'meeting room beacon meeting=%s user=%s event=%s',
+            meeting.pk, request.user.pk, event)
+    return HttpResponse(status=204)
 
 
 @login_required(login_url='my_login')
