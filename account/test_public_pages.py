@@ -50,6 +50,85 @@ class PublicPageContentTests(TestCase):
                      '$10 minimum payout', 'renewals earn $1 too'):
             self.assertIn(text, html)
 
+    def test_terms_describe_cash_referral_program(self):
+        html = self._get('terms')
+        for text in ('Refer &amp; Earn Cash Referral Program',
+                     'staff accounts are not eligible',
+                     'referring yourself',
+                     '$1 for each base subscription payment ($15 per year)',
+                     '$1 for each PandaSpeak Plus payment ($4.99 per month)',
+                     'A payment of $0 is not a payment and earns nothing',
+                     'the last touch',
+                     'Once a referral is recorded, it is permanent',
+                     'Stripe Connect Express account',
+                     'on the 1st of the month',
+                     '$10 minimum payout',
+                     'carries over to the following month',
+                     'refunded or disputed, the $1 earned from that payment '
+                     'is reversed',
+                     'Referral rewards stop while an account is blocked',
+                     'you earn no new referral rewards and no referral '
+                     'payout will be transferred to you',
+                     'it is not paid out and not deleted',
+                     'PandaSpeak may change or end the Refer &amp; Earn '
+                     'program at any time'):
+            self.assertIn(text, html)
+
+    def test_terms_describe_block_rules(self):
+        html = self._get('terms')
+        for text in ('If you dispute a PandaSpeak charge, your account '
+                     'will be blocked',
+                     'blocked (deactivated) as soon as the dispute is '
+                     'recorded',
+                     'The block is permanent',
+                     'whether the dispute is won, lost, or closed',
+                     'manual decision by PandaSpeak',
+                     'cannot be activated under a school or group '
+                     'subscription',
+                     'Account Blocking and Suspension',
+                     'receive no notifications about Panda Teacher virtual '
+                     'meetings',
+                     'cannot opt in to a virtual meeting',
+                     'cannot enter a meeting room',
+                     'Blocking also freezes',
+                     'no referral payouts are transferred to them',
+                     'not paid out and not deleted',
+                     'pandaspeaksupport@gmail.com'):
+            self.assertIn(text, html)
+        # The pre-2026-12-05 discretionary wording is gone: a dispute no
+        # longer merely risks deletion after termination.
+        self.assertNotIn('may delete the associated student account', html)
+
+    def test_faq_referral_program_is_complete(self):
+        html = self._get('faq')
+        for text in ('staff accounts cannot earn referral rewards',
+                     'referring yourself does not count',
+                     'the last touch',
+                     'the referral is permanent',
+                     'a $0 payment earns nothing',
+                     'on the 1st of the month'):
+            self.assertIn(text, html)
+
+    def test_faq_describes_block_rules(self):
+        html = self._get('faq')
+        for text in ('blocked (deactivated) as soon as the dispute is '
+                     'recorded',
+                     'The block is permanent',
+                     'won, lost, or closed',
+                     "I've been blocked — can I get my account back?",
+                     'no automatic reinstatement',
+                     'your Refer &amp; Earn rewards and cash transfers are '
+                     'blocked too',
+                     'no referral payouts are transferred to you',
+                     'not paid out and not deleted',
+                     'Can blocked users join virtual meetings?',
+                     'receive no notifications about Panda Teacher virtual '
+                     'meetings',
+                     'cannot opt in to a meeting',
+                     'cannot enter a meeting room'):
+            self.assertIn(text, html)
+        self.assertNotIn('may be terminated and deleted', html)
+
     def test_faq_describes_new_features_and_plus(self):
         html = self._get('faq')
         for name in ('Panda Teacher', 'Treasure Hunt Adventure',
