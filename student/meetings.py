@@ -144,15 +144,35 @@ def get_or_create_teacher_profile(user):
     return profile
 
 
+def spoken_topic(topic):
+    """The part of a meeting topic that can be read aloud: its leading
+    Chinese title. Topics are written for display with BoPoMoFo,
+    Pinyin and English glosses (e.g. '自我介紹 (ㄗˋ ㄨㄛˇ…) — Introduce
+    yourself in Chinese'), which no voice can pronounce; the spoken
+    script — and the speech bubble, so the two stay identical — uses
+    just the Chinese. Falls back to the full topic when it has no
+    leading Chinese."""
+    out = []
+    for ch in topic:
+        if ('\u3400' <= ch <= '\u4dbf' or '\u4e00' <= ch <= '\u9fff'
+                or ch in '、，。！？：「」『』'):
+            out.append(ch)
+        elif out:
+            break
+    return ''.join(out).strip('、，。 ') or topic
+
+
 # Panda Teacher host scripts. The Chinese lines are what the panda
-# says (page-level speech) and shows; English follows for learners.
+# says (server-generated Mandarin audio; see meeting_audio.py) and
+# shows in its speech bubble; English follows for learners.
 def greeting_lines(meeting):
+    topic = spoken_topic(meeting.topic)
     return {
         'zh': '大家好！歡迎來到熊貓老師的中文聊天室！'
-              '今天的主題是「{}」。我們一起練習說中文吧！'.format(meeting.topic),
+              '今天的主題是「{}」。我們一起練習說中文吧！'.format(topic),
         'en': "Hello everyone! Welcome to Panda Teacher's Chinese "
               "chat room! Today's topic is “{}”. "
-              "Let's practice speaking Chinese together!".format(meeting.topic),
+              "Let's practice speaking Chinese together!".format(topic),
     }
 
 

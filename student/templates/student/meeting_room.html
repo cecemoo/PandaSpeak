@@ -1,4 +1,5 @@
 {% extends "account/base.html" %}
+{% load static %}
 {% block title %}{{ meeting.topic }} | PandaSpeak Meeting{% endblock %}
 {% block content %}
 <main class="main">
@@ -23,14 +24,21 @@
       </div>
 
       {% elif state == 'upcoming' %}
-      <div class="mt-panel">
-        <div class="text-center py-3">
-          <p style="font-size:1.3rem"><strong>🐼 Panda Teacher is getting ready…</strong></p>
-          <p class="mt-muted">🌍 Your time: <strong>{{ times.viewer }}</strong></p>
-          <p class="mt-muted">The room opens {{ meeting.JOIN_EARLY_MINUTES }} minutes before the start.
-            It will be ready in <span class="mt-count" id="mt-wait-count">…</span> — this page refreshes itself when the room opens.</p>
+      <div class="mt-scene">
+        <div class="mt-deco mt-cloud mt-cloud-1"></div>
+        <div class="mt-deco mt-cloud mt-cloud-2"></div>
+        <div class="mt-deco mt-lantern mt-lantern-l">🏮</div>
+        <div class="mt-deco mt-lantern mt-lantern-r">🏮</div>
+        <div class="mt-scene-top">
+          <img class="mt-panda" src="{% static 'assets/img/panda-assistant.png' %}" alt="Panda Teacher">
+          <div class="mt-bubble">
+            <strong>🐼 Panda Teacher is getting ready…</strong>
+            <div>🌍 Your time: <strong>{{ times.viewer }}</strong></div>
+            <div style="color:#5b7a94">The room opens {{ meeting.JOIN_EARLY_MINUTES }} minutes before the start.
+              It will be ready in <span class="mt-count" id="mt-wait-count">…</span> — this page refreshes itself when the room opens.</div>
+          </div>
         </div>
-        <h4>Who's coming</h4>
+        <h4 class="text-center mt-4">Who's coming</h4>
         {% include 'student/_meeting_participants.html' %}
       </div>
       <script>
@@ -49,32 +57,49 @@
       </script>
 
       {% else %}
-      <div class="mt-host mb-3 d-flex gap-3 align-items-start">
-        <div style="font-size:2.4rem;line-height:1">🐼</div>
-        <div>
-          <strong>Panda Teacher says:</strong>
-          <div>{{ greeting.zh }}</div>
-          <div class="mt-muted">{{ greeting.en }}</div>
-          <div class="mt-muted mt-1">⏱️ Time left: <span class="mt-count" id="mt-count">…</span> · Topic: <strong>{{ meeting.topic }}</strong></div>
-        </div>
-      </div>
+      <div class="mt-scene">
+        <div class="mt-deco mt-cloud mt-cloud-1"></div>
+        <div class="mt-deco mt-cloud mt-cloud-2"></div>
+        <div class="mt-deco mt-cloud mt-cloud-3"></div>
+        <div class="mt-deco mt-lantern mt-lantern-l">🏮</div>
+        <div class="mt-deco mt-lantern mt-lantern-r">🏮</div>
 
-      <div class="mt-panel">
-        <h4>Who's here</h4>
-        {% include 'student/_meeting_participants.html' %}
+        <div class="mt-scene-top">
+          <img class="mt-panda" src="{% static 'assets/img/panda-assistant.png' %}" alt="Panda Teacher">
+          <div class="mt-bubble">
+            <strong>🐼 Panda Teacher says:</strong>
+            <div id="mt-greet-zh">{{ greeting.zh }}</div>
+            <div id="mt-greet-en" style="color:#5b7a94">{{ greeting.en }}</div>
+          </div>
+          <div class="mt-clock" title="Time left in this meeting">⏰ <span class="mt-count" id="mt-count">…</span></div>
+        </div>
+
+        <div class="text-center mt-3">
+          <span class="mt-sign">🪧 Topic: {{ meeting.topic }}</span>
+        </div>
+
+        <div class="mt-stage" id="mt-stage">
+          <p class="mt-stage-note">🎙️ This is a <strong>voice meeting</strong> — cameras stay off and nobody is on video.
+            Everyone appears as their profile picture, and the picture of whoever is speaking grows bigger.</p>
+          {% include 'student/_meeting_participants.html' with stage=True %}
+        </div>
 
         <div id="mt-prejoin" class="text-center py-4">
           <p class="mt-muted">You join <strong>muted</strong>. Press the <strong>Speak</strong> button when you want to talk — tap it to talk, tap again to mute; or press and hold it while you speak.</p>
           <p class="d-flex align-items-center justify-content-center gap-2">You appear as {% include 'student/_sb_identity_image.html' with img=identity.image size=40 %} <strong>{{ identity.name }}</strong> <span class="mt-role mt-role-{{ identity.role|lower }}" style="position:static;transform:none">{{ identity.role }}</span></p>
-          <button type="button" id="mt-join" class="btn btn-success rounded-pill px-5 py-2" style="font-size:1.1rem;font-weight:700">🎥 Join the meeting</button>
+          {% if audio_state == 'pending' %}
+          <p class="mt-muted" id="mt-voice-note">🐼 Panda Teacher is warming up her voice — the Join button will light up in a few seconds…</p>
+          {% endif %}
+          <button type="button" id="mt-join" class="btn btn-success rounded-pill px-5 py-2" style="font-size:1.1rem;font-weight:700" {% if audio_state == 'pending' %}disabled{% endif %}>🎙️ Join the meeting</button>
         </div>
 
         <div id="mt-live" hidden>
-          <div id="mt-call" style="width:100%;height:62vh;min-height:420px;background:#000;border-radius:12px;overflow:hidden"></div>
           <div class="text-center mt-3">
             <button type="button" id="mt-speak" class="mt-speak">🎤 Speak</button>
             <p class="mt-muted mt-2 mb-0" id="mt-speak-hint">You are muted. Tap Speak to talk; tap again to mute. Or press and hold while you speak.</p>
           </div>
+          <p class="mt-muted mt-call-note">🔊 Voice connection — audio only. There is no video in this meeting; watch the pictures above to see who is speaking.</p>
+          <div id="mt-call"></div>
         </div>
 
         <div id="mt-ended" class="text-center py-4" hidden>
@@ -85,21 +110,70 @@
         </div>
       </div>
 
+      {{ audio_urls|json_script:"mt-audio-urls" }}
       <script src="https://meet.jit.si/external_api.js"></script>
       <script>
       (function(){
         var me = JSON.parse(document.getElementById('mt-identity').textContent);
         var avatarUrl = JSON.parse(document.getElementById('mt-avatar').textContent);
+        var audioUrls = JSON.parse(document.getElementById('mt-audio-urls').textContent);
+        var audioState = '{{ audio_state }}';
         var endsAt = {{ ends_at_epoch }} * 1000;
         var api = null, muted = true, ended = false;
 
+        // Panda Teacher's voice is server-generated Mandarin audio
+        // (meeting_audio.py): browser speechSynthesis read the
+        // Chinese with the wrong voice on devices that have no
+        // Chinese voice installed. The clips are played at the
+        // greeting/closing moments; speechSynthesis below is only
+        // the fallback for when generation failed.
+        var audioCache = {};
+        function playClip(kind){
+          return new Promise(function(resolve){
+            var url = audioUrls[kind];
+            if (!url) { resolve(false); return; }
+            var a = audioCache[kind];
+            if (!a) { a = audioCache[kind] = new Audio(url); }
+            var settled = false;
+            function done(ok){ if (!settled) { settled = true; resolve(ok); } }
+            a.onended = function(){ done(true); };
+            a.onerror = function(){ done(false); };
+            try { a.currentTime = 0; } catch (e) {}
+            var p = a.play();
+            if (p && p.catch) p.catch(function(){ done(false); });
+          });
+        }
+        function pandaSpeaks(zh, en, zhKind, enKind){
+          if (audioState === 'ready') {
+            playClip(zhKind).then(function(ok){
+              if (ok) return playClip(enKind);
+              pandaSays(zh, en);
+            });
+            return;
+          }
+          pandaSays(zh, en);
+        }
+
+        // Fallback voice: pin zh-TW and pick an actual Chinese voice
+        // when the device has one. The voice list loads async, so it
+        // is cached from page load (and on voiceschanged) instead of
+        // being read cold at speak time, when it is often still empty.
+        var cachedVoices = [];
+        function refreshVoices(){
+          try { cachedVoices = window.speechSynthesis.getVoices() || []; }
+          catch (e) { cachedVoices = []; }
+        }
+        if ('speechSynthesis' in window) {
+          refreshVoices();
+          window.speechSynthesis.onvoiceschanged = refreshVoices;
+        }
         function speak(text, lang){
           try {
             var u = new SpeechSynthesisUtterance(text);
             u.lang = lang;
-            var voices = window.speechSynthesis.getVoices();
-            for (var i = 0; i < voices.length; i++) {
-              if (voices[i].lang && voices[i].lang.indexOf(lang.split('-')[0]) === 0) { u.voice = voices[i]; break; }
+            var prefix = lang.split('-')[0];
+            for (var i = 0; i < cachedVoices.length; i++) {
+              if (cachedVoices[i].lang && cachedVoices[i].lang.indexOf(prefix) === 0) { u.voice = cachedVoices[i]; break; }
             }
             window.speechSynthesis.speak(u);
           } catch (e) { /* page-level speech is a bonus; the text is on screen */ }
@@ -132,11 +206,19 @@
         function endMeeting(){
           if (ended) return;
           ended = true;
-          pandaSays('{{ closing.zh|escapejs }}', '{{ closing.en|escapejs }}');
+          pandaSpeaks('{{ closing.zh|escapejs }}', '{{ closing.en|escapejs }}', 'closing-zh', 'closing-en');
           if (api) {
             try { api.executeCommand('hangup'); } catch (e) {}
             setTimeout(function(){ try { api.dispose(); } catch (e) {} }, 2000);
           }
+          document.querySelectorAll('.mt-person.mt-speaking').forEach(function(p){
+            p.classList.remove('mt-speaking');
+          });
+          // Panda Teacher's speech bubble delivers the closing lines.
+          var gz = document.getElementById('mt-greet-zh');
+          var ge = document.getElementById('mt-greet-en');
+          if (gz) gz.textContent = '{{ closing.zh|escapejs }}';
+          if (ge) ge.textContent = '{{ closing.en|escapejs }}';
           document.getElementById('mt-live').hidden = true;
           document.getElementById('mt-ended').hidden = false;
         }
@@ -151,29 +233,111 @@
         }
         tick();
 
+        // While the panda's voice clips generate (first entry only),
+        // poll until they are ready, then light up the Join button.
+        // If generation failed, join anyway — the fallback voice
+        // (speechSynthesis) will do the talking.
+        if (audioState === 'pending') {
+          var joinBtn = document.getElementById('mt-join');
+          var voiceNote = document.getElementById('mt-voice-note');
+          var pollDeadline = Date.now() + 90000;
+          (function poll(){
+            function finish(state){
+              audioState = state;
+              joinBtn.disabled = false;
+              if (voiceNote) voiceNote.hidden = true;
+            }
+            fetch('{{ audio_status_url }}')
+              .then(function(r){ return r.json(); })
+              .then(function(data){
+                if (data.state === 'ready') { finish('ready'); return; }
+                if (data.state === 'failed' || Date.now() > pollDeadline) { finish('failed'); return; }
+                setTimeout(poll, 2000);
+              })
+              .catch(function(){
+                if (Date.now() > pollDeadline) { finish('failed'); return; }
+                setTimeout(poll, 3000);
+              });
+          })();
+        }
+
         document.getElementById('mt-join').addEventListener('click', function(){
           document.getElementById('mt-prejoin').hidden = true;
           document.getElementById('mt-live').hidden = false;
-          pandaSays('{{ greeting.zh|escapejs }}', '{{ greeting.en|escapejs }}');
+          pandaSpeaks('{{ greeting.zh|escapejs }}', '{{ greeting.en|escapejs }}', 'greeting-zh', 'greeting-en');
           api = new JitsiMeetExternalAPI('meet.jit.si', {
             roomName: '{{ meeting.room_name }}',
             parentNode: document.getElementById('mt-call'),
             width: '100%', height: '100%',
             userInfo: { displayName: me.name },
             configOverwrite: {
+              // Voice meeting: audio only. Everyone starts with the
+              // camera off and the toolbar carries no camera button,
+              // so there is no live video anywhere in the meeting.
               startWithAudioMuted: true,
+              startWithVideoMuted: true,
+              toolbarButtons: ['microphone', 'hangup'],
               prejoinPageEnabled: false,
               disableDeepLinking: true
+            },
+            interfaceConfigOverwrite: {
+              TOOLBAR_BUTTONS: ['microphone', 'hangup']
             }
           });
           if (avatarUrl) {
             try { api.executeCommand('avatarUrl', avatarUrl); } catch (e) {}
           }
+
+          // Map Jitsi participant ids to our roster tiles. The IFrame
+          // API's participantLeft only carries the id, so names are
+          // captured on join (videoConferenceJoined covers ourselves).
+          var idToName = {};
+          var sawDominant = false;
+          function setSpeaking(name){
+            document.querySelectorAll('.mt-person.mt-speaking').forEach(function(person){
+              person.classList.remove('mt-speaking');
+            });
+            if (!name) return;
+            document.querySelectorAll('.mt-person').forEach(function(person){
+              if (person.getAttribute('data-display-name') === name) {
+                person.classList.add('mt-speaking');
+              }
+            });
+          }
+          api.addEventListener('videoConferenceJoined', function(e){
+            if (e && e.id) idToName[e.id] = e.displayName || me.name;
+            markLive(me.name, true);
+          });
+          api.addEventListener('participantJoined', function(e){
+            if (e && e.id) idToName[e.id] = e.displayName;
+            markLive(e.displayName, true);
+          });
+          api.addEventListener('participantLeft', function(e){
+            var name = e && idToName[e.id];
+            if (name) { markLive(name, false); delete idToName[e.id]; }
+          });
+          // Whoever Jitsi names the dominant speaker gets the big
+          // picture on the stage.
+          api.addEventListener('dominantSpeakerChanged', function(e){
+            sawDominant = true;
+            if (e && idToName[e.id]) setSpeaking(idToName[e.id]);
+          });
+          // Belt and braces: if a camera ever comes on (keyboard
+          // shortcut, another client), turn it straight back off.
+          api.addEventListener('videoMuteStatusChanged', function(e){
+            if (e && !e.muted) {
+              try { api.executeCommand('toggleVideo'); } catch (err) {}
+            }
+          });
           api.addEventListener('audioMuteStatusChanged', function(e){
             muted = !!e.muted; paintSpeak();
+            // Fallback highlight for our own tile, used only until
+            // the real dominant-speaker signal has been seen.
+            if (!sawDominant) {
+              if (!muted) setSpeaking(me.name);
+              else setSpeaking(null);
+            }
           });
-          api.addEventListener('participantJoined', function(e){ markLive(e.displayName, true); });
-          api.addEventListener('participantLeft', function(e){ markLive(e.displayName, false); });
           api.addEventListener('readyToClose', function(){ endMeeting(); });
 
           // Speak button: a quick tap toggles mute; press-and-hold is

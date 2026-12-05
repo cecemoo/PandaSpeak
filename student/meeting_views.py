@@ -7,9 +7,13 @@ meetings page or their dashboard card; opted-in participants enter
 the room page, which embeds the call through the Jitsi Meet IFrame
 API (meet.jit.si — no account or keys), starts everyone muted, and
 drives unmute from the page's Speak button. Panda Teacher hosts from
-the page: an on-screen (and spoken, page-level TTS) greeting, the
-topic, and a countdown that ends the session for everyone when the
-scheduled minutes run out.
+the page: an on-screen greeting in its speech bubble, the topic, and
+a countdown that ends the session for everyone when the scheduled
+minutes run out. The panda's voice is server-generated Mandarin
+audio (meeting_audio.py — browser speechSynthesis mispronounced the
+Chinese on devices without a Chinese voice, Cece's 2026-12-05 trial
+report); speechSynthesis remains only as the fallback when audio
+generation has failed.
 """
 import uuid
 from datetime import datetime, time as dt_time
@@ -17,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.http import Http404
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -26,6 +30,7 @@ from django.views.decorators.http import require_POST
 from account.views import admin_only
 from course.timezone_utils import get_detected_timezone
 
+from . import meeting_audio
 from . import meetings as meeting_helpers
 from .models import MeetingOptIn, VirtualMeeting
 from .study_buddy import ANIMAL_CHOICES, AVATAR_CHOICES
@@ -175,13 +180,24 @@ def meeting_room(request, pk):
         # The room is for opted-in participants only.
         raise Http404('Please opt in to this meeting first.')
     now = timezone.now()
+    state = meeting.state(now)
     identity = meeting_helpers.participant_identity(request.user)
     avatar_url = ''
     if identity['image'].get('kind') == 'upload':
         avatar_url = request.build_absolute_uri(identity['image']['url'])
+    # Panda Teacher's voice: generated lazily on first entry (the
+    # waiting page entry counts, so the clips are usually ready before
+    # the room opens) and cached per meeting after that.
+    audio_state = 'ready'
+    if state in ('upcoming', 'open'):
+        audio_state = meeting_audio.ensure_audio(meeting)
+    audio_urls = {
+        kind: reverse('meeting_audio_file', args=[meeting.pk, kind])
+        for kind in meeting_audio.AUDIO_KINDS
+    }
     return render(request, 'student/meeting_room.html', {
         'meeting': meeting,
-        'state': meeting.state(now),
+        'state': state,
         'times': _meeting_times(request, meeting),
         'participants': meeting_helpers.participants_for(meeting),
         'identity': identity,
@@ -190,7 +206,38 @@ def meeting_room(request, pk):
         'starts_at_epoch': int(meeting.starts_at.timestamp()),
         'greeting': meeting_helpers.greeting_lines(meeting),
         'closing': meeting_helpers.closing_lines(),
+        'audio_state': audio_state,
+        'audio_urls': audio_urls,
+        'audio_status_url': reverse('meeting_audio_status',
+                                    args=[meeting.pk]),
     })
+
+
+def _require_room_member(request, pk):
+    _require_eligible(request)
+    meeting = get_object_or_404(VirtualMeeting, pk=pk)
+    if not meeting_helpers.opted_in(meeting, request.user):
+        raise Http404('Please opt in to this meeting first.')
+    return meeting
+
+
+@login_required(login_url='my_login')
+def meeting_audio_status(request, pk):
+    """Poll target while Panda Teacher's voice clips generate."""
+    meeting = _require_room_member(request, pk)
+    return JsonResponse({'state': meeting_audio.ensure_audio(meeting)})
+
+
+@login_required(login_url='my_login')
+def meeting_audio_file(request, pk, kind):
+    """Serve one cached voice clip (greeting/closing, zh/en)."""
+    meeting = _require_room_member(request, pk)
+    if kind not in meeting_audio.AUDIO_KINDS:
+        raise Http404('Unknown audio clip.')
+    path = meeting_audio.audio_path(meeting, kind)
+    if not meeting_audio.audio_file_exists(meeting, kind):
+        raise Http404('That clip is not ready yet.')
+    return FileResponse(open(path, 'rb'), content_type='audio/mpeg')
 
 
 @login_required(login_url='my_login')

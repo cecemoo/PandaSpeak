@@ -9,7 +9,72 @@
 .mt-muted{color:#d8e3ec}
 .mt-participants{display:flex;flex-wrap:wrap;gap:18px;margin-top:10px}
 .mt-person{text-align:center;width:84px}
-.mt-avatar-wrap{position:relative;display:inline-block}
+.mt-avatar-wrap{position:relative;display:inline-block;border-radius:50%;transition:transform .35s ease,box-shadow .35s ease}
+/* === Virtual scene: the room is a cheerful game-like garden ========
+   Sky, drifting clouds, swaying lanterns, a grassy stage. The
+   participants' profile pictures live in the scene as characters —
+   there is no live video anywhere. Decorations are pure CSS shapes
+   (no image text), animated with transform/opacity only. */
+.mt-scene{position:relative;overflow:hidden;border-radius:24px;padding:26px 26px 30px;color:#23405a;background:linear-gradient(180deg,#a8e0ff 0%,#d6f2ff 42%,#fdf6d8 78%,#eaf7d2 100%);border:1px solid rgba(125,190,235,.5);box-shadow:0 12px 30px rgba(0,0,0,.12)}
+.mt-scene>*{position:relative;z-index:1}
+.mt-scene>.mt-deco{position:absolute;z-index:0;pointer-events:none}
+.mt-scene .mt-muted{color:#47617a}
+.mt-scene .mt-participants{justify-content:center}
+.mt-scene .mt-name{color:#23405a}
+.mt-cloud{width:92px;height:30px;background:#fff;border-radius:999px;opacity:.92;animation:mt-drift 9s ease-in-out infinite alternate}
+.mt-cloud::before{content:'';position:absolute;width:44px;height:44px;background:#fff;border-radius:50%;top:-20px;left:14px}
+.mt-cloud::after{content:'';position:absolute;width:30px;height:30px;background:#fff;border-radius:50%;top:-12px;right:12px}
+.mt-cloud-1{top:30px;left:5%}
+.mt-cloud-2{top:78px;right:7%;width:64px;height:22px;animation-duration:12s;animation-delay:-4s}
+.mt-cloud-3{top:150px;left:16%;width:52px;height:18px;animation-duration:11s;animation-delay:-7s;opacity:.7}
+.mt-lantern{top:-4px;font-size:2.1rem;transform-origin:top center;animation:mt-sway 3.6s ease-in-out infinite alternate}
+.mt-lantern-l{left:24px}
+.mt-lantern-r{right:24px;animation-delay:-1.8s}
+@keyframes mt-drift{from{transform:translateX(-14px)}to{transform:translateX(22px)}}
+@keyframes mt-sway{from{transform:rotate(4deg)}to{transform:rotate(-4deg)}}
+@keyframes mt-bob{from{transform:translateY(0)}to{transform:translateY(-6px)}}
+@keyframes mt-ring{from{box-shadow:0 0 0 4px #fbbf24,0 0 18px rgba(251,191,36,.55)}to{box-shadow:0 0 0 6px #f59e0b,0 0 38px rgba(251,191,36,.95)}}
+/* Panda Teacher, the host character, with its speech bubble + clock. */
+.mt-scene-top{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.mt-panda{width:104px;height:104px;object-fit:contain;flex:none;filter:drop-shadow(0 6px 8px rgba(60,90,120,.25))}
+.mt-bubble{position:relative;flex:1;min-width:220px;background:#fff;border-radius:18px;padding:12px 16px;box-shadow:0 6px 16px rgba(60,90,120,.18);color:#23405a}
+.mt-bubble::before{content:'';position:absolute;left:-10px;top:36px;border:10px solid transparent;border-right-color:#fff;border-left:0}
+.mt-clock{background:#fff;border:3px solid #f59e0b;color:#92400e;font-weight:800;border-radius:999px;padding:6px 16px;box-shadow:0 4px 0 #d97706;white-space:nowrap;margin-left:auto;font-variant-numeric:tabular-nums}
+/* The topic hangs on a wooden sign in the scene. */
+.mt-sign{display:inline-block;background:linear-gradient(180deg,#a06a35,#7c4f22);color:#ffedb5;border:3px solid #5f3c17;border-radius:12px;padding:8px 22px;font-weight:800;box-shadow:0 4px 0 #5f3c17}
+/* The stage: a grassy clearing in the middle of the room where the
+   characters gather in a centered group. */
+.mt-stage{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:330px;padding:30px 18px 26px;text-align:center}
+.mt-stage::before{content:'';position:absolute;left:-8%;right:-8%;bottom:-52px;height:160px;background:radial-gradient(ellipse at center,#9bdd6b 0%,#6fbf44 72%);border-radius:50%;z-index:0}
+.mt-stage-note{position:relative;z-index:1;background:rgba(255,255,255,.78);border-radius:999px;padding:6px 16px;color:#33526e;font-size:.92rem;margin:0}
+.mt-stage .mt-participants{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:32px 36px;justify-content:center;align-items:flex-start;margin-top:22px}
+.mt-person-stage{width:136px}
+/* Game-style nameplate under each character. */
+.mt-stage .mt-name{display:inline-block;background:linear-gradient(180deg,#fff7dd,#ffe9b0);color:#5b3a12;border:2px solid #d97706;border-radius:999px;padding:3px 12px;margin-top:10px;box-shadow:0 3px 0 #b45309;font-weight:800;font-size:.9rem}
+.mt-person-stage .mt-live-dot{width:17px;height:17px;bottom:4px;right:4px}
+/* Whoever is speaking gets the big picture, a glowing ring and a
+   bobbing speech bubble. */
+.mt-person.mt-speaking .mt-avatar-wrap{transform:scale(1.45);z-index:2;animation:mt-ring 1.1s ease-in-out infinite alternate}
+.mt-person.mt-speaking .mt-avatar-wrap::after{content:'💬';position:absolute;top:-36px;right:-30px;font-size:1.8rem;animation:mt-bob .55s ease-in-out infinite alternate;filter:drop-shadow(0 3px 4px rgba(0,0,0,.25))}
+.mt-person.mt-speaking .mt-name{background:linear-gradient(180deg,#fde68a,#fbbf24);color:#451a03}
+/* The Jitsi frame only carries the audio connection now: a slim,
+   visually subordinate bar under the stage — it shows no people. */
+.mt-call-note{font-size:.8rem;text-align:center;margin:18px 0 6px}
+#mt-call{width:100%;max-width:560px;height:96px;margin:0 auto;background:#0b1622;border:1px solid rgba(125,190,235,.25);border-radius:12px;overflow:hidden}
+@media (max-width:640px){
+  .mt-scene{padding:18px 14px 22px}
+  .mt-panda{width:76px;height:76px}
+  .mt-clock{margin-left:0}
+  .mt-stage{min-height:260px;padding:22px 8px 20px}
+  .mt-person-stage{width:106px}
+  .mt-stage .sb-avatar-img,.mt-stage .sb-medallion{width:86px!important;height:86px!important}
+  .mt-stage .sb-medallion{font-size:50px!important}
+  .mt-lantern{font-size:1.6rem}
+  .mt-person.mt-speaking .mt-avatar-wrap{transform:scale(1.3)}
+}
+@media (prefers-reduced-motion:reduce){
+  .mt-cloud,.mt-lantern,.mt-person.mt-speaking .mt-avatar-wrap,.mt-person.mt-speaking .mt-avatar-wrap::after{animation:none!important}
+}
 .mt-role{position:absolute;top:-8px;left:50%;transform:translateX(-50%);font-size:.6rem;font-weight:800;letter-spacing:.02em;padding:2px 7px;border-radius:999px;color:#fff;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.35)}
 .mt-role-teacher{background:#b45309}
 .mt-role-student{background:#0369a1}
@@ -19,7 +84,8 @@
 .mt-state-open{background:rgba(34,197,94,.22);color:#86efac}
 .mt-state-upcoming{background:rgba(255,255,255,.14);color:#e2e8f0}
 .mt-host{background:rgba(8,145,178,.16);border:1px solid rgba(103,232,249,.45);border-radius:14px;padding:16px 18px}
-.mt-speak{font-size:1.15rem;font-weight:800;padding:12px 34px;border-radius:999px;border:2px solid #f59e0b;background:#78350f;color:#fde68a;cursor:pointer}
+.mt-speak{font-size:1.15rem;font-weight:800;padding:12px 34px;border-radius:999px;border:2px solid #f59e0b;background:#78350f;color:#fde68a;cursor:pointer;box-shadow:0 5px 0 #451a03,0 10px 18px rgba(0,0,0,.18)}
+.mt-speak:active{transform:translateY(3px);box-shadow:0 2px 0 #451a03}
 .mt-speak.speaking{background:#16a34a;border-color:#22c55e;color:#fff}
 .mt-count{font-variant-numeric:tabular-nums;font-weight:800}
 .mt-strip{display:flex;flex-wrap:wrap;align-items:center;gap:14px;background:linear-gradient(135deg,rgba(21,101,52,.92),rgba(3,52,78,.92));border:1px solid rgba(134,239,172,.5);border-radius:18px;padding:16px 22px;color:#fff;margin-bottom:28px}

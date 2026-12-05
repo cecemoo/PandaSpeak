@@ -4,10 +4,13 @@ Covers manager scheduling + permissions, the notification fan-out,
 opt-in/opt-out, room gating, teacher meeting identity settings, the
 meeting timer/state logic, and the dashboard meetings strip.
 """
+import shutil
+import tempfile
 from datetime import timedelta
 from decimal import Decimal
+from unittest import mock
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -147,6 +150,11 @@ class ManagerSchedulingTests(TestCase):
 
 class OptInAndRoomTests(TestCase):
     def setUp(self):
+        # Room renders must not spawn real voice-generation threads.
+        patcher = mock.patch(
+            'student.meeting_audio.ensure_audio', return_value='ready')
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.manager = _user('room-mgr@example.com', staff=True,
                              subscribed=False)
         self.student = _user('room-student@example.com')
@@ -207,6 +215,43 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'mt-speak')
         self.assertContains(response, 'Teacher')
 
+    def test_open_room_is_audio_only_avatar_stage(self):
+        # Cece (2026-12-05): no live video — participants see profile
+        # pictures on a centered stage; the speaker's picture enlarges.
+        live = _meeting(self.manager, starts_at=timezone.now())
+        MeetingOptIn.objects.create(meeting=live, user=self.teacher)
+        MeetingOptIn.objects.create(meeting=live, user=self.student)
+        self.client.force_login(self.teacher)
+        response = self.client.get(reverse('meeting_room', args=[live.pk]))
+        self.assertEqual(response.status_code, 200)
+        # Video is off for everyone and the camera button is gone.
+        self.assertContains(response, 'startWithVideoMuted: true')
+        self.assertContains(response, "TOOLBAR_BUTTONS: ['microphone', 'hangup']")
+        self.assertContains(response, 'videoMuteStatusChanged')
+        # The centered avatar stage renders both opted-in people big.
+        self.assertContains(response, 'id="mt-stage"')
+        self.assertContains(response, 'mt-participants-stage')
+        self.assertContains(response, 'mt-person-stage')
+        self.assertContains(response, '--sbsize:112px')
+        # Speaking detection is wired to Jitsi's dominant-speaker event.
+        self.assertContains(response, 'dominantSpeakerChanged')
+        self.assertContains(response, 'mt-speaking')
+        # Copy tells everyone it is a voice meeting with no video.
+        self.assertContains(response, 'voice meeting')
+        self.assertContains(response, 'no video in this meeting')
+        self.assertNotContains(response, '🎥')
+        # The room is a game-like virtual scene: sky, clouds, lanterns,
+        # Panda Teacher as the host character with a speech bubble,
+        # the topic on an in-scene sign and a friendly clock.
+        self.assertContains(response, 'mt-scene')
+        self.assertContains(response, 'mt-cloud')
+        self.assertContains(response, 'mt-lantern')
+        self.assertContains(response, 'mt-panda')
+        self.assertContains(response, 'panda-assistant.png')
+        self.assertContains(response, 'mt-bubble')
+        self.assertContains(response, 'mt-sign')
+        self.assertContains(response, 'mt-clock')
+
     def test_ended_room_shows_closing(self):
         ended = _meeting(self.manager,
                          starts_at=timezone.now() - timedelta(hours=1))
@@ -214,6 +259,101 @@ class OptInAndRoomTests(TestCase):
         self.client.force_login(self.student)
         response = self.client.get(reverse('meeting_room', args=[ended.pk]))
         self.assertContains(response, 'This meeting has ended')
+
+
+class MeetingAudioTests(TestCase):
+    """Panda Teacher's voice is server-generated Mandarin audio
+    (Cece, 2026-12-05: browser speechSynthesis mispronounced the
+    Chinese). These tests patch the actual TTS call out."""
+
+    def setUp(self):
+        self.manager = _user('audio-mgr@example.com', staff=True,
+                             subscribed=False)
+        self.student = _user('audio-student@example.com')
+        self.other = _user('audio-other@example.com')
+        self.meeting = _meeting(
+            self.manager, starts_at=timezone.now(),
+            topic='自我介紹 (ㄗˋ ㄨㄛˇ ㄐㄧㄝˋ ㄕㄠˋ · Zìwǒ jièshào) '
+                  '— Introduce yourself in Chinese')
+        MeetingOptIn.objects.create(meeting=self.meeting,
+                                    user=self.student)
+        self.tmp = tempfile.mkdtemp()
+        self._override = override_settings(MEDIA_ROOT=self.tmp)
+        self._override.enable()
+
+    def tearDown(self):
+        self._override.disable()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _make_clips(self):
+        from . import meeting_audio
+
+        def fake_say(text, lang, path):
+            with open(path, 'wb') as fh:
+                fh.write(b'ID3-fake-mp3')
+
+        with mock.patch.object(meeting_audio, 'synthesize_speech',
+                               side_effect=fake_say):
+            meeting_audio.generate_audio_files(self.meeting)
+
+    def test_spoken_topic_strips_pronunciation_aids(self):
+        self.assertEqual(
+            meeting_helpers.spoken_topic(self.meeting.topic), '自我介紹')
+        self.assertEqual(
+            meeting_helpers.spoken_topic('Ordering food'), 'Ordering food')
+        greeting = meeting_helpers.greeting_lines(self.meeting)
+        self.assertIn('「自我介紹」', greeting['zh'])
+        self.assertNotIn('ㄗ', greeting['zh'])
+        self.assertNotIn('Zìwǒ', greeting['en'])
+
+    def test_generation_writes_all_clips_and_state_ready(self):
+        from . import meeting_audio
+        self._make_clips()
+        self.assertTrue(meeting_audio.audio_ready(self.meeting))
+        self.assertEqual(meeting_audio.ensure_audio(self.meeting), 'ready')
+        self.assertEqual(meeting_audio.audio_state(self.meeting), 'ready')
+
+    def test_audio_file_view_gating(self):
+        self._make_clips()
+        url = reverse('meeting_audio_file',
+                      args=[self.meeting.pk, 'greeting-zh'])
+        self.client.force_login(self.student)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'audio/mpeg')
+        # Eligible but not opted in: no access to the room's clips.
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        # Unknown clip kind: 404 even for a participant.
+        self.client.force_login(self.student)
+        bad = reverse('meeting_audio_file', args=[self.meeting.pk, 'nope'])
+        self.assertEqual(self.client.get(bad).status_code, 404)
+
+    def test_status_endpoint_reports_ready(self):
+        self._make_clips()
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_audio_status', args=[self.meeting.pk]))
+        self.assertEqual(response.json(), {'state': 'ready'})
+
+    def test_room_uses_server_audio_when_ready(self):
+        self._make_clips()
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertContains(response, 'pandaSpeaks')
+        self.assertContains(response, 'greeting-zh')
+        self.assertNotContains(response, 'warming up her voice')
+
+    def test_room_shows_warming_up_while_pending(self):
+        with mock.patch('student.meeting_audio.ensure_audio',
+                        return_value='pending'):
+            self.client.force_login(self.student)
+            response = self.client.get(
+                reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertContains(response, 'warming up her voice')
+        self.assertContains(response, 'id="mt-join"')
+        self.assertContains(response, 'disabled')
 
 
 class IdentityTests(TestCase):

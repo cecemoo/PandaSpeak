@@ -1,9 +1,9 @@
 {% if participants %}
-<div class="mt-participants">
+<div class="mt-participants{% if stage %} mt-participants-stage{% endif %}">
   {% for p in participants %}
-  <div class="mt-person" data-display-name="{{ p.name }}">
+  <div class="mt-person{% if stage %} mt-person-stage{% endif %}" data-display-name="{{ p.name }}">
     <div class="mt-avatar-wrap">
-      {% include 'student/_sb_identity_image.html' with img=p.image size=56 %}
+      {% if stage %}{% include 'student/_sb_identity_image.html' with img=p.image size=112 %}{% else %}{% include 'student/_sb_identity_image.html' with img=p.image size=56 %}{% endif %}
       <span class="mt-role mt-role-{{ p.role|lower }}">{{ p.role }}</span>
       <span class="mt-live-dot" hidden title="In the room now"></span>
     </div>

@@ -40,7 +40,7 @@
         <div class="mt-4 d-flex flex-wrap gap-2 align-items-center">
           {% if card.opted_in %}
             {% if card.state == 'open' %}
-            <a href="{% url 'meeting_room' card.meeting.pk %}" class="btn btn-success rounded-pill px-4">🎥 Join the meeting</a>
+            <a href="{% url 'meeting_room' card.meeting.pk %}" class="btn btn-success rounded-pill px-4">🎙️ Join the meeting</a>
             {% else %}
             <a href="{% url 'meeting_room' card.meeting.pk %}" class="btn btn-outline-light rounded-pill px-4">Waiting room</a>
             {% endif %}
