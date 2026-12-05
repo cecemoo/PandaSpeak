@@ -111,7 +111,12 @@ jobs:
             assert clip_response.status_code == 200 and len(body) > 1000
 
             # 2) Two seconds of pure silence -> the panda stays
-            # quiet: 204, no reply, no exchange spent.
+            # quiet: 204, no reply, no exchange spent. Wait out
+            # the per-exchange minimum gap first — the endpoint
+            # (by design) answers 429 inside it, before it ever
+            # listens to the clip.
+            import time
+            time.sleep(4)
             silence = '/tmp/silence.wav'
             with wave.open(silence, 'wb') as wav:
                 wav.setnchannels(1)
