@@ -129,6 +129,7 @@ jobs:
             response = client.post(
                 url, data={'audio': upload, 'history': '[]'})
             print('E2E_SILENCE_STATUS', response.status_code)
+            print('E2E_SILENCE_BODY', response.content[:400])
             assert response.status_code == 204, response.status_code
             print('E2E_ALL_OK')
             PY
