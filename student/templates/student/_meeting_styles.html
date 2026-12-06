@@ -146,6 +146,21 @@ section.mt-section-few{padding:16px 0 24px}
    and while an answer is on its way, so the feature's state is
    visible instead of failing silently (Cece, 2026-12-05). */
 .mt-panda-state{margin-top:6px;font-size:.9rem;font-weight:700;color:#b45309}
+/* The one-error correction note under a solo-conversation reply:
+   shown, never spoken (meeting_reply's "fix" field). */
+.mt-panda-fix{margin-top:6px;font-size:.92rem;font-weight:600;color:#0f766e;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;padding:6px 10px}
+/* Panda Teacher's visible moods (Cece, 2026-12-06): the panda
+   picture reacts to the solo conversation's real pipeline states —
+   an attentive pulse while listening, a thinking sway while an
+   answer is on its way, a gentle bounce while her voice plays.
+   The room page switches these classes (pandaMood in
+   meeting_room.html); they are purely decorative. */
+@keyframes mt-panda-listen{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+@keyframes mt-panda-think{0%,100%{transform:rotate(0deg)}25%{transform:rotate(-3.5deg)}75%{transform:rotate(3.5deg)}}
+@keyframes mt-panda-speak{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+.mt-panda-listening{animation:mt-panda-listen 1.6s ease-in-out infinite;box-shadow:0 0 0 4px rgba(34,197,94,.45),0 0 18px rgba(34,197,94,.35)}
+.mt-panda-thinking{animation:mt-panda-think 1.1s ease-in-out infinite}
+.mt-panda-speaking{animation:mt-panda-speak .55s ease-in-out infinite}
 .mt-clock{background:#fff;border:3px solid #f59e0b;color:#92400e;font-weight:800;border-radius:999px;padding:6px 16px;box-shadow:0 4px 0 #d97706;white-space:nowrap;margin-left:auto;font-variant-numeric:tabular-nums}
 /* The topic hangs on a wooden sign in the scene. */
 .mt-sign{display:inline-block;background:linear-gradient(180deg,#a06a35,#7c4f22);color:#ffedb5;border:3px solid #5f3c17;border-radius:12px;padding:8px 22px;font-weight:800;box-shadow:0 4px 0 #5f3c17}

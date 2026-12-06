@@ -250,3 +250,61 @@ def solo_prompt_lines(meeting):
                   'little: how is your day going?',
         },
     ]
+
+
+def sparkle_prompt_lines(meeting):
+    """Panda Teacher's lively nudges for a SOLO conversation that
+    has already started (Cece, 2026-12-06): once the student and
+    the panda are actually talking, the rotating companion prompts
+    above stop — an introductory line landing mid-conversation
+    reads as the panda greeting all over again. In their place,
+    after a long quiet stretch, the panda offers ONE playful
+    spark: a mini game or a quick challenge, a different one each
+    time, never the same one twice in a session. The room page
+    owns the timing and the used-set; this is just the menu, tied
+    to the meeting's topic like the companion prompts, and
+    narrated by the same server-audio pipeline (meeting_audio)."""
+    topic = spoken_topic(meeting.topic)
+    return [
+        {
+            'zh': '我們來玩詞語接龍！我先說：「中文」，'
+                  '你用「文」開頭說一個詞，換你了！',
+            'en': "Let's play word chain! I'll start: “中文”. "
+                  'Now you say a word that starts with 「文」 — '
+                  'your turn!',
+        },
+        {
+            'zh': '快問快答，二選一！你比較喜歡早上練習中文，'
+                  '還是晚上練習中文？為什麼？',
+            'en': 'Quick choice! Do you prefer practising Chinese '
+                  'in the morning or in the evening? Why?',
+        },
+        {
+            'zh': '小挑戰！用三個中文詞形容今天的主題'
+                  '「{}」，你想到哪三個？'.format(topic),
+            'en': 'Mini challenge! Describe today\'s topic, "{}", '
+                  'with three Chinese words. Which three come to '
+                  'mind?'.format(topic),
+        },
+        {
+            'zh': '換你教熊貓老師！教我一個你最喜歡的中文詞，'
+                  '再用它說一句話，好嗎？',
+            'en': 'Your turn to teach Panda Teacher! Teach me one '
+                  'Chinese word you really like, and use it in a '
+                  'sentence.',
+        },
+        {
+            'zh': '來完成句子：「我覺得學中文最有趣的是……」'
+                  '你會怎麼說下去？',
+            'en': 'Finish my sentence: “我覺得學中文最有趣的是……” '
+                  '(The most interesting thing about learning '
+                  'Chinese is…) — how would you continue?',
+        },
+        {
+            'zh': '猜猜看！我心裡想了一個跟「{}」有關的東西，'
+                  '你問我問題，把它猜出來！'.format(topic),
+            'en': 'Guessing game! I am thinking of something about '
+                  '"{}". Ask me questions and guess what it '
+                  'is!'.format(topic),
+        },
+    ]

@@ -219,6 +219,7 @@ def meeting_room(request, pk):
         'audio_state': audio_state,
         'audio_urls': audio_urls,
         'solo_prompts': meeting_audio.solo_payload(meeting),
+        'sparkle_prompts': meeting_audio.sparkle_payload(meeting),
         'audio_status_url': reverse('meeting_audio_status',
                                     args=[meeting.pk]),
         'reply_url': reverse('meeting_solo_reply', args=[meeting.pk]),

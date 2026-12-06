@@ -615,6 +615,30 @@ class MeetingAudioTests(TestCase):
         self.assertEqual(payload[0]['en_kind'], 'solo-0-en')
         self.assertIn('自我介紹', payload[1]['zh'])
 
+    def test_sparkle_prompts_quote_the_topic_and_generate(self):
+        # The lively nudges for a started solo conversation
+        # (Cece, 2026-12-06): a varied menu (games, quick choices,
+        # challenges), topic quoted by Chinese title only, clips
+        # generated alongside the companion set, and a payload of
+        # the same shape the room consumes for solo prompts.
+        from . import meeting_audio
+        prompts = meeting_helpers.sparkle_prompt_lines(self.meeting)
+        self.assertGreaterEqual(len(prompts), 5)
+        joined_zh = ''.join(p['zh'] for p in prompts)
+        self.assertIn('「自我介紹」', joined_zh)
+        self.assertIn('接龍', joined_zh)
+        for prompt in prompts:
+            self.assertTrue(prompt['zh'])
+            self.assertTrue(prompt['en'])
+            self.assertNotIn('ㄗ', prompt['zh'])
+        self._make_clips()
+        self.assertTrue(
+            meeting_audio.sparkle_audio_ready(self.meeting))
+        payload = meeting_audio.sparkle_payload(self.meeting)
+        self.assertEqual(payload[0]['zh_kind'], 'sparkle-0-zh')
+        self.assertEqual(payload[0]['en_kind'], 'sparkle-0-en')
+        self.assertEqual(len(payload), len(prompts))
+
     def test_solo_audio_file_view_gating(self):
         self._make_clips()
         url = reverse('meeting_audio_file',
@@ -904,6 +928,67 @@ class SoloReplyTests(TestCase):
         self.assertEqual(roles, ['system', 'user', 'assistant', 'user'])
         self.assertEqual(sent[-1]['content'], '我今天很好')
 
+    def test_history_keeps_six_turns_and_the_prompt_uses_it(self):
+        # The Dec 6 memory polish: the rolling history holds the
+        # last ~6 turns (12 entries), the system prompt carries
+        # the student's room name plus the memory rules (build on
+        # earlier turns, never re-greet, never re-ask), and the
+        # correction contract (a separate "fix" field with the
+        # correct form + BoPoMoFo + Pinyin).
+        from . import meeting_reply
+        from .meetings import participant_identity
+        history = []
+        for i in range(8):
+            history.append({'role': 'user', 'content': '第{}句'.format(i)})
+            history.append(
+                {'role': 'assistant', 'content': '回答{}'.format(i)})
+        safe = meeting_reply.sanitize_history(history)
+        self.assertEqual(len(safe), 12)
+        self.assertEqual(safe[0]['content'], '第2句')
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with self._fake_openai() as post_mock, self._fake_tts():
+                response = self._post(
+                    {'text': '我剛才說了什麼？', 'history': history[:2]})
+        self.assertEqual(response.status_code, 200)
+        payload = post_mock.call_args.kwargs['json']
+        system = payload['input'][0]['content']
+        self.assertIn(participant_identity(self.student)['name'], system)
+        self.assertIn('NEVER greet again', system)
+        self.assertIn('already answered', system)
+        self.assertIn('"fix"', system)
+        self.assertIn('BoPoMoFo', system)
+        # The earlier turns reach the model ahead of the new line.
+        contents = [m.get('content') for m in payload['input']]
+        self.assertIn('第0句', contents)
+        self.assertEqual(contents[-1], '我剛才說了什麼？')
+        # No correction from the model -> an empty fix field.
+        self.assertEqual(response.json()['fix'], '')
+
+    def test_reply_carries_the_correction_note(self):
+        # When the model spots one clear error it returns a "fix"
+        # note (correct form + BoPoMoFo + Pinyin); the endpoint
+        # passes it through for the bubble, and the spoken zh
+        # stays clean.
+        payload = json.dumps({
+            'zh': self.REPLY_ZH, 'en': self.REPLY_EN,
+            'fix': '你說的『三個的蘋果』→ 這樣說更好：『三個蘋果』'
+                   '（ㄙㄢ ㄍㄜˋ ㄆㄧㄥˊㄍㄨㄛˇ · sān gè píngguǒ）'})
+        response = mock.Mock()
+        response.json.return_value = {'output_text': payload}
+        response.raise_for_status.return_value = None
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with mock.patch('student.meeting_reply.requests.post',
+                            return_value=response), self._fake_tts():
+                result = self._post({'text': '我買了三個的蘋果',
+                                     'history': []})
+        self.assertEqual(result.status_code, 200)
+        data = result.json()
+        self.assertIn('三個蘋果', data['fix'])
+        self.assertIn('ㄙㄢ', data['fix'])
+        self.assertNotIn('ㄙㄢ', data['zh'])
+
     def test_endpoint_gating(self):
         # Anonymous: bounced to login.
         self.assertEqual(self._post({'text': '你好'}).status_code, 302)
@@ -1003,15 +1088,26 @@ class SoloReplyTests(TestCase):
         self.assertContains(response, '🐼 …')
         self.assertContains(response, 'window.MT_CONVO')
         self.assertContains(response, 'SILENCE_MS')
-        self.assertContains(response, '1800')
+        self.assertContains(response, '1200')
         self.assertContains(response, 'status === 204')
         # Listening follows the mute state both ways.
         self.assertContains(
             response, 'if (muted) { stopCapture(true); }')
         self.assertContains(response, 'else { maybeStartListening(); }')
-        # A spoken exchange restarts the timed-prompt clock.
-        self.assertContains(
-            response, 'nextSoloAt = Date.now() + SOLO_INTERVAL_MS')
+        # The first real exchange retires the timed companion
+        # prompts and starts the sparkle clock (Dec 6 polish: an
+        # introductory prompt landing mid-conversation read as
+        # the panda greeting all over again).
+        self.assertContains(response, 'convoStarted = true')
+        self.assertContains(response, 'armSparkle(lastReplyAt)')
+        self.assertContains(response, 'function sparkleTick(now)')
+        # The greeting is latched to exactly once per session.
+        self.assertContains(response, 'function playGreeting()')
+        self.assertContains(response, 'if (greeted) return;')
+        # One tap on Speak toggles, both ways — no pointerup
+        # half, no push-to-talk release.
+        self.assertNotContains(response, 'holdTalk')
+        self.assertNotContains(response, "addEventListener('pointerup'")
 
     def test_room_wires_the_start_path_fix(self):
         # The capture-and-send build failed Cece's live test a third
@@ -1149,6 +1245,49 @@ class SoloReplyTests(TestCase):
         # needs must be the page the next Join serves.
         self.assertIn('no-store', response['Cache-Control'])
 
+    def test_room_wires_the_conversation_polish(self):
+        # The Dec 6 polish (Cece, after the first fully working
+        # live conversation): the panda visibly reacts (mood
+        # classes on her picture, driven by the real pipeline
+        # states), a correction note can ride under a reply, the
+        # sparkle menu is on the page, and the solo machinery
+        # stays fully out of the way when another human is
+        # present (the room is a normal full-duplex meeting then:
+        # everyone hears everyone, cameras off).
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        # Moods: helper, picture id, and the pipeline hookups.
+        self.assertContains(response, 'function pandaMood(mood)')
+        self.assertContains(response, 'id="mt-panda-img"')
+        self.assertContains(response, "pandaMood('listening')")
+        self.assertContains(response, "pandaMood('thinking')")
+        self.assertContains(response, "pandaMood('speaking')")
+        self.assertContains(response, 'mt-panda-listening')
+        # The correction note's bubble line.
+        self.assertContains(response, 'id="mt-panda-fix"')
+        self.assertContains(response, 'res.data.fix')
+        # The sparkle menu + its once-each, silence-gated logic.
+        self.assertContains(response, 'id="mt-sparkle-prompts"')
+        self.assertContains(response, 'sparklePrompts')
+        self.assertContains(response, 'sparkleUsed[idx] = true')
+        self.assertContains(response, "beacon('sparkle_prompt')")
+        # The rolling memory now holds ~6 turns (12 entries),
+        # matching meeting_reply.MAX_HISTORY_ITEMS.
+        self.assertContains(response, 'replyHistory.slice(-12)')
+        # With 2+ humans the solo machinery is out of the way:
+        # priming refuses, listening requires the solo state, and
+        # a join stops the conversation outright.
+        self.assertContains(
+            response, 'if (ended || !api || remoteCount > 0) return;')
+        self.assertContains(
+            response, 'return !ended && inConference && remoteCount === 0;')
+        # Cameras stay off; nobody is push-to-talk gated — the
+        # Speak button is only the student's own mute switch.
+        self.assertContains(response, 'startWithVideoMuted: true')
+        self.assertNotContains(response, 'press and hold')
+
     # -- The spoken path: recorded audio in, transcription + reply
     # out. OpenAI's transcription and reply calls are both faked at
     # the requests boundary; TTS uses the existing fake.
@@ -1205,9 +1344,15 @@ class SoloReplyTests(TestCase):
         transcribe_url, transcribe_kwargs = calls[0]
         self.assertIn('transcriptions', transcribe_url)
         self.assertEqual(transcribe_kwargs['data']['language'], 'zh')
-        # No prompt: an instruction-style prompt gets ANSWERED by
-        # the transcription model over silent audio (observed live).
-        self.assertNotIn('prompt', transcribe_kwargs['data'])
+        # The prompt field now carries CONTEXT ONLY — the meeting
+        # topic as a plain declarative line (Dec 6 accuracy
+        # polish). An instruction-style prompt gets ANSWERED by
+        # the transcription model over silent audio (observed live
+        # 2026-12-05), so the hint must contain no commands.
+        prompt = transcribe_kwargs['data'].get('prompt', '')
+        self.assertIn('今天的主題是「Ordering food」', prompt)
+        self.assertNotIn('請', prompt)
+        self.assertNotIn('transcribe', prompt.lower())
         filename, blob = transcribe_kwargs['files']['file']
         self.assertEqual(filename, 'utterance.webm')
         self.assertEqual(blob, b'fake-webm-audio')

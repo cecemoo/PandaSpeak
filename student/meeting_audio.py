@@ -70,9 +70,10 @@ def solo_kinds(meeting):
 
 
 def all_kinds(meeting):
-    """Every clip kind the room may ask for: the four host clips
-    plus the solo-companion set."""
-    return list(AUDIO_KINDS) + solo_kinds(meeting)
+    """Every clip kind the room may ask for: the four host clips,
+    the solo-companion set and the sparkle set."""
+    return (list(AUDIO_KINDS) + solo_kinds(meeting)
+            + sparkle_kinds(meeting))
 
 
 # Solo-conversation reply clips (meeting_reply.py): Panda Teacher's
@@ -98,6 +99,34 @@ def solo_payload(meeting):
          'zh_kind': solo_kind(i, 'zh'), 'en_kind': solo_kind(i, 'en')}
         for i, prompt in enumerate(
             meeting_helpers.solo_prompt_lines(meeting))]
+
+
+# ---------------------------------------------------------------------------
+# Sparkle clips: the lively nudges for a solo conversation that has
+# already started (meetings.sparkle_prompt_lines). Same treatment as
+# the solo-companion set — kinds 'sparkle-<index>-<lang>', generated
+# and cached in the same per-meeting directory, best-effort.
+# ---------------------------------------------------------------------------
+
+def sparkle_kind(index, lang):
+    return 'sparkle-{}-{}'.format(index, lang)
+
+
+def sparkle_kinds(meeting):
+    prompts = meeting_helpers.sparkle_prompt_lines(meeting)
+    return [sparkle_kind(i, lang)
+            for i in range(len(prompts)) for lang in ('zh', 'en')]
+
+
+def sparkle_payload(meeting):
+    """The sparkle prompts as the room page consumes them: bubble
+    text plus the clip kinds to play for each line."""
+    return [
+        {'zh': prompt['zh'], 'en': prompt['en'],
+         'zh_kind': sparkle_kind(i, 'zh'),
+         'en_kind': sparkle_kind(i, 'en')}
+        for i, prompt in enumerate(
+            meeting_helpers.sparkle_prompt_lines(meeting))]
 
 _locks = {}
 _locks_guard = threading.Lock()
@@ -153,6 +182,13 @@ def solo_audio_ready(meeting):
         os.path.isfile(audio_path(meeting, kind))
         and os.path.getsize(audio_path(meeting, kind)) > 0
         for kind in solo_kinds(meeting))
+
+
+def sparkle_audio_ready(meeting):
+    return all(
+        os.path.isfile(audio_path(meeting, kind))
+        and os.path.getsize(audio_path(meeting, kind)) > 0
+        for kind in sparkle_kinds(meeting))
 
 
 def audio_state(meeting):
@@ -258,6 +294,15 @@ def _solo_lines_for(meeting):
     return lines
 
 
+def _sparkle_lines_for(meeting):
+    lines = {}
+    for i, prompt in enumerate(
+            meeting_helpers.sparkle_prompt_lines(meeting)):
+        lines[sparkle_kind(i, 'zh')] = (prompt['zh'], 'zh')
+        lines[sparkle_kind(i, 'en')] = (prompt['en'], 'en')
+    return lines
+
+
 def _write_clip(meeting, kind, text, lang):
     path = audio_path(meeting, kind)
     if os.path.isfile(path) and os.path.getsize(path) > 0:
@@ -269,12 +314,12 @@ def _write_clip(meeting, kind, text, lang):
 
 def generate_audio_files(meeting):
     """Generate (or top up) the meeting's clips synchronously: the
-    four host clips first, then the solo-companion set. Writes via
-    temp files + rename so a clip is never served half-written.
-    Raises if a host clip cannot be produced; solo clips are
-    best-effort (a missing one just means that prompt shows as
-    bubble text without audio) so a solo failure never marks the
-    meeting's voice as failed."""
+    four host clips first, then the solo-companion and sparkle
+    sets. Writes via temp files + rename so a clip is never served
+    half-written. Raises if a host clip cannot be produced; solo
+    and sparkle clips are best-effort (a missing one just means
+    that prompt shows as bubble text without audio) so a failure
+    there never marks the meeting's voice as failed."""
     os.makedirs(audio_dir(meeting), exist_ok=True)
     for kind, (text, lang) in _lines_for(meeting).items():
         _write_clip(meeting, kind, text, lang)
@@ -284,6 +329,13 @@ def generate_audio_files(meeting):
         except Exception:
             logger.warning(
                 'Meeting %s solo clip %s could not be generated',
+                meeting.pk, kind, exc_info=True)
+    for kind, (text, lang) in _sparkle_lines_for(meeting).items():
+        try:
+            _write_clip(meeting, kind, text, lang)
+        except Exception:
+            logger.warning(
+                'Meeting %s sparkle clip %s could not be generated',
                 meeting.pk, kind, exc_info=True)
 
 
@@ -316,14 +368,15 @@ def ensure_audio(meeting):
     Safe to call on every room view and status poll.
 
     The returned state tracks the four host clips (they gate the
-    Join button). The solo-companion clips ride along in the same
-    background pass; if the host clips are ready but some solo
-    clips are missing, a top-up pass is kicked off while the state
-    still reports 'ready'."""
+    Join button). The solo-companion and sparkle clips ride along
+    in the same background pass; if the host clips are ready but
+    some of those clips are missing, a top-up pass is kicked off
+    while the state still reports 'ready'."""
     state = audio_state(meeting)
     if state == 'failed':
         return state
-    if state == 'ready' and solo_audio_ready(meeting):
+    if (state == 'ready' and solo_audio_ready(meeting)
+            and sparkle_audio_ready(meeting)):
         return 'ready'
     if _marker_fresh(meeting, '.generating', GENERATING_FRESH_SECONDS):
         return state
@@ -332,7 +385,8 @@ def ensure_audio(meeting):
         return state
     try:
         # Re-check inside the lock: another thread may have finished.
-        if audio_ready(meeting) and solo_audio_ready(meeting):
+        if (audio_ready(meeting) and solo_audio_ready(meeting)
+                and sparkle_audio_ready(meeting)):
             return 'ready'
         os.makedirs(audio_dir(meeting), exist_ok=True)
         with open(_marker_path(meeting, '.generating'), 'w') as fh:

@@ -32,6 +32,20 @@ audio cache directory (kind 'reply-<hex>'), served by the gated
 audio-file view like every other clip. Per-user, per-meeting
 exchange limits (a cap and a minimum gap) are enforced through the
 cache so a stuck client cannot loop the endpoint.
+
+Polish (Cece, 2026-12-06, after the first fully working live
+conversation): the reply is now a CONVERSATION, not a one-shot.
+The room sends the session's rolling history (the last ~6 turns)
+and the prompt below makes the model use it — answer what was
+actually said, refer back to earlier turns, never re-greet and
+never re-ask an answered question. When the student's Chinese has
+one clear error, the reply carries a separate "fix" note (correct
+form + BoPoMoFo + Pinyin) that the bubble shows but the voice
+never reads aloud, so the spoken line stays clean Mandarin. The
+transcription call now also receives a context hint — the meeting
+topic plus a sample of the student's level vocabulary — phrased as
+plain context, never as an instruction (see transcribe_audio for
+why that distinction matters).
 """
 import json
 import logging
@@ -53,20 +67,27 @@ logger = logging.getLogger(__name__)
 MAX_EXCHANGES_PER_MEETING = 30
 MIN_GAP_SECONDS = 3
 MAX_TEXT_CHARS = 500
-MAX_HISTORY_ITEMS = 6
+# The rolling conversation memory: the last ~6 turns, i.e. up to
+# 12 user/assistant entries (Cece, 2026-12-06 — replies must build
+# on what was actually said earlier in the session).
+MAX_HISTORY_ITEMS = 12
 MAX_HISTORY_CHARS = 500
 _LIMIT_TTL_SECONDS = 60 * 60 * 3
 
-_SYSTEM_PROMPT = """You are Panda Teacher (熊貓老師), the warm panda host of a PandaSpeak live voice chat room for adult learners of Chinese. Right now exactly one student is in the room with you, talking to you by voice; their messages are transcripts of their speech.
+_SYSTEM_PROMPT = """You are Panda Teacher (熊貓老師), the warm panda host of a PandaSpeak live voice chat room for adult learners of Chinese. Right now exactly one student is in the room with you, talking to you by voice; their messages are transcripts of their speech, and the earlier messages in this conversation are the earlier turns of THIS SAME chat — the student can hear you and remembers everything said so far.
 The learner is PandaSpeak Level {level}. {guidance}
+The student's name in the room is {name}. Use it occasionally and naturally, the way a friendly teacher would — not in every reply.
 Today's meeting topic is 「{topic}」 — tie your replies to it where natural, but always respond to what the student actually said first.
 Rules:
-- ALWAYS acknowledge what the student actually said: answer their greeting with a greeting, answer their question, react to their news. Never ignore their words and jump to a generic prompt.
+- ALWAYS answer the student's actual content first: answer their greeting with a greeting, answer their question, react to their news. Never ignore their words and jump to a generic prompt.
+- USE THE CONVERSATION SO FAR: build on what the student already told you, refer back to it naturally when it fits (for example 「你剛才說你喜歡…」). NEVER greet again — the greeting already happened at the start of the meeting. NEVER ask a question the student already answered, and never repeat your own earlier question word for word.
+- Be lively and specific: vary how you open your replies, and when the student says something well, praise the SPECIFIC thing they said (a good word they used, a complete sentence, a brave try) — not generic praise. Keep it warm and real, like a teacher who is actually listening.
 - Reply in Traditional Chinese only in the "zh" field — short: 1 to 3 sentences, warm and encouraging, natural modern Standard Mandarin (標準國語). No BoPoMoFo, no Pinyin, no English in "zh" (it is read aloud by your voice).
-- End with encouragement or ONE gentle follow-up question that keeps the student talking.
+- End with encouragement or ONE natural follow-up question that keeps the student talking and follows from what they just said.
+- CORRECTION: if the student's last message has ONE clear Chinese error (wrong word, wrong word order, wrong measure word, a missing or extra word), put a gentle correction in the "fix" field: the student's phrase, then the correct form, then the correct form's BoPoMoFo and Pinyin. Format: 「你說的『X』→ 這樣說更好：『Y』（BoPoMoFo · Pinyin）」. Correct at most ONE error — the clearest one. If there is no clear error, "fix" MUST be an empty string. Never put the correction in "zh" — your spoken reply stays warm and conversational; the "fix" is only shown on screen.
 - Write every Chinese character in Traditional Chinese. Never output Simplified Chinese. Use「哪裡」not「哪兒」,「這裡」not「這兒」.
 - In the "en" field give ONE short line of English: a plain gloss of your Chinese reply for the on-screen bubble.
-- Output ONLY a JSON object of the form {{"zh": "...", "en": "..."}} — no markdown, no code fences, no extra text."""
+- Output ONLY a JSON object of the form {{"zh": "...", "en": "...", "fix": "..."}} — no markdown, no code fences, no extra text."""
 
 
 # ---------------------------------------------------------------------------
@@ -122,13 +143,23 @@ def sanitize_history(raw):
 
 def _system_prompt(meeting, user):
     level = _student_level(user)
+    # The name the room shows for this user (their Study Buddy
+    # nickname when they use one): the panda addresses the student
+    # the way the room does.
+    try:
+        name = meeting_helpers.participant_identity(user)['name']
+    except Exception:
+        name = ''
     return _SYSTEM_PROMPT.format(
         level=level, guidance=LEVEL_GUIDANCE[level],
+        name=name or '同學',
         topic=meeting_helpers.spoken_topic(meeting.topic))
 
 
 def _extract_reply(text):
-    """Pull the {'zh': ..., 'en': ...} object out of the model text."""
+    """Pull the {'zh': ..., 'en': ..., 'fix': ...} object out of
+    the model text. 'fix' is optional (older replies and models
+    that find no error omit it) and defaults to ''."""
     cleaned = (text or '').strip()
     if cleaned.startswith('```'):
         cleaned = re.sub(r'^```[a-zA-Z]*\s*', '', cleaned)
@@ -139,13 +170,14 @@ def _extract_reply(text):
     data = json.loads(cleaned)
     zh = _traditional(str(data.get('zh', '')).strip())
     en = str(data.get('en', '')).strip()
+    fix = _traditional(str(data.get('fix', '') or '').strip())
     if not zh:
         raise RuntimeError('The AI service returned an empty reply.')
-    return zh, en
+    return zh, en, fix[:300]
 
 
 def generate_reply_text(meeting, user, text, history):
-    """One OpenAI round trip -> (zh, en). Raises RuntimeError /
+    """One OpenAI round trip -> (zh, en, fix). Raises RuntimeError /
     requests.RequestException when the service cannot answer."""
     model = (os.getenv('OPENAI_MEETING_REPLY_MODEL')
              or os.getenv('OPENAI_AI_CONVERSATION_MODEL', 'gpt-5.6-luna'))
@@ -155,7 +187,7 @@ def generate_reply_text(meeting, user, text, history):
         'model': model,
         'input': [{'role': 'system',
                    'content': _system_prompt(meeting, user)}] + messages,
-        'max_output_tokens': 300,
+        'max_output_tokens': 450,
     }
     response = requests.post(
         'https://api.openai.com/v1/responses',
@@ -181,11 +213,12 @@ def generate_reply_text(meeting, user, text, history):
 def make_reply(meeting, user, text, history):
     """The full exchange: reply text + Panda Teacher's voice clip.
 
-    Returns {'zh', 'en', 'audio_url'}. The voice is best-effort —
-    if TTS fails the text still goes back (audio_url '') and the
-    bubble shows it silently; the room never errors over a voice
-    failure."""
-    zh, en = generate_reply_text(meeting, user, text, history)
+    Returns {'zh', 'en', 'fix', 'audio_url'}. 'fix' is the optional
+    one-error correction note for the bubble (never spoken). The
+    voice is best-effort — if TTS fails the text still goes back
+    (audio_url '') and the bubble shows it silently; the room never
+    errors over a voice failure."""
+    zh, en, fix = generate_reply_text(meeting, user, text, history)
     audio_url = ''
     kind = 'reply-{}'.format(uuid.uuid4().hex[:16])
     try:
@@ -199,7 +232,7 @@ def make_reply(meeting, user, text, history):
         logger.warning(
             'Meeting %s reply voice could not be generated',
             meeting.pk, exc_info=True)
-    return {'zh': zh, 'en': en, 'audio_url': audio_url}
+    return {'zh': zh, 'en': en, 'fix': fix, 'audio_url': audio_url}
 
 
 # ---------------------------------------------------------------------------
@@ -290,26 +323,65 @@ def _transcription_models():
     return models
 
 
-def transcribe_audio(audio_bytes, filename):
+def _transcription_hint(meeting, user):
+    """Context for the transcription model: today's topic plus a
+    small sample of the student's own level vocabulary, so names
+    and lesson words are recognised instead of guessed. Phrased as
+    plain declarative context — a topic line and a word list —
+    NEVER as an instruction: instruction-tuned transcription
+    models ANSWER instruction-style prompts over silent audio
+    (observed live 2026-12-05; see transcribe_audio), while a
+    Whisper-style context list is the hint format these models
+    expect. Best-effort: any failure just means no hint."""
+    parts = []
+    try:
+        topic = meeting_helpers.spoken_topic(meeting.topic)
+        if topic:
+            parts.append('今天的主題是「{}」。'.format(topic))
+    except Exception:
+        pass
+    try:
+        from teacher.models import Vocabulary
+        level = int(_student_level(user))
+        keys = ['level{}'.format(i) for i in range(1, level + 1)]
+        keys.append('all')
+        words = list(
+            Vocabulary.objects.filter(level__in=keys)
+            .exclude(word='').order_by('?')
+            .values_list('word', flat=True)[:14])
+        if words:
+            parts.append('學生可能說到的詞：{}。'.format('、'.join(words)))
+    except Exception:
+        pass
+    return ''.join(parts)[:800]
+
+
+def transcribe_audio(audio_bytes, filename, hint=''):
     """One utterance's audio -> the student's words in Traditional
     Chinese ('' when the clip holds nothing intelligible). Raises
     RuntimeError / requests.RequestException when the service
-    cannot answer; the caller logs and reports a clean error."""
+    cannot answer; the caller logs and reports a clean error.
+
+    ``hint`` (see _transcription_hint) rides along as the models'
+    prompt field where they support one — context, not commands:
+    an instruction-style prompt makes instruction-tuned models
+    ANSWER it over silent audio ("Sure, send me the recording…")
+    instead of returning an empty transcript — observed live in
+    the EC2 end-to-end check, 2026-12-05. The silence guards in
+    is_silence_transcript keep catching the stock echo phrases
+    either way."""
     last_error = None
     for model in _transcription_models():
         try:
-            # No prompt: an instruction-style prompt makes
-            # instruction-tuned transcription models ANSWER it over
-            # silent audio ("Sure, send me the recording…") instead
-            # of returning an empty transcript — observed live in
-            # the EC2 end-to-end check, 2026-12-05. The language
-            # hint is enough; _traditional() handles the script.
+            data = {'model': model, 'language': 'zh',
+                    'response_format': 'json'}
+            if hint:
+                data['prompt'] = hint
             response = requests.post(
                 'https://api.openai.com/v1/audio/transcriptions',
                 headers={'Authorization': 'Bearer {}'.format(_api_key())},
                 files={'file': (filename, audio_bytes)},
-                data={'model': model, 'language': 'zh',
-                      'response_format': 'json'},
+                data=data,
                 timeout=60)
             if response.status_code == 400 and model != 'whisper-1':
                 # The account may not have this model: fall through
@@ -337,7 +409,8 @@ def make_reply_from_audio(meeting, user, audio_bytes, filename, history):
     'student_text' — or None when the clip held no words worth
     answering (silence / hallucinated credits), in which case the
     panda stays quiet and no exchange is counted by the caller."""
-    text = transcribe_audio(audio_bytes, filename)
+    text = transcribe_audio(
+        audio_bytes, filename, hint=_transcription_hint(meeting, user))
     if is_silence_transcript(text):
         logger.info(
             'Meeting %s reply: silent clip from user %s '

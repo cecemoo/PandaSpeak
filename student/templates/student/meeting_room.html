@@ -58,11 +58,12 @@
         {% include 'student/_meeting_scene_deco.html' %}
 
         <div class="mt-scene-top">
-          <img class="mt-panda" src="{% static 'assets/img/panda-assistant.png' %}" alt="Panda Teacher">
+          <img class="mt-panda" id="mt-panda-img" src="{% static 'assets/img/panda-assistant.png' %}" alt="Panda Teacher">
           <div class="mt-bubble">
             <strong>🐼 Panda Teacher says:</strong>
             <div id="mt-greet-zh">{{ greeting.zh }}</div>
             <div id="mt-greet-en" style="color:#5b7a94">{{ greeting.en }}</div>
+            <div id="mt-panda-fix" class="mt-panda-fix" hidden></div>
             <div id="mt-panda-state" class="mt-panda-state" hidden></div>
           </div>
           <div class="mt-clock" title="Time left in this meeting">⏰ <span class="mt-count" id="mt-count">…</span></div>
@@ -77,7 +78,7 @@
         </div>
 
         <div id="mt-prejoin" class="text-center py-4">
-          <p class="mt-muted">You join <strong>muted</strong>. Press the <strong>Speak</strong> button when you want to talk — tap it to talk, tap again to mute; or press and hold it while you speak.</p>
+          <p class="mt-muted">You join <strong>muted</strong>. Press the <strong>Speak</strong> button when you want to talk — one tap to talk, one tap to mute. Everyone in the room can hear each other at the same time, just like a normal online meeting.</p>
           <p class="d-flex align-items-center justify-content-center gap-2">You appear as {% include 'student/_sb_identity_image.html' with img=identity.image size=40 %} <strong>{{ identity.name }}</strong> <span class="mt-role mt-role-{{ identity.role|lower }}" style="position:static;transform:none">{{ identity.role }}</span></p>
           {% if audio_state == 'pending' %}
           <p class="mt-muted" id="mt-voice-note">🐼 Panda Teacher is warming up her voice — the Join button will light up in a few seconds…</p>
@@ -88,7 +89,7 @@
         <div id="mt-live" hidden>
           <div class="text-center mt-3">
             <button type="button" id="mt-speak" class="mt-speak">🎤 Speak</button>
-            <p class="mt-muted mt-2 mb-0" id="mt-speak-hint">You are muted. Tap Speak to talk; tap again to mute. Or press and hold while you speak.</p>
+            <p class="mt-muted mt-2 mb-0" id="mt-speak-hint">You are muted. Tap Speak to talk; tap again to mute.</p>
           </div>
           <p class="mt-muted mt-call-note">🔊 Voice connection — audio only. There is no video in this meeting; watch the pictures above to see who is speaking.</p>
           <div id="mt-call">
@@ -123,6 +124,7 @@
 
       {{ audio_urls|json_script:"mt-audio-urls" }}
       {{ solo_prompts|json_script:"mt-solo-prompts" }}
+      {{ sparkle_prompts|json_script:"mt-sparkle-prompts" }}
       <script src="https://meet.jit.si/external_api.js"></script>
       <script>
       (function(){
@@ -130,6 +132,7 @@
         var avatarUrl = JSON.parse(document.getElementById('mt-avatar').textContent);
         var audioUrls = JSON.parse(document.getElementById('mt-audio-urls').textContent);
         var soloPrompts = JSON.parse(document.getElementById('mt-solo-prompts').textContent);
+        var sparklePrompts = JSON.parse(document.getElementById('mt-sparkle-prompts').textContent);
         var audioState = '{{ audio_state }}';
         var endsAt = {{ ends_at_epoch }} * 1000;
         var api = null, muted = true, ended = false;
@@ -158,14 +161,20 @@
           });
         }
         function pandaSpeaks(zh, en, zhKind, enKind){
+          pandaMood('speaking');
           if (audioState === 'ready') {
             playClip(zhKind).then(function(ok){
               if (ok) return playClip(enKind);
               pandaSays(zh, en);
+            }).then(function(){
+              pandaMood(capOn ? 'listening' : '');
             });
             return;
           }
           pandaSays(zh, en);
+          setTimeout(function(){
+            pandaMood(capOn ? 'listening' : '');
+          }, 4000);
         }
 
         // Fallback voice: pin zh-TW and pick an actual Chinese voice
@@ -198,11 +207,37 @@
           speak(zh, 'zh-TW');
           speak(en, 'en-US');
         }
-        function showBubble(zh, en){
+        function showBubble(zh, en, fix){
           var gz = document.getElementById('mt-greet-zh');
           var ge = document.getElementById('mt-greet-en');
           if (gz) gz.textContent = zh;
           if (ge) ge.textContent = en;
+          // The optional one-error correction note rides under
+          // the reply (meeting_reply's "fix" field): shown on
+          // screen, never spoken — the panda's voice reads only
+          // the warm reply itself.
+          var gf = document.getElementById('mt-panda-fix');
+          if (gf) {
+            gf.textContent = fix ? '✏️ ' + fix : '';
+            gf.hidden = !fix;
+          }
+        }
+
+        // --- Panda Teacher's visible moods ----------------------
+        // The panda picture reacts to the conversation pipeline's
+        // real states (Cece, 2026-12-06: livelier): attentive
+        // pulse while she is listening to the lone student, a
+        // thinking sway while an answer is on its way, a gentle
+        // bounce while her voice is playing. CSS lives in
+        // _meeting_styles.html (.mt-panda-listening/-thinking/
+        // -speaking); this helper is the only switch.
+        var pandaImg = document.getElementById('mt-panda-img');
+        function pandaMood(mood){
+          if (!pandaImg) return;
+          pandaImg.classList.remove(
+            'mt-panda-listening', 'mt-panda-thinking',
+            'mt-panda-speaking');
+          if (mood) pandaImg.classList.add('mt-panda-' + mood);
         }
 
         // --- Panda Teacher keeps a lone participant company -------
@@ -212,6 +247,11 @@
         // — bubble text plus the server-generated clip, like the
         // greeting. The moment a second person joins, the panda
         // stops; if the room empties back to one person, it resumes.
+        // (Cece, 2026-12-06: the rotation runs only until the solo
+        // CONVERSATION starts — after the first real exchange its
+        // introductory lines landing mid-chat read as a repeated
+        // greeting. From then on the sparkle logic further down is
+        // the panda's only proactive voice.)
         // The timings are constants; window.MT_SOLO can override
         // them (the room's automated checks run the cycle fast).
         var soloTiming = window.MT_SOLO || {};
@@ -231,6 +271,7 @@
         }
         function pandaSolo(prompt){
           showBubble(prompt.zh, prompt.en);
+          pandaMood('speaking');
           // Server audio only: if the clip is not ready yet or
           // fails, the bubble text alone keeps the student company —
           // no speechSynthesis here (it mispronounces on devices
@@ -240,11 +281,24 @@
             if (ok && !ended && remoteCount === 0) {
               return playClip(prompt.en_kind);
             }
+          }).then(function(){
+            pandaMood(capOn ? 'listening' : '');
           });
         }
         function soloTick(){
           if (ended || aloneSince === null || remoteCount > 0) return;
           var now = Date.now();
+          if (convoStarted) {
+            // The conversation has begun: the companion rotation
+            // STOPS for the rest of the session (its introductory
+            // lines landing mid-conversation read as the panda
+            // greeting all over again — meeting 14's log shows
+            // prompts firing exactly one interval after each
+            // reply). Only the sparkle logic below may still
+            // speak, after a long quiet stretch.
+            sparkleTick(now);
+            return;
+          }
           if (now < nextSoloAt) return;
           if (replyBusy) {
             // A real answer is being fetched or spoken: hold the
@@ -272,6 +326,77 @@
           stopSoloAudio();
         }
         setInterval(soloTick, 1000);
+
+        // --- Proactive sparkle (Cece, 2026-12-06) ---------------
+        // Once a solo conversation is actually under way, a long
+        // quiet stretch earns ONE lively nudge from the panda — a
+        // mini word-chain game, an either/or question, a topic
+        // challenge (meetings.sparkle_prompt_lines) — never the
+        // same one twice in a session, and never over the student:
+        // it holds while she is mid-sentence, while an answer is
+        // being fetched or played, and the moment another human
+        // is in the room. Silence is measured from the last real
+        // activity (speech heard, a clip sent, a reply landed),
+        // not from a fixed clock, so it cannot pile onto a live
+        // exchange the way the old rotation could.
+        var convoStarted = false;
+        var lastActivityAt = 0;
+        var sparkleUsed = {};
+        var sparkleOrder = [];
+        var sparkleNextAt = 0;
+        function sparkleSilenceMs(){
+          return convoTiming.sparkleMs || 45000;
+        }
+        function sparkleDelayMs(){
+          // ~45–60s of quiet before a spark, re-rolled each time.
+          return convoTiming.sparkleMs
+            || (45000 + Math.floor(Math.random() * 15000));
+        }
+        function armSparkle(from){
+          sparkleNextAt = from + sparkleDelayMs();
+        }
+        function nextSparkleIndex(){
+          if (!sparkleOrder.length) {
+            sparkleOrder = sparklePrompts.map(function(_, i){
+              return i;
+            });
+            // Shuffle: variety is the point — the menu order must
+            // not be predictable from meeting to meeting.
+            for (var i = sparkleOrder.length - 1; i > 0; i--) {
+              var j = Math.floor(Math.random() * (i + 1));
+              var t = sparkleOrder[i];
+              sparkleOrder[i] = sparkleOrder[j];
+              sparkleOrder[j] = t;
+            }
+          }
+          while (sparkleOrder.length) {
+            var idx = sparkleOrder.shift();
+            if (!sparkleUsed[idx]) return idx;
+          }
+          return null;
+        }
+        function sparkleTick(now){
+          if (!convoStarted || replyBusy) return;
+          if (capOn && capHeard && capSilenceSince === null) {
+            // She is mid-sentence right now: never interrupt.
+            return;
+          }
+          if (now - lastActivityAt < sparkleSilenceMs()) {
+            // Recent activity pushes the next spark out.
+            if (sparkleNextAt < lastActivityAt + sparkleSilenceMs()) {
+              armSparkle(lastActivityAt);
+            }
+            return;
+          }
+          if (now < sparkleNextAt) return;
+          var idx = nextSparkleIndex();
+          if (idx === null) return;   // the menu is spent
+          sparkleUsed[idx] = true;
+          lastActivityAt = now;
+          armSparkle(now);
+          beacon('sparkle_prompt');
+          pandaSolo(sparklePrompts[idx]);
+        }
 
         // --- Panda Teacher ANSWERS the lone participant -----------
         // (Cece, 2026-12-05: "Panda teacher supposed to respond
@@ -388,7 +513,7 @@
         // trail explains itself.
         //
         // Capture mechanics (unchanged): an AnalyserNode watches
-        // the level — when speech has been heard and ~1.8s of
+        // the level — when speech has been heard and ~1.2s of
         // silence follows, or the student mutes, the clip is POSTed
         // to the reply endpoint, which transcribes it on the
         // server; Panda Teacher answers what was actually said, in
@@ -398,7 +523,7 @@
         // herself. Timings can be shortened through window.MT_CONVO
         // for the room's automated checks.
         var convoTiming = window.MT_CONVO || {};
-        var SILENCE_MS = convoTiming.silenceMs || 1800;
+        var SILENCE_MS = convoTiming.silenceMs || 1200;
         var REPLY_GAP_MS = convoTiming.gapMs || 3000;
         var MAX_UTTER_MS = convoTiming.maxUtterMs || 30000;
         var LEVEL_EVERY_MS = 200;
@@ -629,6 +754,7 @@
           capOn = true;
           beacon('capture_started');
           pandaState(STATE_LISTENING);
+          pandaMood('listening');
           capTimer = setInterval(watchLevel, LEVEL_EVERY_MS);
         }
         function maybeStartListening(){
@@ -662,6 +788,9 @@
             if (Math.sqrt(sum / data.length) >= SPEECH_LEVEL) {
               capHeard = true;
               capSilenceSince = null;
+              // Real speech is activity: the sparkle clock and
+              // the companion clock both measure quiet from here.
+              lastActivityAt = now;
             } else if (capHeard) {
               if (capSilenceSince === null) capSilenceSince = now;
               else if (now - capSilenceSince >= SILENCE_MS) {
@@ -750,6 +879,8 @@
           replyBusy = true;
           stopCapture(false);
           pandaState(STATE_THINKING);
+          pandaMood('thinking');
+          lastActivityAt = Date.now();
           beacon('clip_sent');
           var epoch = convoEpoch;
           var settled = false;
@@ -759,6 +890,7 @@
             if (epoch !== convoEpoch) return;
             replyBusy = false;
             replyAudio = null;
+            pandaMood('');
             if (capProblem) showProblem();
             else pandaState('');
             maybeStartListening();
@@ -794,20 +926,27 @@
                 {role: 'user', content: res.data.student_text});
             }
             replyHistory.push({role: 'assistant', content: zh});
-            if (replyHistory.length > 6) {
-              replyHistory = replyHistory.slice(-6);
+            // The rolling memory the server prompt builds on:
+            // the last ~6 turns (12 entries), matching
+            // meeting_reply.MAX_HISTORY_ITEMS.
+            if (replyHistory.length > 12) {
+              replyHistory = replyHistory.slice(-12);
             }
             lastReplyAt = Date.now();
-            // A real exchange just happened: restart the timed
-            // prompt clock so a prompt doesn't pile onto the answer.
-            if (aloneSince !== null) {
-              nextSoloAt = Date.now() + SOLO_INTERVAL_MS;
+            lastActivityAt = lastReplyAt;
+            if (!convoStarted) {
+              // The first real exchange: from here the timed
+              // companion prompts are retired (see soloTick) and
+              // the sparkle clock starts measuring quiet.
+              convoStarted = true;
+              armSparkle(lastReplyAt);
             }
-            showBubble(zh, en);
+            showBubble(zh, en, res.data.fix || '');
             if (res.data.audio_url) {
               replyAudio = new Audio(res.data.audio_url);
               replyAudio.onended = function(){ done(); };
               replyAudio.onerror = function(){ done(); };
+              pandaMood('speaking');
               var p = replyAudio.play();
               if (p && p.catch) p.catch(function(){ done(); });
             } else {
@@ -835,6 +974,7 @@
           replyBusy = false;
           capProblem = '';
           pandaState('');
+          pandaMood('');
         }
 
         function markLive(name, on){
@@ -871,7 +1011,7 @@
           speakBtn.textContent = muted ? '🎤 Speak' : '🔊 You are live — tap to mute';
           speakBtn.classList.toggle('speaking', !muted);
           document.getElementById('mt-speak-hint').textContent = muted
-            ? 'You are muted. Tap Speak to talk; tap again to mute. Or press and hold while you speak.'
+            ? 'You are muted. Tap Speak to talk; tap again to mute.'
             : 'Everyone can hear you now. Tap the button again when you finish speaking.';
           paintBar();
         }
@@ -943,6 +1083,19 @@
           })();
         }
 
+        // The greeting fires EXACTLY ONCE per room session
+        // (Cece, 2026-12-06): the latch lives outside every
+        // engagement path, so a re-engagement after another
+        // participant leaves can resume listening but can never
+        // re-display or re-play the greeting — the bubble keeps
+        // whatever the conversation last put there.
+        var greeted = false;
+        function playGreeting(){
+          if (greeted) return;
+          greeted = true;
+          pandaSpeaks('{{ greeting.zh|escapejs }}', '{{ greeting.en|escapejs }}', 'greeting-zh', 'greeting-en');
+        }
+
         document.getElementById('mt-join').addEventListener('click', function(){
           // The first beacon of the session fires before the API
           // object exists, so the server log can always tell a
@@ -950,7 +1103,7 @@
           beacon('join_clicked');
           document.getElementById('mt-prejoin').hidden = true;
           document.getElementById('mt-live').hidden = false;
-          pandaSpeaks('{{ greeting.zh|escapejs }}', '{{ greeting.en|escapejs }}', 'greeting-zh', 'greeting-en');
+          playGreeting();
           api = new JitsiMeetExternalAPI('meet.jit.si', {
             roomName: '{{ meeting.room_name }}',
             parentNode: document.getElementById('mt-call'),
@@ -1327,32 +1480,32 @@
           participantPoll = setInterval(reconcileParticipants, 2000);
           reconcileParticipants();
 
-          // Speak button: a quick tap toggles mute; press-and-hold is
-          // push-to-talk (release mutes again).
-          var downAt = 0, holdTalk = false;
+          // Speak button: ONE tap does the whole job, both ways
+          // (Cece, 2026-12-06: "the 'You are live — tap to mute'
+          // have to click twice"). The toggle used to be split
+          // across the press: unmute on pointerdown, mute on
+          // pointerup — so a mute depended on the release landing
+          // on the button, and a deliberate press read as
+          // push-to-talk and undid itself. Now the press itself
+          // toggles: from muted it primes the solo-conversation
+          // mic AND unmutes in the same gesture; from Live it
+          // mutes. There is no push-to-talk and no press-and-hold
+          // mode — the button is the student's own mute switch,
+          // exactly like a normal meeting app, and Jitsi itself
+          // is full-duplex: everyone unmuted can speak and hear
+          // each other at the same time.
           speakBtn.addEventListener('pointerdown', function(ev){
             ev.preventDefault();
-            downAt = Date.now();
+            if (!api) return;
             if (muted) {
               // Prime the solo-conversation mic from inside this
               // gesture, before the unmute event arrives: the
               // request then belongs to a real tap on this origin.
               primeCapture();
-              api.executeCommand('toggleAudio'); holdTalk = true;
+              api.executeCommand('toggleAudio');
+            } else {
+              api.executeCommand('toggleAudio');
             }
-          });
-          speakBtn.addEventListener('pointerup', function(){
-            if (!holdTalk) {
-              // Currently live from an earlier tap: this tap mutes.
-              if (!muted) api.executeCommand('toggleAudio');
-              return;
-            }
-            var held = Date.now() - downAt;
-            holdTalk = false;
-            if (held >= 450 && !muted) {
-              api.executeCommand('toggleAudio'); // push-to-talk release
-            }
-            // A short tap leaves the mic on (toggle behaviour).
           });
 
           // The custom call bar's controls. The mute sign is also a
