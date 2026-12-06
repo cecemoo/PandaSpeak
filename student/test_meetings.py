@@ -1085,6 +1085,24 @@ class SoloReplyTests(TestCase):
         # speaks the real contract, beacons its first settled
         # counts (poll_first) and its first failure of each kind
         # (poll_error).
+        #
+        # The sixth live failure (Dec 6, meeting 11) is the
+        # reason engagement no longer asks the getters for joined
+        # proof: her room WAS this build (116,309 bytes served,
+        # service restarted before her session) and the trail was
+        # still one line — join_clicked. The served bundle's
+        # state handlers show the counter increments ONLY on
+        # remote participant-joined events (the local
+        # video-conference-joined case does not touch it), so it
+        # reads 0 when solo even when the API state works; and
+        # getParticipantsInfo() lists the local entry only once
+        # that same joined event reaches the API object, which
+        # in her browser it never does. "Not joined" and "joined
+        # and alone" are the same picture through the getters
+        # (0 and []), so a grace path now engages solo a few
+        # seconds after the Join click when no signal has
+        # reported another human, and the first poll tick
+        # beacons the raw getter values (poll_raw).
         self.client.force_login(self.student)
         response = self.client.get(
             reverse('meeting_room', args=[self.meeting.pk]))
@@ -1101,6 +1119,14 @@ class SoloReplyTests(TestCase):
         self.assertContains(
             response, 'setInterval(reconcileParticipants, 2000)')
         self.assertContains(response, 'function applyRemoteCount(n)')
+        # Engagement is shared between the poll's fast path and
+        # the grace path, and no longer needs the getters' joined
+        # proof: the counter is never again treated as a total
+        # that includes ourselves.
+        self.assertContains(response, 'function engageConference()')
+        self.assertContains(response, 'function graceCheck()')
+        self.assertContains(response, "beacon('grace_engaged')")
+        self.assertNotContains(response, 'num - 1')
         # The trail starts before the conference does, and the
         # poll reports its first counts and its failures.
         self.assertContains(response, "beacon('join_clicked')")
@@ -1108,6 +1134,7 @@ class SoloReplyTests(TestCase):
         self.assertContains(response, "beacon('poll_engaged')")
         self.assertContains(response, "beacon('poll_first:'")
         self.assertContains(response, "beacon('poll_error:'")
+        self.assertContains(response, "beacon('poll_raw:'")
         # Beacons travel by sendBeacon (fetch is only a fallback),
         # with the CSRF token as a form field.
         self.assertContains(response, 'navigator.sendBeacon')
@@ -1309,7 +1336,9 @@ class RoomBeaconTests(TestCase):
         for event in ('solo_engaged', 'capture_started', 'clip_sent',
                       'reply_status:200', 'reply_status:error',
                       'solo_self_tab', 'join_clicked',
-                      'conference_joined', 'poll_engaged'):
+                      'conference_joined', 'poll_engaged',
+                      'grace_engaged', 'poll_raw:0-0',
+                      'poll_first:0-1', 'poll_error:TypeError'):
             with self.assertLogs('student.meeting_views',
                                  level='WARNING') as logs:
                 response = self.client.post(self.url, {'event': event})

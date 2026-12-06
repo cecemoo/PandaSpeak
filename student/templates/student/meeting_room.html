@@ -1097,18 +1097,14 @@
 
           // --- Solo state by reconciliation, not by events -----
           // The events above are accelerators; this poll is the
-          // authority. Every 2s it asks the API who is actually
-          // in the conference and recomputes the remote count —
-          // excluding ourselves (by id once known, by the 'local'
-          // placeholder, and by display name, which also covers
-          // our own second tab before its join event is seen) —
-          // so a missed or misordered event stream cannot strand
-          // the solo conversation. A settled poll is itself proof
-          // of conference membership, so the first one sets
-          // inConference and beacons poll_engaged; and while we
-          // are solo and live, the poll re-tries
-          // maybeStartListening, so a missed mute event cannot
-          // strand capture either.
+          // authority on REMOTE presence. Every 2s it asks the
+          // API who is actually in the conference and recomputes
+          // the remote count — excluding ourselves (by id once
+          // known, by the 'local' placeholder, and by display
+          // name, which also covers our own second tab before its
+          // join event is seen). While we are solo and live, the
+          // poll also re-tries maybeStartListening, so a missed
+          // mute event cannot strand capture either.
           //
           // The getters are spoken to in the REAL meet.jit.si
           // external API's contract, verified against the served
@@ -1116,17 +1112,42 @@
           // getParticipants does not exist; getParticipantsInfo()
           // returns the participant array directly (entries carry
           // participantId + displayName; the local entry carries
-          // NO displayName at join and sits under the key 'local'
-          // before joining); getNumberOfParticipants() returns a
-          // plain number, ourselves included — NOT a promise.
-          // The previous build called .then() on that number: the
-          // TypeError was swallowed by an empty catch on every
-          // tick and the poll never settled once (meeting 12's
-          // log: join_clicked, then nothing). Failures here are
-          // no longer silent: the first failure of each kind
-          // beacons poll_error:<name>, the poll keeps ticking,
-          // and the first settled poll beacons its counts as
-          // poll_first:<remotes>-<total>.
+          // NO displayName at join); getNumberOfParticipants()
+          // returns a plain number — NOT a promise (the build
+          // before last called .then() on it and died silently on
+          // every tick: meeting 12's trail was join_clicked, then
+          // nothing).
+          //
+          // The sixth live failure (Dec 6, meeting 11) is the
+          // reason engagement no longer asks the getters for
+          // joined proof at all. Her room WAS the current build
+          // (116,309 bytes served, service restarted before her
+          // session) and the trail was STILL one line:
+          // join_clicked. Reading the served bundle's state
+          // handlers shows why the old proof could never fire in
+          // her browser: the counter increments ONLY on remote
+          // participant-joined events (the local user's
+          // video-conference-joined case does not touch it), so
+          // it reads 0 in a solo conference even when the API's
+          // state works perfectly — and getParticipantsInfo()
+          // lists the local entry only once that same joined
+          // event has been delivered to the API object, which in
+          // her browser it never is (meetings 10, 11, 12: the
+          // event takes effect neither in the API's own state
+          // nor in this page's listener, while
+          // audioMuteStatusChanged flows fine). Through the
+          // getters, "not joined yet" and "joined and alone" are
+          // the same picture: 0 and []. So the poll's settlement
+          // (which needs a real conference entry in the list) is
+          // now only the fast path; a few seconds after the Join
+          // click, graceCheck below engages solo on the evidence
+          // the page itself owns — she clicked Join, the API
+          // object exists, and no signal of any kind has reported
+          // another human. Failures are still never silent: the
+          // first failure of each kind beacons poll_error:<name>,
+          // the first tick beacons the raw getter values as
+          // poll_raw:<num>-<listlen>, and the first settled poll
+          // beacons its counts as poll_first:<remotes>-<total>.
           var pollEngagedSent = false;
           var pollFirstSent = false;
           var pollErrorSent = {};
@@ -1137,24 +1158,70 @@
               beacon('poll_error:' + name);
             }
           }
+          var pollRawSent = false;
+          function rawBeacon(num, listLen){
+            // The first tick's raw getter values, whatever they
+            // are: poll_raw:0-0 in the log means the API object's
+            // participant state never moved (the joined event
+            // was never delivered to it); poll_raw:0-1 means the
+            // state works and she is alone.
+            if (pollRawSent) return;
+            pollRawSent = true;
+            beacon('poll_raw:' + num + '-' + listLen);
+          }
+          // --- Grace engagement --------------------------------
+          // If no signal has proven the join a few seconds after
+          // the Join click — and no signal has reported another
+          // human either — engage solo on the page's own
+          // evidence (see the long note above). A remote seen
+          // later, by event or by poll, still stops the
+          // conversation through applyRemoteCount.
+          var GRACE_MS = convoTiming.graceMs || 6000;
+          var joinClickedAt = Date.now();
+          var graceSent = false;
+          function graceCheck(){
+            if (inConference || ended || remoteCount > 0) return;
+            if (Date.now() - joinClickedAt < GRACE_MS) return;
+            if (!graceSent) {
+              graceSent = true;
+              beacon('grace_engaged');
+            }
+            engageConference();
+            if (convoActive() && !muted && !replyBusy && !capOn) {
+              maybeStartListening();
+            }
+          }
+          function engageConference(){
+            // The one door into "we are in the conference and,
+            // for now, alone": sets the state every solo path
+            // gates on and starts the companion clock. Reached
+            // from pollSettled when the API's own state proves
+            // the join, and from graceCheck when it cannot.
+            if (inConference || ended) return;
+            inConference = true;
+            if (remoteCount === 0 && aloneSince === null) {
+              soloAloneStarted();
+              beaconSoloEngaged();
+            }
+          }
           function pollSettled(remotes, total){
             if (ended) return;
-            if (!inConference) {
-              inConference = true;
-              if (!pollEngagedSent) {
-                pollEngagedSent = true;
-                beacon('poll_engaged');
-              }
-              if (remoteCount === 0 && aloneSince === null) {
-                soloAloneStarted();
-                beaconSoloEngaged();
-              }
+            // The beacons fire on the first settlement itself,
+            // even when grace engaged first: a settling poll is
+            // news (the API's state is alive) either way.
+            if (!pollEngagedSent) {
+              pollEngagedSent = true;
+              beacon('poll_engaged');
             }
             if (!pollFirstSent) {
               pollFirstSent = true;
               beacon('poll_first:' + remotes + '-' + total);
             }
+            // The count lands BEFORE engagement: engaging on
+            // the stale count would start the companion for a
+            // room this very settlement proves is not solo.
             applyRemoteCount(remotes);
+            engageConference();
             if (convoActive() && !muted && !replyBusy && !capOn) {
               maybeStartListening();
             }
@@ -1190,6 +1257,7 @@
           }
           function reconcileParticipants(){
             if (!api || ended) return;
+            graceCheck();
             try {
               var num = null;
               if (typeof api.getNumberOfParticipants
@@ -1206,15 +1274,17 @@
                   }, pollFailed);
                   return;
                 }
-                // Joined proof: the API's own counter counts us
-                // once we are in (>= 1), or the list holds a real
-                // conference entry — anything but the pre-join
-                // 'local' placeholder.
-                var joined = (typeof num === 'number' && num >= 1)
-                  || (list || []).some(function(p){
+                // Joined proof: the list holds a real conference
+                // entry — anything but the pre-join 'local'
+                // placeholder. (The counter cannot prove it: in
+                // the real API it counts REMOTE joins only, so
+                // it reads 0 in a solo conference even when the
+                // API's state is working perfectly.)
+                var joined = (list || []).some(function(p){
                        return p && p.participantId
                          && p.participantId !== 'local';
                      });
+                rawBeacon(num, (list || []).length);
                 if (joined) {
                   pollSettled(countListRemotes(list),
                               (list || []).length);
@@ -1222,15 +1292,18 @@
                 return;
               }
               if (typeof num === 'number') {
-                // The count includes ourselves.
-                if (num >= 1) pollSettled(Math.max(0, num - 1), num);
+                // The counter counts remote joins only, so a
+                // nonzero count is itself joined proof — and the
+                // count IS the remote count.
+                rawBeacon(num, 0);
+                if (num >= 1) pollSettled(num, num + 1);
                 return;
               }
               if (num && typeof num.then === 'function') {
                 // Another build's promise form: tolerate it.
                 num.then(function(n){
                   if (typeof n === 'number' && n >= 1) {
-                    pollSettled(Math.max(0, n - 1), n);
+                    pollSettled(n, n + 1);
                   }
                 }, pollFailed);
                 return;
