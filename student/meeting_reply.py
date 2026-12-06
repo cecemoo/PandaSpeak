@@ -292,13 +292,24 @@ def audio_extension(filename, content_type):
     return _AUDIO_EXTENSIONS.get(base_type)
 
 
-def is_silence_transcript(text):
+def is_silence_transcript(text, hint=''):
     """True when a transcript holds no student words: empty, only
-    punctuation, or one of the stock phrases transcription models
-    hallucinate over silence."""
+    punctuation, one of the stock phrases transcription models
+    hallucinate over silence — or an echo of the context hint
+    itself. The hint echo is real (verified on EC2, 2026-12-06):
+    over pure silence the model handed the hint's topic sentence
+    straight back, verbatim, twice in a row. A transcript that is
+    a verbatim piece of the hint (4+ cleaned characters — long
+    enough that a student cannot have produced it by answering
+    with a word or two) is the model talking to itself, not a
+    student speaking."""
     cleaned = _PUNCT_RE.sub('', (text or '')).lower()
     if not cleaned:
         return True
+    if hint:
+        cleaned_hint = _PUNCT_RE.sub('', hint).lower()
+        if len(cleaned) >= 4 and cleaned in cleaned_hint:
+            return True
     if any(marker in cleaned for marker in _SILENCE_CREDIT_MARKERS):
         return True
     for phrase in _SILENCE_STOCK_PHRASES:
@@ -367,9 +378,12 @@ def transcribe_audio(audio_bytes, filename, hint=''):
     an instruction-style prompt makes instruction-tuned models
     ANSWER it over silent audio ("Sure, send me the recording…")
     instead of returning an empty transcript — observed live in
-    the EC2 end-to-end check, 2026-12-05. The silence guards in
-    is_silence_transcript keep catching the stock echo phrases
-    either way."""
+    the EC2 end-to-end check, 2026-12-05. A declarative context
+    hint has a subtler failure of its own, also observed live
+    (2026-12-06): over pure silence the model echoes the hint's
+    topic sentence back verbatim. is_silence_transcript therefore
+    treats a verbatim piece of the hint as silence too — see its
+    docstring."""
     last_error = None
     for model in _transcription_models():
         try:
@@ -409,9 +423,9 @@ def make_reply_from_audio(meeting, user, audio_bytes, filename, history):
     'student_text' — or None when the clip held no words worth
     answering (silence / hallucinated credits), in which case the
     panda stays quiet and no exchange is counted by the caller."""
-    text = transcribe_audio(
-        audio_bytes, filename, hint=_transcription_hint(meeting, user))
-    if is_silence_transcript(text):
+    hint = _transcription_hint(meeting, user)
+    text = transcribe_audio(audio_bytes, filename, hint=hint)
+    if is_silence_transcript(text, hint):
         logger.info(
             'Meeting %s reply: silent clip from user %s '
             '(transcript held no student words)', meeting.pk, user.pk)

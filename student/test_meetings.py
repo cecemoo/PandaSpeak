@@ -1437,6 +1437,26 @@ class SoloReplyTests(TestCase):
                      '謝謝老師，我明白了'):
             self.assertFalse(is_silence_transcript(text), text)
 
+    def test_silence_guard_catches_the_hint_echo(self):
+        # Verified live on EC2 (2026-12-06): with the context
+        # hint added for accuracy, pure silence came back as the
+        # hint's own topic sentence, verbatim — the model echoing,
+        # not a student. The guard must call that silence, while
+        # a short real answer built from hint words still counts
+        # as speech.
+        from .meeting_reply import is_silence_transcript
+        hint = ('今天的主題是「美食」。'
+                '學生可能說到的詞：蘋果、宮保雞丁。')
+        self.assertTrue(is_silence_transcript(
+            '今天的主題是「美食」。', hint))
+        self.assertTrue(is_silence_transcript(
+            '今天的主題是美食', hint))
+        self.assertFalse(is_silence_transcript('美食', hint))
+        self.assertFalse(is_silence_transcript(
+            '我喜歡吃宮保雞丁', hint))
+        self.assertFalse(is_silence_transcript(
+            '我昨天去買蘋果', hint))
+
 
 class RoomBeaconTests(TestCase):
     """The room page beacons its solo-conversation state
