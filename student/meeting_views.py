@@ -30,6 +30,7 @@ from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from account.views import admin_only
@@ -181,6 +182,7 @@ def meeting_opt_out(request, pk):
 
 
 @login_required(login_url='my_login')
+@never_cache
 def meeting_room(request, pk):
     _require_eligible(request)
     meeting = get_object_or_404(VirtualMeeting, pk=pk)

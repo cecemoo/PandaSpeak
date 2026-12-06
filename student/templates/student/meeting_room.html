@@ -133,6 +133,7 @@
         var audioState = '{{ audio_state }}';
         var endsAt = {{ ends_at_epoch }} * 1000;
         var api = null, muted = true, ended = false;
+        var participantPoll = null;
 
         // Panda Teacher's voice is server-generated Mandarin audio
         // (meeting_audio.py): browser speechSynthesis read the
@@ -328,6 +329,45 @@
         //     clip_sent, reply_status:<code>) so the next failure
         //     is diagnosable from the log, not from a screenshot.
         //
+        // The fourth live test (Dec 6, meeting 10) failed the same
+        // way, and this time the beacons themselves were the
+        // evidence: the production log held ZERO beacon lines and
+        // ZERO reply POSTs for her session, while the access log
+        // showed the room page (current build — byte size matched
+        // a local render) and the greeting clips loading fine. The
+        // only code path that beacons, primes, or listens hangs
+        // off ONE Jitsi event: videoConferenceJoined set
+        // inConference, called beaconSoloEngaged, and gated
+        // primeCapture/maybeStartListening through convoActive().
+        // In her browser that event's handler never took effect
+        // (audioMuteStatusChanged demonstrably DID — her Speak
+        // button painted Live), so every downstream step silently
+        // never ran, and the empty trail was guaranteed by
+        // construction: the first beacon lived downstream of the
+        // very event that failed.
+        //
+        // This build stops trusting the event stream for state:
+        //   * Solo state is RECONCILED BY POLLING: every 2s the
+        //     page asks the API for the participant list
+        //     (getParticipants, getNumberOfParticipants as a
+        //     fallback) and recomputes remoteCount, excluding the
+        //     local participant and same-display-name self-tabs.
+        //     A successful poll is itself proof of conference
+        //     membership, so it sets inConference — the joined
+        //     event is now only an accelerator, and the poll also
+        //     re-tries maybeStartListening so a missed mute event
+        //     cannot strand the conversation.
+        //   * The beacons start BEFORE the API exists
+        //     (join_clicked, conference_joined, poll_engaged), so
+        //     the trail shows how far the room got even when the
+        //     conference events never arrive; and they travel by
+        //     navigator.sendBeacon (fetch as fallback) — the
+        //     transport built for fire-and-forget reports.
+        //   * primeCapture no longer waits for inConference: the
+        //     Speak gesture primes whenever the API object exists
+        //     and nobody else is in the room; starting the
+        //     recorder still waits for the full solo state.
+        //
         // Capture mechanics (unchanged): an AnalyserNode watches
         // the level — when speech has been heard and ~1.8s of
         // silence follows, or the student mutes, the clip is POSTed
@@ -389,14 +429,28 @@
         }
         function beacon(event){
           // Fire-and-forget state report for the server log; a
-          // failed beacon must never disturb the room.
+          // failed beacon must never disturb the room. sendBeacon
+          // is the primary transport — it is built for exactly
+          // this and queues the POST in the browser; fetch is the
+          // fallback. (sendBeacon cannot set headers, so the CSRF
+          // token travels as a form field, which Django accepts
+          // the same way.)
+          var params = new URLSearchParams();
+          params.append('csrfmiddlewaretoken', csrfToken());
+          params.append('event', event);
+          try {
+            if (navigator.sendBeacon
+                && navigator.sendBeacon(beaconUrl, params)) {
+              return;
+            }
+          } catch (e) {}
           try {
             fetch(beaconUrl, {
               method: 'POST',
               headers: {'X-CSRFToken': csrfToken(),
                         'Content-Type':
                           'application/x-www-form-urlencoded'},
-              body: 'event=' + encodeURIComponent(event),
+              body: params.toString(),
               keepalive: true
             }).catch(function(){});
           } catch (e) {}
@@ -505,8 +559,12 @@
           // origin (the pandaspeak.org grant is separate from the
           // meet.jit.si one Jitsi asked for). Only primes when a
           // solo conversation is even possible; the unmute event
-          // does the rest.
-          if (ended || !inConference || remoteCount > 0) return;
+          // does the rest. It deliberately does NOT wait for
+          // inConference: the joined event is only an accelerator
+          // now (the participant poll sets the state), and gating
+          // the prime on it is what stranded the previous build —
+          // the gesture happens when it happens.
+          if (ended || !api || remoteCount > 0) return;
           ensureAudioContext();
           if (!capStream && !capPending) openMic();
         }
@@ -802,6 +860,10 @@
         function endMeeting(){
           if (ended) return;
           ended = true;
+          if (participantPoll) {
+            clearInterval(participantPoll);
+            participantPoll = null;
+          }
           // The companion prompts stop with the meeting (soloTick
           // also checks `ended`); silence any prompt still playing
           // so it cannot talk over the closing lines.
@@ -863,6 +925,10 @@
         }
 
         document.getElementById('mt-join').addEventListener('click', function(){
+          // The first beacon of the session fires before the API
+          // object exists, so the server log can always tell a
+          // room that was entered from one that was not.
+          beacon('join_clicked');
           document.getElementById('mt-prejoin').hidden = true;
           document.getElementById('mt-live').hidden = false;
           pandaSpeaks('{{ greeting.zh|escapejs }}', '{{ greeting.en|escapejs }}', 'greeting-zh', 'greeting-en');
@@ -901,6 +967,30 @@
           // captured on join (videoConferenceJoined covers ourselves).
           var idToName = {};
           var sawDominant = false;
+          var myId = null;
+          // Every change to the remote-participant count flows
+          // through here — the join/leave events below and the
+          // reconciliation poll alike — so the solo transitions
+          // (companion clock, conversation stop/start, the
+          // solo_engaged beacon) happen exactly once per change,
+          // whichever source reported it.
+          function applyRemoteCount(n){
+            var was = remoteCount;
+            remoteCount = n;
+            if (n > 0 && was === 0) {
+              // A second human is here: the panda companion
+              // stops, and so does the solo conversation.
+              soloBeaconSent = false;
+              soloAloneEnded();
+              stopConversation();
+            } else if (n === 0 && was > 0 && !ended) {
+              // Back to one human: the companion resumes its
+              // clock and listening resumes with it.
+              soloAloneStarted();
+              beaconSoloEngaged();
+              maybeStartListening();
+            }
+          }
           function setSpeaking(name){
             document.querySelectorAll('.mt-person.mt-speaking').forEach(function(person){
               person.classList.remove('mt-speaking');
@@ -914,11 +1004,13 @@
           }
           api.addEventListener('videoConferenceJoined', function(e){
             if (e && e.id) {
+              myId = e.id;
               idToName[e.id] = e.displayName || me.name;
               selfTabIds[e.id] = true;
             }
             markLive(me.name, true);
             inConference = true;
+            beacon('conference_joined');
             // Alone until a remote participant shows up: start the
             // lone-participant clock for the panda companion.
             if (remoteCount === 0) {
@@ -941,13 +1033,7 @@
               return;
             }
             markLive(e.displayName, true);
-            // A second human is here: the panda companion stops.
-            remoteCount += 1;
-            soloBeaconSent = false;
-            soloAloneEnded();
-            // …and so does the solo conversation: Panda Teacher
-            // only holds one-on-one chats with a lone participant.
-            stopConversation();
+            applyRemoteCount(remoteCount + 1);
           });
           api.addEventListener('participantLeft', function(e){
             if (e && selfTabIds[e.id]) {
@@ -959,13 +1045,7 @@
             }
             var name = e && idToName[e.id];
             if (name) { markLive(name, false); delete idToName[e.id]; }
-            remoteCount = Math.max(0, remoteCount - 1);
-            // Back to one human: the companion resumes its clock.
-            if (remoteCount === 0 && !ended) {
-              soloAloneStarted();
-              beaconSoloEngaged();
-            }
-            maybeStartListening();
+            applyRemoteCount(Math.max(0, remoteCount - 1));
           });
           // Whoever Jitsi names the dominant speaker gets the big
           // picture on the stage.
@@ -995,6 +1075,71 @@
             }
           });
           api.addEventListener('readyToClose', function(){ endMeeting(); });
+
+          // --- Solo state by reconciliation, not by events -----
+          // The events above are accelerators; this poll is the
+          // authority. Every 2s it asks the API who is actually
+          // in the conference and recomputes the remote count —
+          // excluding ourselves (by id once known, and by display
+          // name, which also covers our own second tab before its
+          // join event is seen) — so a missed or misordered event
+          // stream cannot strand the solo conversation the way it
+          // did in the Dec 6 live test, where videoConferenceJoined
+          // never took effect and every beacon/listening step hung
+          // off it. A successful answer is itself proof we are in
+          // the conference, so the first one sets inConference and
+          // beacons poll_engaged; and while we are solo and live,
+          // the poll re-tries maybeStartListening, so a missed
+          // mute event cannot strand capture either.
+          var pollEngagedSent = false;
+          function reconcileParticipants(){
+            if (!api || ended) return;
+            function settled(remotes){
+              if (ended) return;
+              if (!inConference) {
+                inConference = true;
+                if (!pollEngagedSent) {
+                  pollEngagedSent = true;
+                  beacon('poll_engaged');
+                }
+                if (remoteCount === 0 && aloneSince === null) {
+                  soloAloneStarted();
+                  beaconSoloEngaged();
+                }
+              }
+              applyRemoteCount(remotes);
+              if (convoActive() && !muted && !replyBusy && !capOn) {
+                maybeStartListening();
+              }
+            }
+            try {
+              if (typeof api.getParticipants === 'function') {
+                api.getParticipants().then(function(list){
+                  var remotes = 0;
+                  (list || []).forEach(function(p){
+                    if (!p) return;
+                    if (p.id && (p.id === myId || selfTabIds[p.id])) {
+                      return;
+                    }
+                    if (p.displayName && p.displayName === me.name) {
+                      if (p.id) selfTabIds[p.id] = true;
+                      return;
+                    }
+                    remotes += 1;
+                  });
+                  settled(remotes);
+                }).catch(function(){});
+              } else if (typeof api.getNumberOfParticipants
+                         === 'function') {
+                api.getNumberOfParticipants().then(function(n){
+                  // The count includes ourselves.
+                  settled(Math.max(0, (n || 1) - 1));
+                }).catch(function(){});
+              }
+            } catch (e) {}
+          }
+          participantPoll = setInterval(reconcileParticipants, 2000);
+          reconcileParticipants();
 
           // Speak button: a quick tap toggles mute; press-and-hold is
           // push-to-talk (release mutes again).

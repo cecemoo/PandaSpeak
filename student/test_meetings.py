@@ -470,7 +470,7 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'SOLO_INTERVAL_MS')
         self.assertContains(response, '90000')
         self.assertContains(response, 'window.MT_SOLO')
-        self.assertContains(response, 'remoteCount += 1')
+        self.assertContains(response, 'applyRemoteCount(remoteCount + 1)')
         self.assertContains(response, 'soloAloneStarted()')
         self.assertContains(response, 'soloAloneEnded()')
         # Prompts never talk over a live student and never use the
@@ -1060,6 +1060,46 @@ class SoloReplyTests(TestCase):
         self.assertContains(response, "beacon('reply_status:'")
         self.assertContains(response, "beacon('solo_self_tab')")
 
+    def test_room_reconciles_solo_state_by_polling(self):
+        # The fourth live failure (Dec 6, meeting 10): the
+        # production log held ZERO beacons and ZERO reply POSTs —
+        # every beacon/listening step hung off the single
+        # videoConferenceJoined event, whose handler never took
+        # effect in Cece's browser (her Speak button painted Live
+        # via audioMuteStatusChanged, so the API itself worked).
+        # The room now reconciles solo state by polling the API's
+        # participant list, beacons from before the API exists,
+        # sends beacons via sendBeacon, and the prime no longer
+        # waits for the joined event.
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        # Polling reconciliation is the authority on who is here.
+        self.assertContains(response, 'function reconcileParticipants()')
+        self.assertContains(response, 'api.getParticipants()')
+        self.assertContains(response, 'api.getNumberOfParticipants')
+        self.assertContains(
+            response, 'setInterval(reconcileParticipants, 2000)')
+        self.assertContains(response, 'function applyRemoteCount(n)')
+        # The trail starts before the conference does.
+        self.assertContains(response, "beacon('join_clicked')")
+        self.assertContains(response, "beacon('conference_joined')")
+        self.assertContains(response, "beacon('poll_engaged')")
+        # Beacons travel by sendBeacon (fetch is only a fallback),
+        # with the CSRF token as a form field.
+        self.assertContains(response, 'navigator.sendBeacon')
+        self.assertContains(response, 'csrfmiddlewaretoken')
+        # The Speak prime waits for the API object, not the event.
+        self.assertContains(
+            response, 'if (ended || !api || remoteCount > 0) return;')
+        self.assertNotContains(
+            response, 'if (ended || !inConference'
+                      ' || remoteCount > 0) return;')
+        # The room page itself is never cached: the fix a student
+        # needs must be the page the next Join serves.
+        self.assertIn('no-store', response['Cache-Control'])
+
     # -- The spoken path: recorded audio in, transcription + reply
     # out. OpenAI's transcription and reply calls are both faked at
     # the requests boundary; TTS uses the existing fake.
@@ -1246,7 +1286,8 @@ class RoomBeaconTests(TestCase):
         self.client.force_login(self.student)
         for event in ('solo_engaged', 'capture_started', 'clip_sent',
                       'reply_status:200', 'reply_status:error',
-                      'solo_self_tab'):
+                      'solo_self_tab', 'join_clicked',
+                      'conference_joined', 'poll_engaged'):
             with self.assertLogs('student.meeting_views',
                                  level='WARNING') as logs:
                 response = self.client.post(self.url, {'event': event})
