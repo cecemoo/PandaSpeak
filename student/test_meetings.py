@@ -1071,21 +1071,43 @@ class SoloReplyTests(TestCase):
         # participant list, beacons from before the API exists,
         # sends beacons via sendBeacon, and the prime no longer
         # waits for the joined event.
+        #
+        # The fifth live failure (Dec 6, meeting 12) moved the
+        # trail one step — join_clicked arrived, then nothing:
+        # the poll called the getters as if they returned
+        # promises, but the REAL meet.jit.si external API is
+        # synchronous (verified against the served
+        # external_api.js): getParticipants does not exist,
+        # getParticipantsInfo() returns the list, and
+        # getNumberOfParticipants() returns a plain number, so
+        # .then() on it threw inside an empty catch on every
+        # tick and the poll never settled once. The poll now
+        # speaks the real contract, beacons its first settled
+        # counts (poll_first) and its first failure of each kind
+        # (poll_error).
         self.client.force_login(self.student)
         response = self.client.get(
             reverse('meeting_room', args=[self.meeting.pk]))
         self.assertEqual(response.status_code, 200)
-        # Polling reconciliation is the authority on who is here.
+        # Polling reconciliation is the authority on who is here,
+        # spoken in the real API's synchronous contract.
         self.assertContains(response, 'function reconcileParticipants()')
-        self.assertContains(response, 'api.getParticipants()')
-        self.assertContains(response, 'api.getNumberOfParticipants')
+        self.assertContains(response, 'api.getParticipantsInfo()')
+        self.assertContains(response, 'api.getNumberOfParticipants()')
+        self.assertContains(response, 'function pollSettled(')
+        self.assertContains(response, 'function countListRemotes(')
+        self.assertNotContains(
+            response, 'api.getNumberOfParticipants().then(')
         self.assertContains(
             response, 'setInterval(reconcileParticipants, 2000)')
         self.assertContains(response, 'function applyRemoteCount(n)')
-        # The trail starts before the conference does.
+        # The trail starts before the conference does, and the
+        # poll reports its first counts and its failures.
         self.assertContains(response, "beacon('join_clicked')")
         self.assertContains(response, "beacon('conference_joined')")
         self.assertContains(response, "beacon('poll_engaged')")
+        self.assertContains(response, "beacon('poll_first:'")
+        self.assertContains(response, "beacon('poll_error:'")
         # Beacons travel by sendBeacon (fetch is only a fallback),
         # with the CSRF token as a form field.
         self.assertContains(response, 'navigator.sendBeacon')

@@ -348,10 +348,11 @@
         //
         // This build stops trusting the event stream for state:
         //   * Solo state is RECONCILED BY POLLING: every 2s the
-        //     page asks the API for the participant list
-        //     (getParticipants, getNumberOfParticipants as a
-        //     fallback) and recomputes remoteCount, excluding the
-        //     local participant and same-display-name self-tabs.
+        //     page asks the API who is in the conference
+        //     (getParticipantsInfo, with getNumberOfParticipants
+        //     as the counter) and recomputes remoteCount,
+        //     excluding the local participant and
+        //     same-display-name self-tabs.
         //     A successful poll is itself proof of conference
         //     membership, so it sets inConference — the joined
         //     event is now only an accelerator, and the poll also
@@ -367,6 +368,24 @@
         //     Speak gesture primes whenever the API object exists
         //     and nobody else is in the room; starting the
         //     recorder still waits for the full solo state.
+        //
+        // The fifth live test (Dec 6, meeting 12) moved the
+        // trail exactly one step: join_clicked arrived, then
+        // nothing — no poll_engaged, ever. The poll itself was
+        // the broken step: it called the participant getters as
+        // if they returned promises, and the headless stub it
+        // was verified against made the same assumption. The
+        // real external API is synchronous (verified against
+        // the served external_api.js source): getParticipants
+        // does not exist, getParticipantsInfo() returns the
+        // list directly, and getNumberOfParticipants() returns
+        // a plain number — .then() on that number threw inside
+        // an empty catch, on every tick, so the poll never
+        // settled once. The poll now speaks the real contract,
+        // beacons its first settled counts
+        // (poll_first:<remotes>-<total>) and the first failure
+        // of each kind (poll_error:<name>), so the next live
+        // trail explains itself.
         //
         // Capture mechanics (unchanged): an AnalyserNode watches
         // the level — when speech has been heard and ~1.8s of
@@ -1080,63 +1099,157 @@
           // The events above are accelerators; this poll is the
           // authority. Every 2s it asks the API who is actually
           // in the conference and recomputes the remote count —
-          // excluding ourselves (by id once known, and by display
-          // name, which also covers our own second tab before its
-          // join event is seen) — so a missed or misordered event
-          // stream cannot strand the solo conversation the way it
-          // did in the Dec 6 live test, where videoConferenceJoined
-          // never took effect and every beacon/listening step hung
-          // off it. A successful answer is itself proof we are in
-          // the conference, so the first one sets inConference and
-          // beacons poll_engaged; and while we are solo and live,
-          // the poll re-tries maybeStartListening, so a missed
-          // mute event cannot strand capture either.
+          // excluding ourselves (by id once known, by the 'local'
+          // placeholder, and by display name, which also covers
+          // our own second tab before its join event is seen) —
+          // so a missed or misordered event stream cannot strand
+          // the solo conversation. A settled poll is itself proof
+          // of conference membership, so the first one sets
+          // inConference and beacons poll_engaged; and while we
+          // are solo and live, the poll re-tries
+          // maybeStartListening, so a missed mute event cannot
+          // strand capture either.
+          //
+          // The getters are spoken to in the REAL meet.jit.si
+          // external API's contract, verified against the served
+          // external_api.js source — it is SYNCHRONOUS:
+          // getParticipants does not exist; getParticipantsInfo()
+          // returns the participant array directly (entries carry
+          // participantId + displayName; the local entry carries
+          // NO displayName at join and sits under the key 'local'
+          // before joining); getNumberOfParticipants() returns a
+          // plain number, ourselves included — NOT a promise.
+          // The previous build called .then() on that number: the
+          // TypeError was swallowed by an empty catch on every
+          // tick and the poll never settled once (meeting 12's
+          // log: join_clicked, then nothing). Failures here are
+          // no longer silent: the first failure of each kind
+          // beacons poll_error:<name>, the poll keeps ticking,
+          // and the first settled poll beacons its counts as
+          // poll_first:<remotes>-<total>.
           var pollEngagedSent = false;
-          function reconcileParticipants(){
-            if (!api || ended) return;
-            function settled(remotes){
-              if (ended) return;
-              if (!inConference) {
-                inConference = true;
-                if (!pollEngagedSent) {
-                  pollEngagedSent = true;
-                  beacon('poll_engaged');
-                }
-                if (remoteCount === 0 && aloneSince === null) {
-                  soloAloneStarted();
-                  beaconSoloEngaged();
-                }
+          var pollFirstSent = false;
+          var pollErrorSent = {};
+          function pollFailed(e){
+            var name = (e && e.name) || 'Error';
+            if (!pollErrorSent[name]) {
+              pollErrorSent[name] = true;
+              beacon('poll_error:' + name);
+            }
+          }
+          function pollSettled(remotes, total){
+            if (ended) return;
+            if (!inConference) {
+              inConference = true;
+              if (!pollEngagedSent) {
+                pollEngagedSent = true;
+                beacon('poll_engaged');
               }
-              applyRemoteCount(remotes);
-              if (convoActive() && !muted && !replyBusy && !capOn) {
-                maybeStartListening();
+              if (remoteCount === 0 && aloneSince === null) {
+                soloAloneStarted();
+                beaconSoloEngaged();
               }
             }
-            try {
-              if (typeof api.getParticipants === 'function') {
-                api.getParticipants().then(function(list){
-                  var remotes = 0;
-                  (list || []).forEach(function(p){
-                    if (!p) return;
-                    if (p.id && (p.id === myId || selfTabIds[p.id])) {
-                      return;
-                    }
-                    if (p.displayName && p.displayName === me.name) {
-                      if (p.id) selfTabIds[p.id] = true;
-                      return;
-                    }
-                    remotes += 1;
-                  });
-                  settled(remotes);
-                }).catch(function(){});
-              } else if (typeof api.getNumberOfParticipants
-                         === 'function') {
-                api.getNumberOfParticipants().then(function(n){
-                  // The count includes ourselves.
-                  settled(Math.max(0, (n || 1) - 1));
-                }).catch(function(){});
+            if (!pollFirstSent) {
+              pollFirstSent = true;
+              beacon('poll_first:' + remotes + '-' + total);
+            }
+            applyRemoteCount(remotes);
+            if (convoActive() && !muted && !replyBusy && !capOn) {
+              maybeStartListening();
+            }
+          }
+          function countListRemotes(list){
+            // Remote humans in a getParticipantsInfo() list.
+            // Ourselves appear as: the pre-join 'local' entry,
+            // our conference id once known, an entry already
+            // recorded as a self-tab, a same-display-name entry
+            // (a second tab of ours — the matching join event
+            // records it too), and the one nameless entry (the
+            // real API gives the local entry no displayName at
+            // join). Everyone else is a remote human.
+            var remotes = 0, namelessSeen = false;
+            (list || []).forEach(function(p){
+              if (!p) return;
+              var pid = p.participantId || p.id;
+              if (pid === 'local') return;
+              if (pid && (pid === myId || selfTabIds[pid])) return;
+              if (p.displayName) {
+                if (p.displayName === me.name) {
+                  if (pid) selfTabIds[pid] = true;
+                  return;
+                }
+                remotes += 1;
+              } else if (!namelessSeen) {
+                namelessSeen = true;
+              } else {
+                remotes += 1;
               }
-            } catch (e) {}
+            });
+            return remotes;
+          }
+          function reconcileParticipants(){
+            if (!api || ended) return;
+            try {
+              var num = null;
+              if (typeof api.getNumberOfParticipants
+                  === 'function') {
+                num = api.getNumberOfParticipants();
+              }
+              if (typeof api.getParticipantsInfo === 'function') {
+                var list = api.getParticipantsInfo();
+                if (list && typeof list.then === 'function') {
+                  // Another build's promise form: tolerate it.
+                  list.then(function(l){
+                    pollSettled(countListRemotes(l),
+                                (l || []).length);
+                  }, pollFailed);
+                  return;
+                }
+                // Joined proof: the API's own counter counts us
+                // once we are in (>= 1), or the list holds a real
+                // conference entry — anything but the pre-join
+                // 'local' placeholder.
+                var joined = (typeof num === 'number' && num >= 1)
+                  || (list || []).some(function(p){
+                       return p && p.participantId
+                         && p.participantId !== 'local';
+                     });
+                if (joined) {
+                  pollSettled(countListRemotes(list),
+                              (list || []).length);
+                }
+                return;
+              }
+              if (typeof num === 'number') {
+                // The count includes ourselves.
+                if (num >= 1) pollSettled(Math.max(0, num - 1), num);
+                return;
+              }
+              if (num && typeof num.then === 'function') {
+                // Another build's promise form: tolerate it.
+                num.then(function(n){
+                  if (typeof n === 'number' && n >= 1) {
+                    pollSettled(Math.max(0, n - 1), n);
+                  }
+                }, pollFailed);
+                return;
+              }
+              if (typeof api.getParticipants === 'function') {
+                // Not present in the real API; a last resort for
+                // other builds, promise- or sync-tolerant.
+                var res = api.getParticipants();
+                if (res && typeof res.then === 'function') {
+                  res.then(function(l){
+                    pollSettled(countListRemotes(l),
+                                (l || []).length);
+                  }, pollFailed);
+                } else if (res) {
+                  pollSettled(countListRemotes(res),
+                              res.length || 0);
+                }
+              }
+            } catch (e) { pollFailed(e); }
           }
           participantPoll = setInterval(reconcileParticipants, 2000);
           reconcileParticipants();
