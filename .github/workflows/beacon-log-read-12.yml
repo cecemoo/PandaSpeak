@@ -1,0 +1,45 @@
+name: Beacon Log Read 12 (one-off)
+
+# One-off diagnosis for the solo meeting reply's fifth live-test
+# failure (Dec 6, meeting 12, ~02:15-02:40 UTC): on EC2, read the
+# production server log for the room-page beacon trail
+# ("meeting room beacon ...") and the web access log for meeting
+# 12's room load and /beacon/ + /reply/ + /audio/ hits, so the
+# failure point is read from evidence instead of guessed.
+# Read-only. Remove this file once it has run.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read production logs on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 10m
+          script: |
+            cd ~/PandaSpeak
+            echo "===== DEPLOYED HEAD ====="
+            git log --oneline -3
+            echo "===== ALL BEACON LINES IN PROJECT LOG FILES ====="
+            grep -h "meeting room beacon" ~/PandaSpeak/*.log 2>/dev/null | tail -100
+            echo "===== ALL BEACON LINES IN JOURNAL (since 2026-12-06 01:00 UTC) ====="
+            (journalctl -u pandaspeak --since "2026-12-06 01:00:00" --no-pager -o short-iso 2>/dev/null || sudo -n journalctl -u pandaspeak --since "2026-12-06 01:00:00" --no-pager -o short-iso) | grep "meeting room beacon" | tail -200
+            echo "===== JOURNAL WINDOW 02:10-02:50 UTC: beacon/solo/reply lines ====="
+            (journalctl -u pandaspeak --since "2026-12-06 02:10:00" --until "2026-12-06 02:50:00" --no-pager -o short-iso 2>/dev/null || sudo -n journalctl -u pandaspeak --since "2026-12-06 02:10:00" --until "2026-12-06 02:50:00" --no-pager -o short-iso) | grep -Ei "beacon|solo|reply" | head -200
+            echo "===== JOURNAL WINDOW 02:10-02:50 UTC: warnings/errors/tracebacks ====="
+            (journalctl -u pandaspeak --since "2026-12-06 02:10:00" --until "2026-12-06 02:50:00" --no-pager -o short-iso 2>/dev/null || sudo -n journalctl -u pandaspeak --since "2026-12-06 02:10:00" --until "2026-12-06 02:50:00" --no-pager -o short-iso) | grep -Ei "warning|error|traceback|exception|critical" | head -100
+            echo "===== NGINX: all hits for meetings/12 ====="
+            (zgrep -h "meetings/12" /var/log/nginx/access.log* 2>/dev/null || sudo -n zgrep -h "meetings/12" /var/log/nginx/access.log* 2>/dev/null) | head -300
+            echo "===== NGINX: all beacon hits ever ====="
+            (zgrep -h "beacon" /var/log/nginx/access.log* 2>/dev/null || sudo -n zgrep -h "beacon" /var/log/nginx/access.log* 2>/dev/null) | tail -100
+            echo "===== NGINX: all reply hits on Dec 6 ====="
+            (zgrep -h "reply" /var/log/nginx/access.log* 2>/dev/null || sudo -n zgrep -h "reply" /var/log/nginx/access.log* 2>/dev/null) | grep "06/Dec/2026" | head -100
+            echo "===== GUNICORN ACCESS (journal) meetings/12 lines 02:10-02:50 ====="
+            (journalctl -u pandaspeak --since "2026-12-06 02:10:00" --until "2026-12-06 02:50:00" --no-pager -o short-iso 2>/dev/null || sudo -n journalctl -u pandaspeak --since "2026-12-06 02:10:00" --until "2026-12-06 02:50:00" --no-pager -o short-iso) | grep -E "meetings/12" | head -300
+            echo "===== DONE ====="
