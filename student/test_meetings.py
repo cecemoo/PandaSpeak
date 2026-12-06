@@ -1272,7 +1272,7 @@ class SoloReplyTests(TestCase):
         self.assertContains(response, 'id="mt-sparkle-prompts"')
         self.assertContains(response, 'sparklePrompts')
         self.assertContains(response, 'sparkleUsed[idx] = true')
-        self.assertContains(response, "beacon('sparkle_prompt')")
+        self.assertContains(response, "beacon('sparkle_prompt:' + idx)")
         # The rolling memory now holds ~6 turns (12 entries),
         # matching meeting_reply.MAX_HISTORY_ITEMS.
         self.assertContains(response, 'replyHistory.slice(-12)')
@@ -1544,3 +1544,215 @@ class RoomBeaconTests(TestCase):
         self.assertEqual(response.status_code, 404)
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 405)
+
+
+class RepeatQuestionTests(TestCase):
+    """The repeat-questions fix (Cece, 2026-12-06, meeting #15:
+    "Panda teacher repeat questions"). The production trail showed
+    the panda re-asking turn 10's question in near-identical
+    wording at turn 11 and turn 6's question word for word at
+    turn 15 — the only memory was the client's ~6-turn window and
+    the prompt's no-repeat rule was unenforced. The conversation
+    state now also lives server-side (the user's session): the
+    history, every question asked, and the sparkle prompts used;
+    the asked list rides into the prompt, and a similarity guard
+    regenerates a repeating reply once."""
+
+    Q_WALK = '你通常會散步多久？'
+    REPLY_1 = '在公園散步很舒服。你通常會散步多久？'
+    REPLY_FRESH = '三十分鐘剛剛好。你散步的時候喜歡聽音樂嗎？'
+
+    def setUp(self):
+        cache.clear()
+        patcher = mock.patch(
+            'student.meeting_audio.ensure_audio', return_value='ready')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        gap = mock.patch('student.meeting_reply.MIN_GAP_SECONDS', 0)
+        gap.start()
+        self.addCleanup(gap.stop)
+        self.manager = _user('repeat-mgr@example.com', staff=True,
+                             subscribed=False)
+        self.student = _user('repeat-student@example.com')
+        self.meeting = _meeting(self.manager, starts_at=timezone.now())
+        MeetingOptIn.objects.create(meeting=self.meeting,
+                                    user=self.student)
+        self.url = reverse('meeting_solo_reply', args=[self.meeting.pk])
+        self.tmp = tempfile.mkdtemp()
+        self._override = override_settings(MEDIA_ROOT=self.tmp)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.client.force_login(self.student)
+
+    def _openai_returning(self, *payloads):
+        """Patch the reply module's requests.post to answer with
+        the given {'zh','en'} payloads in order (the last one
+        repeats if the code asks more often than expected)."""
+        responses = []
+        for payload in payloads:
+            response = mock.Mock()
+            response.json.return_value = {
+                'output_text': json.dumps(payload)}
+            response.raise_for_status.return_value = None
+            responses.append(response)
+        return mock.patch(
+            'student.meeting_reply.requests.post',
+            side_effect=responses)
+
+    def _fake_tts(self):
+        def fake_say(text, lang, path):
+            with open(path, 'wb') as fh:
+                fh.write(b'ID3-fake-reply-mp3')
+        return mock.patch(
+            'student.meeting_audio.synthesize_speech',
+            side_effect=fake_say)
+
+    def _post(self, body):
+        return self.client.post(
+            self.url, data=json.dumps(body),
+            content_type='application/json')
+
+    def test_question_extraction_and_similarity_use_real_lines(self):
+        # Meeting #15's actual lines: the verbatim re-ask and the
+        # near-verbatim one must be caught; fresh questions that
+        # merely share the conversation's scaffolding must not be.
+        from . import meeting_reply
+        self.assertEqual(
+            meeting_reply.extract_questions(self.REPLY_1),
+            [self.Q_WALK])
+        self.assertEqual(
+            meeting_reply.repeated_question(
+                '你最喜歡貝多芬的哪一首曲子呢？',
+                ['你最喜歡他的哪一首曲子？']),
+            '你最喜歡他的哪一首曲子？')
+        self.assertEqual(
+            meeting_reply.repeated_question(
+                '很好。你通常會散步多久？', [self.Q_WALK]),
+            self.Q_WALK)
+        self.assertIsNone(
+            meeting_reply.repeated_question(
+                '很好。你通常在哪裡散步？', [self.Q_WALK]))
+        self.assertIsNone(
+            meeting_reply.repeated_question(
+                '你今天做了什麼事情呢？', ['你今天過得怎麼樣？']))
+
+    def test_server_state_survives_a_client_that_forgot(self):
+        # Turn 1 with a normal client history; turn 2 from a
+        # "reloaded" page whose client history is empty. The
+        # model must still see turn 1 (the server copy is the
+        # authority) and the system prompt must carry the
+        # already-asked list with turn 1's question.
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with self._openai_returning(
+                    {'zh': self.REPLY_1, 'en': 'one'},
+                    {'zh': self.REPLY_FRESH, 'en': 'two'}) as post_mock, \
+                    self._fake_tts():
+                first = self._post({'text': '我喜歡去公園散步',
+                                    'history': []})
+                second = self._post({'text': '三十分鐘左右',
+                                     'history': []})
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        payload = post_mock.call_args_list[1].kwargs['json']
+        contents = [m.get('content') for m in payload['input']]
+        self.assertIn('我喜歡去公園散步', contents)
+        self.assertIn(self.REPLY_1, contents)
+        self.assertEqual(contents[-1], '三十分鐘左右')
+        system = payload['input'][0]['content']
+        self.assertIn('ALREADY ASKED', system)
+        self.assertIn(self.Q_WALK, system)
+
+    def test_a_repeat_question_is_regenerated_once(self):
+        # Turn 2's first draft re-asks turn 1's question in
+        # different words; the guard must regenerate and the
+        # student hears the fresh reply instead.
+        repeat_draft = '三十分鐘很剛好。你通常散步會走多久呢？'
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with self._openai_returning(
+                    {'zh': self.REPLY_1, 'en': 'one'},
+                    {'zh': repeat_draft, 'en': 'draft'},
+                    {'zh': self.REPLY_FRESH, 'en': 'two'}) as post_mock, \
+                    self._fake_tts():
+                self._post({'text': '我喜歡去公園散步', 'history': []})
+                second = self._post({'text': '三十分鐘左右',
+                                     'history': []})
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json()['zh'], self.REPLY_FRESH)
+        self.assertEqual(post_mock.call_count, 3)
+        # The regeneration was told exactly which question repeated.
+        regen = post_mock.call_args_list[2].kwargs['json']
+        instructions = [m.get('content', '') for m in regen['input']
+                        if m.get('role') == 'system']
+        self.assertTrue(
+            any(self.Q_WALK in text for text in instructions),
+            instructions)
+
+    def test_an_unparseable_reply_is_retried_once(self):
+        # Meeting #15 also lost two turns to replies the parser
+        # could not read (503s; the student's words never entered
+        # the history). One clean-JSON retry rescues the turn.
+        garbage = mock.Mock()
+        garbage.json.return_value = {'output_text': 'no json here'}
+        garbage.raise_for_status.return_value = None
+        good = mock.Mock()
+        good.json.return_value = {'output_text': json.dumps(
+            {'zh': self.REPLY_1, 'en': 'one'})}
+        good.raise_for_status.return_value = None
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with mock.patch('student.meeting_reply.requests.post',
+                            side_effect=[garbage, good]) as post_mock, \
+                    self._fake_tts():
+                response = self._post({'text': '你好', 'history': []})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['zh'], self.REPLY_1)
+        self.assertEqual(post_mock.call_count, 2)
+
+    def test_room_page_seeds_the_server_conversation_state(self):
+        # After one exchange, a fresh room page (the reload) is
+        # rendered with the conversation history and wires the
+        # seeding: the page's memory starts from the server copy,
+        # and sparkle beacons carry their index.
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with self._openai_returning(
+                    {'zh': self.REPLY_1, 'en': 'one'}), self._fake_tts():
+                self._post({'text': '我喜歡去公園散步', 'history': []})
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="mt-convo-history"')
+        self.assertContains(response, 'id="mt-sparkle-used"')
+        # json_script unicode-escapes its content; parse it back
+        # to check the seeded history itself.
+        import re
+        match = re.search(
+            r'id="mt-convo-history"[^>]*>(.*?)</script>',
+            response.content.decode('utf-8'), re.S)
+        self.assertIsNotNone(match)
+        seeded = json.loads(match.group(1))
+        self.assertEqual(seeded, [
+            {'role': 'user', 'content': '我喜歡去公園散步'},
+            {'role': 'assistant', 'content': self.REPLY_1}])
+        self.assertContains(response, 'serverConvoHistory')
+        self.assertContains(
+            response, 'var replyHistory = serverConvoHistory.slice(-12);')
+        self.assertContains(response, "beacon('sparkle_prompt:' + idx)")
+
+    def test_sparkle_no_repeat_is_server_side(self):
+        # A sparkle beacon records the played index in the
+        # conversation state; the next room render seeds the page
+        # with it, so a reload cannot deal the same prompt again.
+        beacon_url = reverse(
+            'meeting_room_beacon', args=[self.meeting.pk])
+        with self.assertLogs('student.meeting_views', level='WARNING'):
+            response = self.client.post(
+                beacon_url, {'event': 'sparkle_prompt:2'})
+        self.assertEqual(response.status_code, 204)
+        from . import meeting_reply
+        state = meeting_reply.load_convo_state(
+            self.client.session, self.meeting)
+        self.assertEqual(state['sparkle'], [2])
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertContains(response, 'id="mt-sparkle-used"')
+        self.assertContains(response, '[2]')

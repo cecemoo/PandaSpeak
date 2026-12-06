@@ -205,6 +205,12 @@ def meeting_room(request, pk):
         kind: reverse('meeting_audio_file', args=[meeting.pk, kind])
         for kind in meeting_audio.all_kinds(meeting)
     }
+    # The solo conversation's server-side state (meeting_reply):
+    # the room page seeds its rolling history and its sparkle
+    # used-set from it, so a page reload mid-meeting continues the
+    # same conversation instead of starting over.
+    convo_state = meeting_reply.load_convo_state(request.session,
+                                                 meeting)
     return render(request, 'student/meeting_room.html', {
         'meeting': meeting,
         'state': state,
@@ -220,6 +226,8 @@ def meeting_room(request, pk):
         'audio_urls': audio_urls,
         'solo_prompts': meeting_audio.solo_payload(meeting),
         'sparkle_prompts': meeting_audio.sparkle_payload(meeting),
+        'convo_history': convo_state['history'],
+        'sparkle_used': convo_state['sparkle'],
         'audio_status_url': reverse('meeting_audio_status',
                                     args=[meeting.pk]),
         'reply_url': reverse('meeting_solo_reply', args=[meeting.pk]),
@@ -265,8 +273,12 @@ def meeting_solo_reply(request, pk):
     Same gating as the room and the audio views — signed in,
     meeting-eligible, opted in — plus the meeting must be live, and
     the per-meeting exchange cap / gap in meeting_reply apply.
-    Audio, transcripts and replies are never stored; only the
-    reply's mp3 lands in the meeting's audio cache."""
+    The audio itself is never stored; only the reply's mp3 lands
+    in the meeting's audio cache. The conversation's TEXT (the
+    history, the questions asked, the sparkle prompts used) is
+    kept in the user's own session — meeting_reply's conversation
+    state — so the panda remembers the whole meeting, reloads
+    included, and never asks the same question twice."""
     meeting = _require_room_member(request, pk)
     if meeting.state(timezone.now()) != 'open':
         return JsonResponse(
@@ -296,9 +308,11 @@ def meeting_solo_reply(request, pk):
         return JsonResponse(
             {'error': 'Panda Teacher did not hear anything to answer.'},
             status=400)
+    state = meeting_reply.load_convo_state(request.session, meeting)
+    history = meeting_reply.merge_history(state, body.get('history'))
     try:
         result = meeting_reply.make_reply(
-            meeting, request.user, text, body.get('history'))
+            meeting, request.user, text, history, asked=state['asked'])
     except (requests.RequestException, RuntimeError, ValueError):
         logger.warning(
             'Meeting %s reply failed for user %s',
@@ -306,6 +320,8 @@ def meeting_solo_reply(request, pk):
         return JsonResponse(
             {'error': 'Panda Teacher could not answer just now — '
                       'please try again in a moment.'}, status=503)
+    meeting_reply.record_turn(state, text, result['zh'])
+    meeting_reply.save_convo_state(request.session, meeting, state)
     meeting_reply.record_exchange(meeting, request.user)
     return JsonResponse(result)
 
@@ -332,10 +348,13 @@ def _solo_reply_from_audio(request, meeting, upload):
             history = json.loads(raw_history)
         except json.JSONDecodeError:
             history = None
+    state = meeting_reply.load_convo_state(request.session, meeting)
+    history = meeting_reply.merge_history(state, history)
     try:
         result = meeting_reply.make_reply_from_audio(
             meeting, request.user, upload.read(),
-            'utterance.{}'.format(extension), history)
+            'utterance.{}'.format(extension), history,
+            asked=state['asked'])
     except (requests.RequestException, RuntimeError, ValueError):
         logger.warning(
             'Meeting %s spoken reply failed for user %s',
@@ -345,6 +364,9 @@ def _solo_reply_from_audio(request, meeting, upload):
                       'please try again in a moment.'}, status=503)
     if result is None:
         return HttpResponse(status=204)
+    meeting_reply.record_turn(state, result.get('student_text'),
+                              result['zh'])
+    meeting_reply.save_convo_state(request.session, meeting, state)
     meeting_reply.record_exchange(meeting, request.user)
     return JsonResponse(result)
 
@@ -380,6 +402,17 @@ def meeting_room_beacon(request, pk):
         logger.warning(
             'meeting room beacon meeting=%s user=%s event=%s',
             meeting.pk, request.user.pk, event)
+        if event.startswith('sparkle_prompt:'):
+            # A sparkle prompt played: remember it in the
+            # conversation state, so the no-repeat guarantee for
+            # sparkle prompts is server-side too and a page reload
+            # cannot deal the same prompt again (Cece, 2026-12-06).
+            state = meeting_reply.load_convo_state(request.session,
+                                                   meeting)
+            meeting_reply.record_sparkle(
+                state, event.split(':', 1)[1])
+            meeting_reply.save_convo_state(request.session, meeting,
+                                           state)
     return HttpResponse(status=204)
 
 

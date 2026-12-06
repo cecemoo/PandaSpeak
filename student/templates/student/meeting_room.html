@@ -125,6 +125,8 @@
       {{ audio_urls|json_script:"mt-audio-urls" }}
       {{ solo_prompts|json_script:"mt-solo-prompts" }}
       {{ sparkle_prompts|json_script:"mt-sparkle-prompts" }}
+      {{ convo_history|json_script:"mt-convo-history" }}
+      {{ sparkle_used|json_script:"mt-sparkle-used" }}
       <script src="https://meet.jit.si/external_api.js"></script>
       <script>
       (function(){
@@ -133,6 +135,15 @@
         var audioUrls = JSON.parse(document.getElementById('mt-audio-urls').textContent);
         var soloPrompts = JSON.parse(document.getElementById('mt-solo-prompts').textContent);
         var sparklePrompts = JSON.parse(document.getElementById('mt-sparkle-prompts').textContent);
+        // The solo conversation's SERVER-side state (meeting_reply
+        // keeps it in the user's session): the history so far and
+        // the sparkle prompts already played. A page reload seeds
+        // from these instead of starting the conversation over —
+        // and the reply endpoint treats its own copy as the
+        // authority, so the memory survives even when this page's
+        // copy is lost (Cece, 2026-12-06: repeated questions).
+        var serverConvoHistory = JSON.parse(document.getElementById('mt-convo-history').textContent);
+        var serverSparkleUsed = JSON.parse(document.getElementById('mt-sparkle-used').textContent);
         var audioState = '{{ audio_state }}';
         var endsAt = {{ ends_at_epoch }} * 1000;
         var api = null, muted = true, ended = false;
@@ -344,6 +355,14 @@
         var sparkleUsed = {};
         var sparkleOrder = [];
         var sparkleNextAt = 0;
+        // Seed from the server-side conversation state: sparkle
+        // prompts played before a reload stay played, and a
+        // conversation that already started stays started (the
+        // companion rotation stays retired). The sparkle clock
+        // itself is armed further down, where the conversation
+        // timings it reads are initialized.
+        serverSparkleUsed.forEach(function(i){ sparkleUsed[i] = true; });
+        if (serverConvoHistory.length) convoStarted = true;
         function sparkleSilenceMs(){
           return convoTiming.sparkleMs || 45000;
         }
@@ -394,7 +413,10 @@
           sparkleUsed[idx] = true;
           lastActivityAt = now;
           armSparkle(now);
-          beacon('sparkle_prompt');
+          // The index rides along: the server records it in the
+          // conversation state, so the no-repeat guarantee holds
+          // across page reloads too, not just in this page.
+          beacon('sparkle_prompt:' + idx);
           pandaSolo(sparklePrompts[idx]);
         }
 
@@ -533,7 +555,19 @@
         var inConference = false;
         var replyBusy = false;
         var replyAudio = null;
-        var replyHistory = [];
+        // Seeded from the server-side conversation state (above):
+        // after a reload the rolling memory continues where the
+        // conversation left off instead of resetting to empty.
+        var replyHistory = serverConvoHistory.slice(-12);
+        if (serverConvoHistory.length) {
+          // A conversation is already under way (this page is a
+          // reload): the sparkle clock resumes from now. Armed
+          // here, not in the sparkle section above, because the
+          // delay it computes reads convoTiming, which is only
+          // initialized at this point in the script.
+          lastActivityAt = Date.now();
+          armSparkle(lastActivityAt);
+        }
         var lastReplyAt = 0;
         var convoEpoch = 0;
         var gapTimer = null;

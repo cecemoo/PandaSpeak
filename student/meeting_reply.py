@@ -26,12 +26,14 @@ design (separate getUserMedia + MediaRecorder in the page, server
 transcription here) shares the mic the way WebRTC expects, and
 every failure is logged server-side so the next one is diagnosable.
 
-Nothing is persisted: the audio, the transcript and the reply live
-only in the request, plus the reply's mp3 in the meeting's existing
-audio cache directory (kind 'reply-<hex>'), served by the gated
-audio-file view like every other clip. Per-user, per-meeting
-exchange limits (a cap and a minimum gap) are enforced through the
-cache so a stuck client cannot loop the endpoint.
+The audio is never persisted; the transcript and the reply live
+in the request, the reply's mp3 in the meeting's existing audio
+cache directory (kind 'reply-<hex>'), served by the gated
+audio-file view like every other clip — and, since the
+repeat-questions fix below, in the user's own session as the
+conversation state. Per-user, per-meeting exchange limits (a cap
+and a minimum gap) are enforced through the cache so a stuck
+client cannot loop the endpoint.
 
 Polish (Cece, 2026-12-06, after the first fully working live
 conversation): the reply is now a CONVERSATION, not a one-shot.
@@ -46,7 +48,34 @@ transcription call now also receives a context hint — the meeting
 topic plus a sample of the student's level vocabulary — phrased as
 plain context, never as an instruction (see transcribe_audio for
 why that distinction matters).
+
+Repeat-questions fix (Cece, 2026-12-06, the 2:10 PM test meeting
+#15): "Panda teacher repeat questions." The production trail for
+that meeting (16 successful replies, recovered verbatim by
+transcribing the cached reply clips) shows two repeats: at turn
+11 the panda re-asked turn 10's question in near-identical
+wording (「你最喜歡他的哪一首曲子？」 -> 「你最喜歡貝多芬的哪一首
+曲子呢？」), and at turn 15 it re-asked turn 6's question word for
+word (「你通常會散步多久？」 — which the student then answered a
+second time). Two mechanisms: (1) the only memory was the client's
+rolling history, capped at the last ~6 turns — turn 6's question
+had fallen out of the window by turn 15, and a page reload would
+have wiped the whole history; (2) the prompt's "never re-ask"
+rule was unenforced — inside the window the model re-asked
+anyway. So the conversation state now ALSO lives server-side, in
+the user's (database-backed) session, keyed per meeting: the full
+history (up to 24 entries), every follow-up question the panda
+has asked, and the sparkle prompts already used. The view merges
+it with the client history (the server copy wins; the client's
+seeds a fresh server state), the asked-questions list rides into
+the system prompt as an explicit never-ask-again list, and a
+similarity guard regenerates a reply ONCE when its question is a
+near-duplicate of an asked one. The same trail showed two turns
+dying in _extract_reply (unparseable model output -> a 503, and
+the student's words never entered the history at all), so a
+malformed reply now earns one clean-JSON retry before failing.
 """
+import difflib
 import json
 import logging
 import os
@@ -72,6 +101,13 @@ MAX_TEXT_CHARS = 500
 # on what was actually said earlier in the session).
 MAX_HISTORY_ITEMS = 12
 MAX_HISTORY_CHARS = 500
+# The SERVER-side copy of the conversation (see the conversation
+# state section below) keeps more than the prompt window — up to
+# 12 turns — plus every question asked, so a question that fell
+# out of the prompt window is still on the never-ask-again list.
+MAX_STORED_HISTORY_ITEMS = 24
+MAX_ASKED_QUESTIONS = 40
+MAX_SPARKLE_USED = 12
 _LIMIT_TTL_SECONDS = 60 * 60 * 3
 
 _SYSTEM_PROMPT = """You are Panda Teacher (熊貓老師), the warm panda host of a PandaSpeak live voice chat room for adult learners of Chinese. Right now exactly one student is in the room with you, talking to you by voice; their messages are transcripts of their speech, and the earlier messages in this conversation are the earlier turns of THIS SAME chat — the student can hear you and remembers everything said so far.
@@ -122,14 +158,202 @@ def record_exchange(meeting, user):
 
 
 # ---------------------------------------------------------------------------
+# Conversation state (server-side, in the user's session)
+#
+# The repeat-questions fix (see the module docstring): the client's
+# rolling history is only a window, and it dies with the page. The
+# authoritative copy of a solo conversation lives in the signed-in
+# user's session — database-backed, so it survives page reloads and
+# gunicorn worker hops (production runs 3 workers; the per-process
+# cache above could never hold this reliably) — keyed per meeting:
+#   history: the conversation so far (up to MAX_STORED_HISTORY_ITEMS)
+#   asked:   every follow-up question Panda Teacher has asked
+#   sparkle: indices of the sparkle prompts already played
+# The session belongs to the user, so the key is per (meeting,
+# user) by construction.
+# ---------------------------------------------------------------------------
+
+def _convo_key(meeting):
+    return 'meeting_convo:{}'.format(meeting.pk)
+
+
+def _sanitize_asked(raw):
+    safe = []
+    if isinstance(raw, list):
+        for item in raw:
+            question = _traditional(str(item).strip())
+            if question and question not in safe:
+                safe.append(question[:MAX_HISTORY_CHARS])
+    return safe[-MAX_ASKED_QUESTIONS:]
+
+
+def _sanitize_sparkle(raw):
+    safe = []
+    if isinstance(raw, list):
+        for item in raw:
+            try:
+                index = int(item)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index and index not in safe:
+                safe.append(index)
+    return safe[:MAX_SPARKLE_USED]
+
+
+def load_convo_state(session, meeting):
+    """The stored conversation state for (this user, this meeting),
+    sanitized; empty lists when nothing is stored yet."""
+    raw = {}
+    if session is not None:
+        try:
+            raw = session.get(_convo_key(meeting)) or {}
+        except Exception:
+            raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    return {
+        'history': sanitize_history(
+            raw.get('history'), limit=MAX_STORED_HISTORY_ITEMS),
+        'asked': _sanitize_asked(raw.get('asked')),
+        'sparkle': _sanitize_sparkle(raw.get('sparkle')),
+    }
+
+
+def save_convo_state(session, meeting, state):
+    if session is None:
+        return
+    session[_convo_key(meeting)] = {
+        'history': state.get('history', [])[-MAX_STORED_HISTORY_ITEMS:],
+        'asked': state.get('asked', [])[-MAX_ASKED_QUESTIONS:],
+        'sparkle': state.get('sparkle', [])[:MAX_SPARKLE_USED],
+    }
+    session.modified = True
+
+
+def merge_history(state, client_history):
+    """The history the reply is generated from: the server copy
+    wins (it is the one that survives reloads and holds the older
+    turns); the client's rolling window only seeds a server state
+    that is still empty (a fresh session, or the first exchange
+    after this fix deployed)."""
+    server = (state or {}).get('history') or []
+    if server:
+        return list(server)
+    return sanitize_history(
+        client_history, limit=MAX_STORED_HISTORY_ITEMS)
+
+
+def record_turn(state, user_text, reply_zh):
+    """Append one completed exchange to the state: the student's
+    words, the panda's reply, and every question the reply asked —
+    the never-ask-again list grows by what was actually asked."""
+    history = state.setdefault('history', [])
+    user_text = _traditional(str(user_text or '').strip())
+    reply_zh = _traditional(str(reply_zh or '').strip())
+    if user_text:
+        history.append({'role': 'user',
+                        'content': user_text[:MAX_HISTORY_CHARS]})
+    if reply_zh:
+        history.append({'role': 'assistant',
+                        'content': reply_zh[:MAX_HISTORY_CHARS]})
+    state['history'] = history[-MAX_STORED_HISTORY_ITEMS:]
+    asked = state.setdefault('asked', [])
+    for question in extract_questions(reply_zh):
+        if question not in asked:
+            asked.append(question)
+    state['asked'] = asked[-MAX_ASKED_QUESTIONS:]
+    return state
+
+
+def record_sparkle(state, index):
+    """Mark one sparkle prompt as played for (this user, this
+    meeting) — server-side, so a page reload cannot deal it again."""
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        return state
+    used = state.setdefault('sparkle', [])
+    if 0 <= index and index not in used:
+        used.append(index)
+    state['sparkle'] = used[:MAX_SPARKLE_USED]
+    return state
+
+
+# ---------------------------------------------------------------------------
+# The questions Panda Teacher asks — extraction and repeat detection
+# ---------------------------------------------------------------------------
+
+_SENTENCE_RE = re.compile(r'[^。！？!?；;…\n]+[。！？!?；;…]?')
+
+# A new follow-up counts as a repeat of an asked one at or above
+# this similarity. Calibrated on meeting #15's real lines: the
+# verbatim re-ask scores 1.0, the near-verbatim one ~0.80, and a
+# reworded one (「你通常散步會走多久？」 for 「你通常會散步多久？」)
+# ~0.82 — while fresh questions that merely share the
+# conversation's scaffolding (「你通常會散步多久？」 vs
+# 「你通常在哪裡散步？」) score ~0.63 and stay allowed. The
+# threshold leans toward catching repeats: a false positive costs
+# one regeneration and a different follow-up, a false negative is
+# the defect itself.
+REPEAT_SIMILARITY_THRESHOLD = 0.65
+
+
+def extract_questions(zh):
+    """The questions inside one panda reply: the sentences that
+    end with a question mark. (The prompt has the panda end each
+    reply with ONE follow-up question; anything it asks, wherever
+    it sits in the reply, is what must never be asked again.)"""
+    questions = []
+    for match in _SENTENCE_RE.finditer(zh or ''):
+        sentence = match.group(0).strip()
+        if sentence.endswith(('？', '?')) and len(sentence) >= 3:
+            questions.append(_traditional(sentence))
+    return questions
+
+
+def _normalize_question(text):
+    return re.sub(r'[\s。．.!！?？,，、；;：:…·~～\-—_「」『』（）()\[\]"\'’‘“”]+',
+                  '', (text or '')).lower()
+
+
+def question_similarity(a, b):
+    """0..1 similarity between two questions, wording-insensitive:
+    identical after punctuation is stripped scores 1.0, one
+    containing the other 0.9, otherwise a character-sequence
+    ratio."""
+    na, nb = _normalize_question(a), _normalize_question(b)
+    if not na or not nb:
+        return 0.0
+    if na == nb:
+        return 1.0
+    if na in nb or nb in na:
+        return 0.9
+    return difflib.SequenceMatcher(None, na, nb).ratio()
+
+
+def repeated_question(zh, asked):
+    """The already-asked question that the reply ``zh`` repeats,
+    or None. Every question in the new reply is compared against
+    the whole asked list."""
+    if not asked:
+        return None
+    for question in extract_questions(zh):
+        for old in asked:
+            if question_similarity(question, old) \
+                    >= REPEAT_SIMILARITY_THRESHOLD:
+                return old
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Reply generation (the site's OpenAI integration, one round trip)
 # ---------------------------------------------------------------------------
 
-def sanitize_history(raw):
+def sanitize_history(raw, limit=MAX_HISTORY_ITEMS):
     """The client's rolling history -> safe Responses-API messages."""
     safe = []
     if isinstance(raw, list):
-        for item in raw[-MAX_HISTORY_ITEMS:]:
+        for item in raw[-limit:]:
             if not isinstance(item, dict):
                 continue
             role = item.get('role')
@@ -141,7 +365,14 @@ def sanitize_history(raw):
     return safe
 
 
-def _system_prompt(meeting, user):
+_ASKED_BLOCK = """
+
+QUESTIONS YOU HAVE ALREADY ASKED THIS STUDENT in this conversation — never ask any of them again, in any wording, and never ask for the same information twice (if the student already told you how long their walk is, do not ask how long they walk again):
+{asked}
+If the follow-up you were about to ask repeats one of these, pick a NEW angle instead: a different detail of what the student just said, or a fresh small topic."""
+
+
+def _system_prompt(meeting, user, asked=None):
     level = _student_level(user)
     # The name the room shows for this user (their Study Buddy
     # nickname when they use one): the panda addresses the student
@@ -150,10 +381,14 @@ def _system_prompt(meeting, user):
         name = meeting_helpers.participant_identity(user)['name']
     except Exception:
         name = ''
-    return _SYSTEM_PROMPT.format(
+    prompt = _SYSTEM_PROMPT.format(
         level=level, guidance=LEVEL_GUIDANCE[level],
         name=name or '同學',
         topic=meeting_helpers.spoken_topic(meeting.topic))
+    if asked:
+        prompt += _ASKED_BLOCK.format(asked='\n'.join(
+            '- 「{}」'.format(question) for question in asked))
+    return prompt
 
 
 def _extract_reply(text):
@@ -176,17 +411,24 @@ def _extract_reply(text):
     return zh, en, fix[:300]
 
 
-def generate_reply_text(meeting, user, text, history):
+def _reply_round_trip(meeting, user, text, history, asked,
+                      extra_instruction=''):
     """One OpenAI round trip -> (zh, en, fix). Raises RuntimeError /
-    requests.RequestException when the service cannot answer."""
+    ValueError / requests.RequestException when the service cannot
+    answer or its answer cannot be parsed."""
     model = (os.getenv('OPENAI_MEETING_REPLY_MODEL')
              or os.getenv('OPENAI_AI_CONVERSATION_MODEL', 'gpt-5.6-luna'))
     messages = sanitize_history(history)
     messages.append({'role': 'user', 'content': text})
+    input_items = [{'role': 'system',
+                    'content': _system_prompt(meeting, user, asked)}]
+    input_items += messages
+    if extra_instruction:
+        input_items.append({'role': 'system',
+                            'content': extra_instruction})
     payload = {
         'model': model,
-        'input': [{'role': 'system',
-                   'content': _system_prompt(meeting, user)}] + messages,
+        'input': input_items,
         'max_output_tokens': 450,
     }
     response = requests.post(
@@ -210,7 +452,65 @@ def generate_reply_text(meeting, user, text, history):
     return _extract_reply(text_out)
 
 
-def make_reply(meeting, user, text, history):
+_JSON_RETRY_INSTRUCTION = (
+    'IMPORTANT: your previous answer could not be read. Reply with '
+    'ONLY the JSON object {"zh": "...", "en": "...", "fix": "..."} '
+    '— no other text, no markdown, no code fences.')
+
+_REPEAT_RETRY_INSTRUCTION = (
+    'IMPORTANT: your previous draft asked 「{question}」 — a question '
+    'you already asked this student earlier in this conversation '
+    '(see the already-asked list). Write your reply again: still '
+    'answer what the student just said, but end with a DIFFERENT, '
+    'new follow-up question about a detail they have not been '
+    'asked about yet.')
+
+
+def generate_reply_text(meeting, user, text, history, asked=None):
+    """The reply for one student turn -> (zh, en, fix).
+
+    Two single retries guard the conversation's continuity:
+    an unparseable model answer is re-asked once with a
+    JSON-only instruction (meeting #15 lost two whole turns to
+    503s this way — the student's words never even entered the
+    history), and a reply whose follow-up question repeats an
+    already-asked one is regenerated once with the repeat named
+    (the similarity guard above — the prompt instruction alone
+    did not stop the repeats). A retry that fails or still
+    repeats leaves the original answer in place."""
+    asked = asked or []
+    try:
+        zh, en, fix = _reply_round_trip(meeting, user, text, history,
+                                        asked)
+    except (ValueError, RuntimeError):
+        # ValueError: the answer was not the JSON object (the
+        # meeting-#15 failure). RuntimeError: it parsed but held
+        # no reply. Either way, one clean-JSON retry before the
+        # turn is given up as a 503.
+        zh, en, fix = _reply_round_trip(
+            meeting, user, text, history, asked,
+            extra_instruction=_JSON_RETRY_INSTRUCTION)
+    repeat = repeated_question(zh, asked)
+    if repeat:
+        logger.warning(
+            'Meeting %s reply repeated an earlier question; '
+            'regenerating once', meeting.pk)
+        try:
+            zh2, en2, fix2 = _reply_round_trip(
+                meeting, user, text, history, asked,
+                extra_instruction=_REPEAT_RETRY_INSTRUCTION.format(
+                    question=repeat))
+        except (requests.RequestException, RuntimeError, ValueError):
+            logger.warning(
+                'Meeting %s repeat regeneration failed; keeping '
+                'the original reply', meeting.pk, exc_info=True)
+        else:
+            if not repeated_question(zh2, asked):
+                zh, en, fix = zh2, en2, fix2
+    return zh, en, fix
+
+
+def make_reply(meeting, user, text, history, asked=None):
     """The full exchange: reply text + Panda Teacher's voice clip.
 
     Returns {'zh', 'en', 'fix', 'audio_url'}. 'fix' is the optional
@@ -218,7 +518,8 @@ def make_reply(meeting, user, text, history):
     voice is best-effort — if TTS fails the text still goes back
     (audio_url '') and the bubble shows it silently; the room never
     errors over a voice failure."""
-    zh, en, fix = generate_reply_text(meeting, user, text, history)
+    zh, en, fix = generate_reply_text(meeting, user, text, history,
+                                      asked=asked)
     audio_url = ''
     kind = 'reply-{}'.format(uuid.uuid4().hex[:16])
     try:
@@ -417,7 +718,8 @@ def transcribe_audio(audio_bytes, filename, hint=''):
         'Transcription failed with every model') from last_error
 
 
-def make_reply_from_audio(meeting, user, audio_bytes, filename, history):
+def make_reply_from_audio(meeting, user, audio_bytes, filename, history,
+                          asked=None):
     """The full spoken exchange: transcribe the student's clip,
     then answer it. Returns the make_reply() dict plus
     'student_text' — or None when the clip held no words worth
@@ -430,6 +732,7 @@ def make_reply_from_audio(meeting, user, audio_bytes, filename, history):
             'Meeting %s reply: silent clip from user %s '
             '(transcript held no student words)', meeting.pk, user.pk)
         return None
-    result = make_reply(meeting, user, text[:MAX_TEXT_CHARS], history)
+    result = make_reply(meeting, user, text[:MAX_TEXT_CHARS], history,
+                        asked=asked)
     result['student_text'] = text[:MAX_TEXT_CHARS]
     return result
