@@ -1,9 +1,12 @@
 """Content tests for the public Home, About Us, and FAQ pages.
 
-The pages must describe the current feature set (Panda Teacher,
-Treasure Hunt Adventure, Study Buddy, Famous Spots & Food Map, and
-the other recent dashboard features) — added 2026-12-04 when the
-pages were updated for the recently added functionalities.
+The Home and FAQ pages describe the current feature set (Panda
+Teacher, Treasure Hunt Adventure, Study Buddy, Famous Spots & Food
+Map, and the other recent dashboard features). The About Us page is
+the deliberate exception: since 2026-12-07 it uses a leading,
+curiosity-first tone that teases what PandaSpeak offers without
+describing or itemising the features, keeping only a one-line
+Refer & Earn mention.
 """
 from django.test import TestCase
 from django.urls import reverse
@@ -25,20 +28,29 @@ class PublicPageContentTests(TestCase):
                      '60-Second Chinese Challenge'):
             self.assertIn(name, html)
 
-    def test_about_describes_new_features(self):
+    def test_about_teases_without_describing_features(self):
+        # Cece's 2026-12-07 direction: the About page leads the reader
+        # with curiosity and must NOT describe or itemise the offerings.
         html = self._get('about')
         for name in ('Panda Teacher', 'Treasure Hunt Adventure',
                      'Famous Spots &amp; Food', 'Study Buddy',
                      'Word Drop', 'My Weekly Adventure',
                      "I've got this", '學中文很快樂'):
-            self.assertIn(name, html)
-
-    def test_about_describes_cash_referral_program(self):
-        html = self._get('about')
-        for text in ('Grow Together, Earn Together', 'Refer &amp; Earn',
-                     '$1 on', 'every', 'payment they make',
-                     'connect your own Stripe account', 'minimum payout $10'):
+            self.assertNotIn(name, html)
+        for text in ("What's Inside? Come and See",
+                     'better discovered than described'):
             self.assertIn(text, html)
+
+    def test_about_keeps_one_line_cash_referral_mention(self):
+        # The About page keeps a single short Refer & Earn line; the
+        # full program details live in the FAQ and Terms pages.
+        html = self._get('about')
+        for text in ('Refer &amp; Earn', '$1 on', 'every payment'):
+            self.assertIn(text, html)
+        for text in ('Grow Together, Earn Together',
+                     'connect your own Stripe account',
+                     'minimum payout $10'):
+            self.assertNotIn(text, html)
 
     def test_faq_describes_cash_referral_program(self):
         html = self._get('faq')
