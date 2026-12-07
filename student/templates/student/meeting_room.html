@@ -1,6 +1,7 @@
 {% extends "account/base.html" %}
 {% load static %}
 {% block title %}{{ meeting.topic }} | PandaSpeak Meeting{% endblock %}
+{% block ambient_scene %}{% endblock %}
 {% block content %}
 <main class="main">
   <div class="page-title dark-background{% if state != 'ended' and participants|length <= 4 %} mt-title-few{% endif %}">

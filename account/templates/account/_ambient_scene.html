@@ -1,0 +1,189 @@
+{# Site-wide ambient garden scene: drifting clouds, a swaying tree, grazing animals, a panda nibbling bamboo and a panda playing with balls, in the same pure CSS/SVG style as the meeting-room garden. Pure decoration: the wrapper never intercepts clicks and every animation is transform-only. Keep template comments in this file on ONE line each: the Django lexer does not span lines, so a multi-line comment leaks onto the page as visible text. #}
+<style>
+  .ps-amb{position:fixed;inset:0;z-index:800;pointer-events:none;overflow:hidden}
+  .ps-amb svg{display:block}
+  /* Clouds: the meeting-room cloud shape (a pill with two humps) drifting the full width of the sky, each on its own lane, speed and phase. */
+  .ps-amb-cloud{position:absolute;left:0;width:96px;height:29px;background:#fff;border-radius:999px;opacity:.72;box-shadow:inset 0 -8px 12px rgba(125,180,235,.45);animation:ps-amb-drift linear infinite}
+  .ps-amb-cloud::before{content:'';position:absolute;width:40px;height:40px;background:#fff;border-radius:50%;top:-18px;left:13px;box-shadow:inset 0 -7px 10px rgba(125,180,235,.45)}
+  .ps-amb-cloud::after{content:'';position:absolute;width:27px;height:27px;background:#fff;border-radius:50%;top:-11px;right:11px;box-shadow:inset 0 -5px 8px rgba(125,180,235,.45)}
+  .ps-amb-cloud-1{top:96px;width:104px;height:32px;animation-duration:115s;animation-delay:-18s}
+  .ps-amb-cloud-2{top:138px;width:78px;height:24px;animation-duration:145s;animation-delay:-64s;opacity:.6}
+  .ps-amb-cloud-3{top:116px;width:62px;height:19px;animation-duration:95s;animation-delay:-41s;opacity:.55}
+  @keyframes ps-amb-drift{from{transform:translateX(-260px)}to{transform:translateX(104vw)}}
+  /* The meadow: a low grass line along the very bottom with tufts and flowers on it. */
+  .ps-amb-ground{position:absolute;left:0;right:0;bottom:0;height:15px;background:linear-gradient(180deg,#81c784,#43a047)}
+  .ps-amb-tuft{position:absolute;width:30px;height:19px;background:linear-gradient(180deg,#66bb6a,#43a047);clip-path:polygon(0 100%,6% 38%,14% 100%,24% 22%,34% 100%,46% 8%,56% 100%,66% 26%,76% 100%,86% 40%,100% 100%);transform-origin:50% 100%;animation:ps-amb-tuftsway 4.6s ease-in-out infinite alternate}
+  .ps-amb-tuft-1{left:21%;bottom:9px}
+  .ps-amb-tuft-2{left:44%;bottom:8px;animation-duration:5.4s;animation-delay:-2s}
+  .ps-amb-tuft-3{right:27%;bottom:9px;animation-duration:4.9s;animation-delay:-3.4s}
+  .ps-amb-tuft-4{right:6%;bottom:8px;animation-duration:5.8s;animation-delay:-1.2s}
+  @keyframes ps-amb-tuftsway{from{transform:rotate(-3.5deg)}to{transform:rotate(3.5deg)}}
+  .ps-amb-flower{position:absolute;width:10px;height:10px;border-radius:50%;background:#f9a8d4;border:2px solid #ec4899;transform-origin:50% 100%;animation:ps-amb-tuftsway 5.2s ease-in-out infinite alternate}
+  .ps-amb-flower-1{left:31%;bottom:11px}
+  .ps-amb-flower-2{right:38%;bottom:10px;animation-delay:-2.6s;background:#fde68a;border-color:#f59e0b}
+  /* Tree: the whole tree rocks gently from its base and the canopy sways a little further on its own pivot. */
+  .ps-amb-tree{position:absolute;left:6px;bottom:5px;width:56px;height:auto;transform-origin:50% 100%;animation:ps-amb-treesway 5.2s ease-in-out infinite alternate}
+  .ps-amb-tree-canopy{transform-box:fill-box;transform-origin:50% 88%;animation:ps-amb-canopy 4.4s ease-in-out infinite alternate}
+  @keyframes ps-amb-treesway{from{transform:rotate(-3.2deg)}to{transform:rotate(3.2deg)}}
+  @keyframes ps-amb-canopy{from{transform:rotate(-2.4deg)}to{transform:rotate(2.4deg)}}
+  .ps-amb-bush{position:absolute;right:10px;bottom:5px;width:54px;height:30px;background:radial-gradient(circle at 32% 28%,#7ed492,#43a047);border-radius:50% 50% 46% 46%/72% 72% 28% 28%;transform-origin:50% 100%;animation:ps-amb-treesway 7.8s ease-in-out infinite alternate}
+  /* Grazing animals: each head group dips to the grass, nibbles with little pauses, and comes back up; rabbit and sheep run out of phase. */
+  .ps-amb-rabbit{position:absolute;left:76px;bottom:3px;width:64px;height:auto;transform:scaleX(-1)}
+  .ps-amb-sheep{position:absolute;right:198px;bottom:3px;width:78px;height:auto}
+  .ps-amb-graze-head{transform-box:view-box;animation:ps-amb-graze ease-in-out infinite}
+  .ps-amb-rabbit .ps-amb-graze-head{transform-origin:47px 50px;animation-duration:6.5s}
+  .ps-amb-sheep .ps-amb-graze-head{transform-origin:36px 52px;animation-duration:8.5s;animation-delay:-3.2s}
+  @keyframes ps-amb-graze{0%,14%{transform:rotate(0deg)}24%,58%{transform:rotate(-23deg)}34%{transform:rotate(-19deg)}44%{transform:rotate(-24deg)}54%{transform:rotate(-20deg)}70%,100%{transform:rotate(0deg)}}
+  /* Panda eating bamboo: the head tilts in toward the stalk with a nibbling double-bob while the stalk trembles in its paws. */
+  .ps-amb-panda-bamboo{position:absolute;left:calc(50% - 176px);bottom:2px;width:96px;height:auto}
+  .ps-amb-nibble{transform-box:view-box;transform-origin:58px 60px;animation:ps-amb-nibble 3.2s ease-in-out infinite}
+  @keyframes ps-amb-nibble{0%,18%{transform:rotate(0deg)}26%,34%{transform:rotate(3.6deg)}42%,50%{transform:rotate(2.7deg)}58%{transform:rotate(3.6deg)}70%,100%{transform:rotate(0deg)}}
+  .ps-amb-bamboo{transform-box:view-box;transform-origin:86px 90px;animation:ps-amb-bambooshake 3.2s ease-in-out infinite}
+  @keyframes ps-amb-bambooshake{0%,18%{transform:rotate(0deg)}26%,58%{transform:rotate(-1.6deg)}70%,100%{transform:rotate(0deg)}}
+  /* Panda playing with balls: the raised paw bats in time as the big ball bounces and rolls toward it; the little ball bounces on its own beat and the panda bobs along. */
+  .ps-amb-panda-balls{position:absolute;left:calc(50% + 26px);bottom:2px;width:158px;height:auto}
+  .ps-amb-bob{animation:ps-amb-bob 2.2s ease-in-out infinite}
+  @keyframes ps-amb-bob{0%,100%{transform:translateY(0)}30%{transform:translateY(-2.5px)}55%{transform:translateY(0)}}
+  .ps-amb-bat{transform-box:view-box;transform-origin:63px 58px;animation:ps-amb-bat 2.2s ease-in-out infinite}
+  @keyframes ps-amb-bat{0%,100%{transform:rotate(-12deg)}32%{transform:rotate(13deg)}52%{transform:rotate(6deg)}}
+  .ps-amb-ball-1{transform-box:fill-box;transform-origin:center;animation:ps-amb-ball1 2.2s ease-in-out infinite}
+  @keyframes ps-amb-ball1{0%,100%{transform:translate(0,0) rotate(0deg)}32%{transform:translate(-13px,-25px) rotate(-110deg)}52%{transform:translate(-4px,0) rotate(-40deg)}74%{transform:translate(5px,-11px) rotate(38deg)}}
+  .ps-amb-ball-2{transform-box:fill-box;transform-origin:center;animation:ps-amb-ball2 1.7s ease-in-out infinite;animation-delay:-.6s}
+  @keyframes ps-amb-ball2{0%,100%{transform:translateY(0) rotate(0deg)}38%{transform:translateY(-14px) rotate(70deg)}}
+  /* The footer gains a little breathing room so the meadow never sits on top of the copyright line. */
+  #footer{padding-bottom:42px}
+  @media (max-width:900px){.ps-amb-sheep{display:none}}
+  @media (max-width:640px){
+    .ps-amb-rabbit,.ps-amb-panda-bamboo,.ps-amb-cloud-3{display:none}
+    .ps-amb-tree{width:40px;left:2px}
+    .ps-amb-panda-balls{left:50%;transform:translateX(-50%);width:118px}
+    .ps-amb-cloud-1{top:86px}
+    .ps-amb-cloud-2{top:114px}
+    .ps-amb-bush{width:40px;height:23px;right:4px}
+  }
+  @media (prefers-reduced-motion: reduce){.ps-amb *{animation:none !important}}
+</style>
+<div class="ps-amb" aria-hidden="true">
+  <div class="ps-amb-cloud ps-amb-cloud-1"></div>
+  <div class="ps-amb-cloud ps-amb-cloud-2"></div>
+  <div class="ps-amb-cloud ps-amb-cloud-3"></div>
+  <div class="ps-amb-ground"></div>
+  <svg class="ps-amb-tree" viewBox="0 0 120 190" focusable="false">
+    <rect x="55" y="110" width="11" height="74" rx="5" fill="#7c4f22"/>
+    <rect x="36" y="102" width="27" height="7" rx="3.5" fill="#8a5a28" transform="rotate(-30 50 105)"/>
+    <g class="ps-amb-tree-canopy">
+      <circle cx="60" cy="58" r="40" fill="#3f9e4d"/>
+      <circle cx="33" cy="78" r="26" fill="#46a758"/>
+      <circle cx="87" cy="78" r="26" fill="#46a758"/>
+      <circle cx="46" cy="38" r="22" fill="#66bb6a"/>
+      <circle cx="74" cy="34" r="15" fill="#81c784" opacity=".85"/>
+      <circle cx="44" cy="66" r="4" fill="#ef5350"/>
+      <circle cx="76" cy="56" r="4" fill="#ef5350"/>
+    </g>
+  </svg>
+  <svg class="ps-amb-rabbit" viewBox="0 0 110 84" focusable="false">
+    <circle cx="96" cy="54" r="9" fill="#ffffff"/>
+    <ellipse cx="60" cy="56" rx="30" ry="20" fill="#edf2f5"/>
+    <ellipse cx="76" cy="58" rx="16" ry="14" fill="#e2e8f0"/>
+    <ellipse cx="74" cy="72" rx="13" ry="5" fill="#dbe4ea"/>
+    <ellipse cx="38" cy="72" rx="9" ry="4.5" fill="#dbe4ea"/>
+    <g class="ps-amb-graze-head">
+      <ellipse cx="42" cy="15" rx="5.5" ry="15" fill="#dbe4ea" transform="rotate(10 42 15)"/>
+      <ellipse cx="33" cy="13" rx="5.5" ry="15" fill="#edf2f5" transform="rotate(-8 33 13)"/>
+      <ellipse cx="33" cy="14" rx="2.6" ry="9" fill="#f9a8d4" transform="rotate(-8 33 14)"/>
+      <circle cx="33" cy="42" r="15" fill="#f7fafc"/>
+      <circle cx="26" cy="48" r="4" fill="#fbcfe8" opacity=".75"/>
+      <circle cx="27" cy="39" r="2.3" fill="#334155"/>
+      <circle cx="19.5" cy="46" r="2.4" fill="#f472b6"/>
+    </g>
+  </svg>
+  <svg class="ps-amb-panda-bamboo" viewBox="0 0 120 104" focusable="false">
+    <ellipse cx="58" cy="82" rx="30" ry="19" fill="#ffffff" stroke="#e2e8f0"/>
+    <ellipse cx="35" cy="97" rx="10" ry="5" fill="#263238"/>
+    <ellipse cx="81" cy="97" rx="10" ry="5" fill="#263238"/>
+    <ellipse cx="33" cy="76" rx="11" ry="7.5" fill="#263238" transform="rotate(22 33 76)"/>
+    <g class="ps-amb-bamboo">
+      <g transform="rotate(-10 86 90)">
+        <rect x="82.5" y="28" width="7" height="64" rx="3.5" fill="#7cb342"/>
+        <rect x="82.5" y="44" width="7" height="3" fill="#558b2f"/>
+        <rect x="82.5" y="60" width="7" height="3" fill="#558b2f"/>
+        <rect x="82.5" y="76" width="7" height="3" fill="#558b2f"/>
+        <ellipse cx="76" cy="24" rx="10" ry="4" fill="#66bb6a" transform="rotate(-30 76 24)"/>
+        <ellipse cx="95" cy="22" rx="10" ry="4" fill="#81c784" transform="rotate(24 95 22)"/>
+        <ellipse cx="86" cy="16" rx="9" ry="3.6" fill="#66bb6a" transform="rotate(-6 86 16)"/>
+      </g>
+      <ellipse cx="84" cy="80" rx="12" ry="8" fill="#263238" transform="rotate(-24 84 80)"/>
+    </g>
+    <g class="ps-amb-nibble">
+      <circle cx="36" cy="26" r="11" fill="#263238"/>
+      <circle cx="80" cy="26" r="11" fill="#263238"/>
+      <circle cx="58" cy="42" r="25" fill="#ffffff" stroke="#e5e7eb"/>
+      <ellipse cx="48" cy="40" rx="5.5" ry="8" fill="#263238" transform="rotate(-14 48 40)"/>
+      <ellipse cx="68" cy="40" rx="5.5" ry="8" fill="#263238" transform="rotate(14 68 40)"/>
+      <circle cx="49" cy="38" r="2" fill="#ffffff"/>
+      <circle cx="67" cy="38" r="2" fill="#ffffff"/>
+      <ellipse cx="58" cy="49" rx="3.4" ry="2.4" fill="#263238"/>
+      <path d="M54 54 Q58 57 62 54" stroke="#263238" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      <circle cx="40" cy="50" r="3.5" fill="#fbcfe8" opacity=".8"/>
+      <circle cx="76" cy="50" r="3.5" fill="#fbcfe8" opacity=".8"/>
+    </g>
+  </svg>
+  <svg class="ps-amb-panda-balls" viewBox="0 0 176 104" focusable="false">
+    <g class="ps-amb-bob">
+      <ellipse cx="44" cy="80" rx="27" ry="19" fill="#ffffff" stroke="#e2e8f0"/>
+      <ellipse cx="24" cy="96" rx="10" ry="5" fill="#263238"/>
+      <ellipse cx="64" cy="96" rx="10" ry="5" fill="#263238"/>
+      <circle cx="25" cy="22" r="10" fill="#263238"/>
+      <circle cx="63" cy="22" r="10" fill="#263238"/>
+      <circle cx="44" cy="40" r="23" fill="#ffffff" stroke="#e5e7eb"/>
+      <ellipse cx="35" cy="38" rx="5" ry="7.4" fill="#263238" transform="rotate(-14 35 38)"/>
+      <ellipse cx="53" cy="38" rx="5" ry="7.4" fill="#263238" transform="rotate(14 53 38)"/>
+      <circle cx="36" cy="36" r="1.9" fill="#ffffff"/>
+      <circle cx="52" cy="36" r="1.9" fill="#ffffff"/>
+      <ellipse cx="44" cy="46" rx="3.1" ry="2.2" fill="#263238"/>
+      <path d="M40.5 51 Q44 53.6 47.5 51" stroke="#263238" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      <circle cx="28" cy="47" r="3.2" fill="#fbcfe8" opacity=".8"/>
+      <circle cx="60" cy="47" r="3.2" fill="#fbcfe8" opacity=".8"/>
+      <g class="ps-amb-bat">
+        <ellipse cx="76" cy="64" rx="13" ry="7" fill="#263238" transform="rotate(24 76 64)"/>
+      </g>
+    </g>
+    <g class="ps-amb-ball-1">
+      <circle cx="118" cy="88" r="12" fill="#ef5350"/>
+      <path d="M107.5 82 A12 12 0 0 1 128.5 82 L128.5 88 A12 12 0 0 0 107.5 88 Z" fill="#ffffff" opacity=".85"/>
+      <circle cx="113.5" cy="83" r="2.6" fill="#ffffff" opacity=".9"/>
+    </g>
+    <g class="ps-amb-ball-2">
+      <circle cx="152" cy="94" r="8" fill="#42a5f5"/>
+      <path d="M145 90.5 A8 8 0 0 1 159 90.5 L159 94 A8 8 0 0 0 145 94 Z" fill="#ffffff" opacity=".85"/>
+      <circle cx="149" cy="90.5" r="1.8" fill="#ffffff" opacity=".9"/>
+    </g>
+  </svg>
+  <svg class="ps-amb-sheep" viewBox="0 0 120 88" focusable="false">
+    <rect x="36" y="64" width="6.5" height="15" rx="3" fill="#57534e"/>
+    <rect x="50" y="64" width="6.5" height="15" rx="3" fill="#57534e"/>
+    <rect x="74" y="64" width="6.5" height="15" rx="3" fill="#57534e"/>
+    <rect x="88" y="64" width="6.5" height="15" rx="3" fill="#57534e"/>
+    <ellipse cx="62" cy="50" rx="31" ry="17" fill="#f1f5f9"/>
+    <circle cx="62" cy="42" r="19" fill="#f8fafc"/>
+    <circle cx="44" cy="48" r="14" fill="#f8fafc"/>
+    <circle cx="80" cy="48" r="14" fill="#f8fafc"/>
+    <circle cx="52" cy="32" r="13" fill="#f8fafc"/>
+    <circle cx="72" cy="32" r="13" fill="#f8fafc"/>
+    <circle cx="94" cy="44" r="7" fill="#f1f5f9"/>
+    <g class="ps-amb-graze-head">
+      <ellipse cx="25" cy="50" rx="11" ry="13" fill="#65544a"/>
+      <ellipse cx="36" cy="44" rx="7.5" ry="4" fill="#65544a" transform="rotate(-24 36 44)"/>
+      <circle cx="27" cy="37" r="8.5" fill="#f8fafc"/>
+      <circle cx="20" cy="49" r="2.1" fill="#f8fafc"/>
+      <circle cx="15.5" cy="56" r="1.8" fill="#3e322b"/>
+    </g>
+  </svg>
+  <div class="ps-amb-bush"></div>
+  <div class="ps-amb-tuft ps-amb-tuft-1"></div>
+  <div class="ps-amb-tuft ps-amb-tuft-2"></div>
+  <div class="ps-amb-tuft ps-amb-tuft-3"></div>
+  <div class="ps-amb-tuft ps-amb-tuft-4"></div>
+  <div class="ps-amb-flower ps-amb-flower-1"></div>
+  <div class="ps-amb-flower ps-amb-flower-2"></div>
+</div>
