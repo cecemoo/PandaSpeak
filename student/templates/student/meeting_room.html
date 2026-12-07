@@ -106,6 +106,19 @@
                   <span class="mt-bar-mic-icon" id="mt-bar-mic-icon" aria-hidden="true">🔇</span>
                   <span class="mt-bar-mic-label" id="mt-bar-mic-label">Muted</span>
                 </button>
+                <!-- Your-voice meter: nobody hears their own voice
+                     in a meeting (playback would echo), so these
+                     bars are how a student SEES that the microphone
+                     hears them while they are Live. Driven by the
+                     page's own mic measurement — see the
+                     voice-meter section of the script below. -->
+                <div class="mt-voice-meter is-muted" id="mt-voice-meter" role="img" title="Your voice level" aria-label="Your voice level — the bars move when your microphone hears you">
+                  <span class="mt-vm-bar"></span>
+                  <span class="mt-vm-bar"></span>
+                  <span class="mt-vm-bar"></span>
+                  <span class="mt-vm-bar"></span>
+                  <span class="mt-vm-bar"></span>
+                </div>
                 <button type="button" id="mt-bar-end" class="mt-bar-end" aria-label="Leave the meeting">
                   <span class="mt-bar-end-icon" aria-hidden="true">📞</span>
                   <span>End</span>
@@ -1012,6 +1025,185 @@
           pandaMood('');
         }
 
+        // --- Your-voice meter (Cece, 2026-12-07) ----------------
+        // Nobody hears their own voice in a meeting — no app
+        // plays the local microphone back, it would echo and
+        // feed back — so Cece asked to at least SEE that the
+        // microphone hears her when she unmutes. The call bar
+        // therefore carries a small bar meter next to the mic
+        // button: bars move with her voice while she is Live and
+        // sit flat and grey while she is muted.
+        //
+        // Why it is NOT driven by Jitsi: the iframe API has no
+        // audio-level event. Verified against the served
+        // meet.jit.si external_api.js source (2026-12-07): its
+        // event map carries 81 events (audioMuteStatusChanged,
+        // dominantSpeakerChanged, …) and not one of them reports
+        // a level — TRACK_AUDIO_LEVEL_CHANGED exists only inside
+        // lib-jitsi-meet, never in the external API. Subscribing
+        // to an audio-level event name the API does not carry
+        // would be inventing an API again (the Dec 6 lesson), so
+        // the meter measures the local microphone directly, with
+        // the same Web Audio AnalyserNode technique the solo
+        // capture already uses.
+        //
+        // The meter is independent of BOTH Jitsi and the solo
+        // conversation capture: it holds its OWN stream and
+        // context, opened from the unmute gesture (primeVoiceMeter
+        // in the Speak / bar-mic handlers, alongside primeCapture)
+        // and reconciled by syncVoiceMeter() from paintSpeak(),
+        // which runs on every real mute change. It therefore
+        // behaves the same solo and with several people in the
+        // room, survives the conversation capture starting,
+        // stopping and releasing its own stream, and a meter
+        // failure can never disturb the conversation — the worst
+        // case is a flat meter, reported by beacon
+        // (voice_meter_started / voice_meter_error:<name>).
+        var vmStream = null, vmPending = null, vmCtx = null;
+        var vmAnalyser = null, vmTimer = null, vmLevel = 0;
+        var vmWanted = false, vmBeaconSent = false;
+        var vmEl = document.getElementById('mt-voice-meter');
+        var vmBars = vmEl ? vmEl.querySelectorAll('.mt-vm-bar') : [];
+
+        function paintVoiceMeter(){
+          if (!vmEl) return;
+          var off = muted || ended;
+          vmEl.classList.toggle('is-muted', off);
+          var lit = off ? 0
+            : Math.round(Math.max(0, Math.min(1, vmLevel))
+                         * vmBars.length);
+          for (var i = 0; i < vmBars.length; i++) {
+            var on = i < lit;
+            vmBars[i].classList.toggle('on', on);
+            vmBars[i].style.height = on ? (6 + i * 4) + 'px' : '5px';
+          }
+        }
+        function vmEnsureCtx(){
+          // Same rule as the capture's context: create/resume it
+          // from inside a gesture wherever possible, so it does
+          // not start life suspended and read as flat silence.
+          if (!vmCtx) {
+            try {
+              var AC = window.AudioContext || window.webkitAudioContext;
+              if (AC) vmCtx = new AC();
+            } catch (e) { vmCtx = null; }
+          }
+          if (vmCtx && vmCtx.resume) {
+            try { vmCtx.resume(); } catch (e) {}
+          }
+          return vmCtx;
+        }
+        function openVoiceMeter(){
+          if (vmStream || vmPending || ended || !vmWanted) return;
+          if (!(navigator.mediaDevices
+                && navigator.mediaDevices.getUserMedia)) {
+            beacon('voice_meter_error:Unsupported');
+            return;
+          }
+          vmEnsureCtx();
+          var promise;
+          try {
+            promise = navigator.mediaDevices.getUserMedia({audio: true});
+          } catch (e) {
+            beacon('voice_meter_error:' + ((e && e.name) || 'Error'));
+            return;
+          }
+          vmPending = promise;
+          promise.then(function(stream){
+            if (vmPending === promise) vmPending = null;
+            if (ended || !vmWanted) {
+              // Muted (or the meeting ended) while the mic was
+              // opening: hand the stream straight back.
+              stream.getTracks().forEach(function(t){ t.stop(); });
+              return;
+            }
+            vmStream = stream;
+            vmAnalyser = null;
+            if (vmEnsureCtx()) {
+              try {
+                var src = vmCtx.createMediaStreamSource(stream);
+                vmAnalyser = vmCtx.createAnalyser();
+                vmAnalyser.fftSize = 512;
+                src.connect(vmAnalyser);
+              } catch (e) { vmAnalyser = null; }
+            }
+            if (!vmBeaconSent) {
+              vmBeaconSent = true;
+              beacon('voice_meter_started');
+            }
+            if (vmTimer) clearInterval(vmTimer);
+            vmTimer = setInterval(watchVoiceMeter, 120);
+            watchVoiceMeter();
+          }, function(err){
+            if (vmPending === promise) vmPending = null;
+            // Flat meter only — never a state-line alarm here:
+            // the conversation capture reports its own mic
+            // problems; the meter just stays grey.
+            beacon('voice_meter_error:' + ((err && err.name) || 'Error'));
+          });
+        }
+        function primeVoiceMeter(){
+          // Called synchronously from the unmute gesture (Speak
+          // pointerdown / bar-mic click), before the mute event
+          // arrives — so the request is marked wanted and the
+          // context is created inside the tap, like primeCapture.
+          vmWanted = true;
+          vmEnsureCtx();
+          openVoiceMeter();
+        }
+        function syncVoiceMeter(){
+          // Runs from paintSpeak() on every mute change, however
+          // it was made (Speak button, bar mic, Jitsi itself).
+          if (ended || muted) { stopVoiceMeter(); }
+          else { vmWanted = true; openVoiceMeter(); }
+          paintVoiceMeter();
+        }
+        function watchVoiceMeter(){
+          if (!vmStream) return;
+          // Only a running context tells the truth (the same
+          // rule as the capture's watchLevel): a suspended one
+          // hands back flat values that look like silence, so
+          // try to wake it and stay flat meanwhile.
+          if (!vmAnalyser || !vmCtx || vmCtx.state !== 'running') {
+            vmEnsureCtx();
+            vmLevel = 0;
+            paintVoiceMeter();
+            return;
+          }
+          var data = new Uint8Array(vmAnalyser.fftSize);
+          vmAnalyser.getByteTimeDomainData(data);
+          var sum = 0;
+          for (var i = 0; i < data.length; i++) {
+            var v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          var rms = Math.sqrt(sum / data.length);
+          // Ordinary speech sits well above the capture's 0.02
+          // speech threshold; scale so talking fills the bars,
+          // with a fast attack and a gentle decay — movement,
+          // not flicker.
+          var target = Math.min(1, rms * 6);
+          vmLevel = Math.max(target, vmLevel * 0.65);
+          paintVoiceMeter();
+        }
+        function stopVoiceMeter(){
+          vmWanted = false;
+          if (vmTimer) { clearInterval(vmTimer); vmTimer = null; }
+          if (vmStream) {
+            vmStream.getTracks().forEach(function(t){
+              try { t.stop(); } catch (e) {}
+            });
+            vmStream = null;
+          }
+          vmAnalyser = null;
+          vmLevel = 0;
+          if (vmCtx) {
+            try { vmCtx.close(); } catch (e) {}
+            vmCtx = null;
+          }
+          paintVoiceMeter();
+        }
+
         function markLive(name, on){
           document.querySelectorAll('.mt-person').forEach(function(person){
             if (person.getAttribute('data-display-name') === name) {
@@ -1049,6 +1241,9 @@
             ? 'You are muted. Tap Speak to talk; tap again to mute.'
             : 'Everyone can hear you now. Tap the button again when you finish speaking.';
           paintBar();
+          // The voice meter follows the same single mute state:
+          // Live starts it, muted stops it flat.
+          syncVoiceMeter();
         }
 
         function endMeeting(){
@@ -1065,6 +1260,8 @@
           // The solo conversation stops too: no more listening,
           // no answer may land after the closing lines.
           stopConversation();
+          // The voice meter's mic goes back too.
+          stopVoiceMeter();
           inConference = false;
           pandaSpeaks('{{ closing.zh|escapejs }}', '{{ closing.en|escapejs }}', 'closing-zh', 'closing-en');
           if (api) {
@@ -1533,6 +1730,10 @@
             ev.preventDefault();
             if (!api) return;
             if (muted) {
+              // The voice meter primes in the same gesture, so
+              // its mic request and AudioContext belong to the
+              // tap too (it runs in every mode, solo or not).
+              primeVoiceMeter();
               // Prime the solo-conversation mic from inside this
               // gesture, before the unmute event arrives: the
               // request then belongs to a real tap on this origin.
@@ -1549,6 +1750,7 @@
           barMic.addEventListener('click', function(){
             // Same gesture priming as the Speak button.
             if (muted) primeCapture();
+            if (muted) primeVoiceMeter();
             if (api) api.executeCommand('toggleAudio');
           });
           // End call: run the same end-of-meeting flow the 15:00

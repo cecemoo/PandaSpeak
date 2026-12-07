@@ -297,6 +297,17 @@ class OptInAndRoomTests(TestCase):
         self.assertContains(response, 'paintBar();')
         self.assertContains(response, "barMic.addEventListener('click'")
         self.assertContains(response, "'mt-bar-end'")
+        # The your-voice meter sits in the bar next to the mic
+        # button (Cece, 2026-12-07): it is driven by the page's
+        # own mic measurement, NOT by a Jitsi level event — the
+        # served external_api.js has none, so the page must never
+        # subscribe to the invented 'audioLevelChanged'.
+        self.assertContains(response, 'id="mt-voice-meter"')
+        self.assertContains(response, '.mt-voice-meter{')
+        self.assertContains(response, 'function syncVoiceMeter()')
+        self.assertContains(response, 'function primeVoiceMeter()')
+        self.assertContains(response, "beacon('voice_meter_started')")
+        self.assertNotContains(response, 'audioLevelChanged')
         # The bar keeps the compact height budget from the scene fix.
         self.assertContains(response, '.mt-scene-few #mt-call{height:60px')
 
