@@ -3,12 +3,12 @@
   .ps-amb{position:fixed;inset:0;z-index:800;pointer-events:none;overflow:hidden}
   .ps-amb svg{display:block}
   /* Clouds: the meeting-room cloud shape (a pill with two humps) drifting the full width of the sky, each on its own lane, speed and phase. */
-  .ps-amb-cloud{position:absolute;left:0;width:96px;height:29px;background:#fff;border-radius:999px;opacity:.72;box-shadow:inset 0 -8px 12px rgba(125,180,235,.45);animation:ps-amb-drift linear infinite}
-  .ps-amb-cloud::before{content:'';position:absolute;width:40px;height:40px;background:#fff;border-radius:50%;top:-18px;left:13px;box-shadow:inset 0 -7px 10px rgba(125,180,235,.45)}
-  .ps-amb-cloud::after{content:'';position:absolute;width:27px;height:27px;background:#fff;border-radius:50%;top:-11px;right:11px;box-shadow:inset 0 -5px 8px rgba(125,180,235,.45)}
+  .ps-amb-cloud{position:absolute;left:0;width:96px;height:29px;background:#fff;border-radius:999px;opacity:.92;filter:drop-shadow(0 4px 5px rgba(70,110,160,.3));box-shadow:inset 0 -8px 12px rgba(125,180,235,.35);animation:ps-amb-drift linear infinite}
+  .ps-amb-cloud::before{content:'';position:absolute;width:40px;height:40px;background:#fff;border-radius:50%;top:-18px;left:13px;box-shadow:inset 0 -7px 10px rgba(125,180,235,.35)}
+  .ps-amb-cloud::after{content:'';position:absolute;width:27px;height:27px;background:#fff;border-radius:50%;top:-11px;right:11px;box-shadow:inset 0 -5px 8px rgba(125,180,235,.35)}
   .ps-amb-cloud-1{top:96px;width:104px;height:32px;animation-duration:115s;animation-delay:-18s}
-  .ps-amb-cloud-2{top:138px;width:78px;height:24px;animation-duration:145s;animation-delay:-64s;opacity:.6}
-  .ps-amb-cloud-3{top:116px;width:62px;height:19px;animation-duration:95s;animation-delay:-41s;opacity:.55}
+  .ps-amb-cloud-2{top:138px;width:78px;height:24px;animation-duration:145s;animation-delay:-64s;opacity:.85}
+  .ps-amb-cloud-3{top:116px;width:62px;height:19px;animation-duration:95s;animation-delay:-41s;opacity:.8}
   @keyframes ps-amb-drift{from{transform:translateX(-260px)}to{transform:translateX(104vw)}}
   /* The meadow: a low grass line along the very bottom with tufts and flowers on it. */
   .ps-amb-ground{position:absolute;left:0;right:0;bottom:0;height:15px;background:linear-gradient(180deg,#81c784,#43a047)}
@@ -28,20 +28,20 @@
   @keyframes ps-amb-canopy{from{transform:rotate(-2.4deg)}to{transform:rotate(2.4deg)}}
   .ps-amb-bush{position:absolute;right:10px;bottom:5px;width:54px;height:30px;background:radial-gradient(circle at 32% 28%,#7ed492,#43a047);border-radius:50% 50% 46% 46%/72% 72% 28% 28%;transform-origin:50% 100%;animation:ps-amb-treesway 7.8s ease-in-out infinite alternate}
   /* Grazing animals: each head group dips to the grass, nibbles with little pauses, and comes back up; rabbit and sheep run out of phase. */
-  .ps-amb-rabbit{position:absolute;left:76px;bottom:3px;width:64px;height:auto;transform:scaleX(-1)}
+  .ps-amb-rabbit{position:absolute;left:292px;bottom:3px;width:64px;height:auto;transform:scaleX(-1)}
   .ps-amb-sheep{position:absolute;right:198px;bottom:3px;width:78px;height:auto}
   .ps-amb-graze-head{transform-box:view-box;animation:ps-amb-graze ease-in-out infinite}
   .ps-amb-rabbit .ps-amb-graze-head{transform-origin:47px 50px;animation-duration:6.5s}
   .ps-amb-sheep .ps-amb-graze-head{transform-origin:36px 52px;animation-duration:8.5s;animation-delay:-3.2s}
   @keyframes ps-amb-graze{0%,14%{transform:rotate(0deg)}24%,58%{transform:rotate(-23deg)}34%{transform:rotate(-19deg)}44%{transform:rotate(-24deg)}54%{transform:rotate(-20deg)}70%,100%{transform:rotate(0deg)}}
   /* Panda eating bamboo: the head tilts in toward the stalk with a nibbling double-bob while the stalk trembles in its paws. */
-  .ps-amb-panda-bamboo{position:absolute;left:calc(50% - 176px);bottom:2px;width:96px;height:auto}
+  .ps-amb-panda-bamboo{position:absolute;left:calc(50% - 160px);bottom:2px;width:86px;height:auto}
   .ps-amb-nibble{transform-box:view-box;transform-origin:58px 60px;animation:ps-amb-nibble 3.2s ease-in-out infinite}
   @keyframes ps-amb-nibble{0%,18%{transform:rotate(0deg)}26%,34%{transform:rotate(3.6deg)}42%,50%{transform:rotate(2.7deg)}58%{transform:rotate(3.6deg)}70%,100%{transform:rotate(0deg)}}
   .ps-amb-bamboo{transform-box:view-box;transform-origin:86px 90px;animation:ps-amb-bambooshake 3.2s ease-in-out infinite}
   @keyframes ps-amb-bambooshake{0%,18%{transform:rotate(0deg)}26%,58%{transform:rotate(-1.6deg)}70%,100%{transform:rotate(0deg)}}
   /* Panda playing with balls: the raised paw bats in time as the big ball bounces and rolls toward it; the little ball bounces on its own beat and the panda bobs along. */
-  .ps-amb-panda-balls{position:absolute;left:calc(50% + 26px);bottom:2px;width:158px;height:auto}
+  .ps-amb-panda-balls{position:absolute;left:calc(50% + 20px);bottom:2px;width:140px;height:auto}
   .ps-amb-bob{animation:ps-amb-bob 2.2s ease-in-out infinite}
   @keyframes ps-amb-bob{0%,100%{transform:translateY(0)}30%{transform:translateY(-2.5px)}55%{transform:translateY(0)}}
   .ps-amb-bat{transform-box:view-box;transform-origin:63px 58px;animation:ps-amb-bat 2.2s ease-in-out infinite}
