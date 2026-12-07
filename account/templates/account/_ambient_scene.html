@@ -41,14 +41,14 @@
   .ps-amb-bamboo{transform-box:view-box;transform-origin:70px 94px;animation:ps-amb-bambooshake 5.6s ease-in-out infinite}
   @keyframes ps-amb-bambooshake{0%,10%{transform:rotate(0deg)}18%{transform:rotate(-2.6deg)}26%{transform:rotate(-1.7deg)}34%{transform:rotate(-2.9deg)}42%{transform:rotate(-1.9deg)}50%{transform:rotate(-2.6deg)}60%{transform:rotate(-.7deg)}74%,86%{transform:rotate(-.2deg)}100%{transform:rotate(0deg)}}
   /* Panda silhouette colour: on BOTH pandas the parts that stick out past the white body into the page (ears, arms, feet, the bamboo grip paws) use a brightened slate (#546e7a) with a pale rim (#b0bec5) — in the face-marking near-black #263238 they all but vanished against the site's dark background at this size, the batting arm worst of all. The face markings themselves (eye patches, nose, mouth) sit on the white face and stay #263238. */
-  /* Panda playing with a ball: ONE shared 6.4s timeline for paw, ball, head and body, so cause and effect reads — the paw winds back and bats the red ball, the ball pops away with decaying bounces, rolls to a stop against the little blue ball (which hops once from the bump, then rests), the panda leans and watches it, the ball rolls slowly back and the paw reaches out to stop it, holds it a beat, and the loop begins again. Per-keyframe timing functions give the bounces gravity (ease-out up, ease-in down) and the rolls their deceleration. */
+  /* Panda playing with a ball: ONE shared 6.4s timeline for paw, ball, head and body, so cause and effect reads — the paw winds back and bats the red ball, the ball pops away with decaying bounces, rolls to a stop against the little blue ball (which hops once from the bump, then rests), the panda leans and watches it, the ball rolls slowly back and the paw reaches out to stop it, holds it a beat, and the loop begins again. Per-keyframe timing functions give the bounces gravity (ease-out up, ease-in down) and the rolls their deceleration. The panda faces the viewer, symmetric like the bamboo panda — a resting paw on its left flank, the batting arm swinging from the right shoulder (pivot 65,70) down into the ball's left flank — so the bat reads as a front-on swat, not a paddle floating beside the head. */
   .ps-amb-panda-balls{position:absolute;left:calc(50% + 20px);bottom:2px;width:156px;height:auto}
   .ps-amb-play-body{transform-box:view-box;transform-origin:44px 99px;animation:ps-amb-playbody 6.4s ease-in-out infinite}
   @keyframes ps-amb-playbody{0%,100%{transform:rotate(0deg) translateY(0)}14%{transform:rotate(-.6deg) translateY(0)}20%{transform:rotate(.4deg) translateY(-1.6px)}27%{transform:rotate(1.2deg) translateY(0)}48%,64%{transform:rotate(1.6deg) translateY(0)}82%{transform:rotate(.7deg) translateY(0)}93%{transform:rotate(0deg) translateY(0)}}
   .ps-amb-play-head{transform-box:view-box;transform-origin:44px 56px;animation:ps-amb-playhead 6.4s ease-in-out infinite}
   @keyframes ps-amb-playhead{0%,100%{transform:rotate(0deg)}16%{transform:rotate(-1.5deg)}21%{transform:rotate(1deg)}30%{transform:rotate(3deg)}48%,64%{transform:rotate(4.6deg)}82%{transform:rotate(2.2deg)}93%{transform:rotate(.4deg)}}
-  .ps-amb-bat{transform-box:view-box;transform-origin:63px 58px;animation:ps-amb-bat 6.4s ease-in-out infinite}
-  @keyframes ps-amb-bat{0%,10%{transform:rotate(5deg)}16%{transform:rotate(-15deg);animation-timing-function:ease-in}20%{transform:rotate(17deg)}27%{transform:rotate(9deg)}38%,70%{transform:rotate(1deg)}81%{transform:rotate(12deg)}90%{transform:rotate(13.5deg)}95%{transform:rotate(11deg)}100%{transform:rotate(5deg)}}
+  .ps-amb-bat{transform-box:view-box;transform-origin:65px 70px;animation:ps-amb-bat 6.4s ease-in-out infinite}
+  @keyframes ps-amb-bat{0%,10%{transform:rotate(0deg)}16%{transform:rotate(-16deg);animation-timing-function:ease-in}20%{transform:rotate(13deg)}27%{transform:rotate(6deg)}38%,70%{transform:rotate(-3deg)}81%{transform:rotate(9deg)}90%{transform:rotate(10.5deg)}95%{transform:rotate(8deg)}100%{transform:rotate(0deg)}}
   .ps-amb-ball-1{transform-box:fill-box;transform-origin:center;animation:ps-amb-ball1 6.4s ease-in-out infinite}
   @keyframes ps-amb-ball1{0%,20%{transform:translate(0,0) rotate(0deg);animation-timing-function:ease-out}25%{transform:translate(21px,-17px) rotate(58deg);animation-timing-function:ease-in}30%{transform:translate(35px,0) rotate(102deg);animation-timing-function:ease-out}35%{transform:translate(45px,-8px) rotate(132deg);animation-timing-function:ease-in}40%{transform:translate(51px,0) rotate(150deg);animation-timing-function:ease-out}48%{transform:translate(56px,0) rotate(166deg)}64%{transform:translate(56px,0) rotate(166deg);animation-timing-function:ease-in-out}82%{transform:translate(29px,0) rotate(92deg);animation-timing-function:ease-out}92%{transform:translate(7px,0) rotate(24deg);animation-timing-function:ease-out}97%,100%{transform:translate(0,0) rotate(0deg)}}
   .ps-amb-ball-2{transform-box:fill-box;transform-origin:center;animation:ps-amb-ball2 6.4s ease-in-out infinite}
@@ -142,6 +142,7 @@
   <svg class="ps-amb-panda-balls" viewBox="0 0 196 104" focusable="false">
     <g class="ps-amb-play-body">
       <ellipse cx="44" cy="80" rx="27" ry="19" fill="#ffffff" stroke="#e2e8f0"/>
+      <ellipse cx="25" cy="77" rx="10.5" ry="6.5" fill="#546e7a" stroke="#b0bec5" stroke-width="1.4" transform="rotate(-26 25 77)"/>
       <ellipse cx="24" cy="96" rx="10" ry="5" fill="#546e7a" stroke="#b0bec5" stroke-width="1.4"/>
       <ellipse cx="64" cy="96" rx="10" ry="5" fill="#546e7a" stroke="#b0bec5" stroke-width="1.4"/>
       <g class="ps-amb-play-head">
@@ -158,7 +159,7 @@
         <circle cx="60" cy="47" r="3.2" fill="#fbcfe8" opacity=".8"/>
       </g>
       <g class="ps-amb-bat">
-        <ellipse cx="76" cy="64" rx="13" ry="7" fill="#546e7a" stroke="#b0bec5" stroke-width="1.6" transform="rotate(24 76 64)"/>
+        <ellipse cx="82" cy="76" rx="14" ry="7.5" fill="#546e7a" stroke="#b0bec5" stroke-width="1.6" transform="rotate(19 82 76)"/>
       </g>
     </g>
     <g class="ps-amb-ball-1">
