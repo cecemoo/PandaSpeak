@@ -54,14 +54,21 @@
   @keyframes ps-amb-ball2{0%,48%{transform:translate(0,0) rotate(0deg)}52%{transform:translate(5px,-5px) rotate(35deg)}57%{transform:translate(7px,0) rotate(52deg)}62%{transform:translate(7px,-1.2px) rotate(54deg)}67%,84%{transform:translate(7px,0) rotate(52deg)}97%,100%{transform:translate(0,0) rotate(0deg)}}
   /* The footer gains a little breathing room so the meadow never sits on top of the copyright line. */
   #footer{padding-bottom:42px}
-  @media (max-width:900px){.ps-amb-sheep{display:none}}
+  /* Narrow screens: a lone class selector (0,1,0) loses to the blanket `.ps-amb svg{display:block}` rule (0,1,1), so show/hide rules for the SVG animals must name the element too — with plain classes the hides below silently never applied and the sheep rendered on top of the ball panda at phone width. At phone width every meadow element gets its own percentage slot so nothing overlaps and both pandas stay visible. */
+  @media (max-width:900px){
+    .ps-amb svg.ps-amb-sheep{display:none}
+    .ps-amb div.ps-amb-bush{display:none}
+    .ps-amb-rabbit{left:auto;right:12px}
+  }
   @media (max-width:640px){
-    .ps-amb-rabbit,.ps-amb-panda-bamboo,.ps-amb-cloud-3{display:none}
-    .ps-amb-tree{width:40px;left:2px}
-    .ps-amb-panda-balls{left:50%;transform:translateX(-50%);width:130px}
+    .ps-amb div.ps-amb-cloud-3{display:none}
+    .ps-amb-tree{left:1%;width:8.7%}
+    .ps-amb-panda-bamboo{left:11%;width:15.9%}
+    .ps-amb-panda-balls{left:29%;width:31.8%}
+    .ps-amb svg.ps-amb-sheep{display:block;left:62%;right:auto;width:15.4%}
+    .ps-amb-rabbit{left:auto;right:3%;width:14.4%}
     .ps-amb-cloud-1{top:86px}
     .ps-amb-cloud-2{top:114px}
-    .ps-amb-bush{width:40px;height:23px;right:4px}
   }
   @media (prefers-reduced-motion: reduce){.ps-amb *{animation:none !important}}
 </style>
