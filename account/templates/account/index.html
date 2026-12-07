@@ -921,7 +921,7 @@
 
 <!-- 60-Second Chinese Challenge (homepage) -->
 <style>
-  #ps-ch-bubble{position:fixed;left:24px;bottom:24px;z-index:2900;display:flex;align-items:center;gap:9px;background:linear-gradient(135deg,#f97316,#f59e0b);color:#fff;border:none;border-radius:999px;padding:10px 18px 10px 10px;font-weight:700;font-size:15px;box-shadow:0 8px 24px rgba(249,115,22,.45);cursor:pointer;animation:ps-ch-bob 2.6s ease-in-out infinite}
+  #ps-ch-bubble{position:fixed;left:24px;bottom:100px;z-index:2900;display:flex;align-items:center;gap:9px;background:linear-gradient(135deg,#f97316,#f59e0b);color:#fff;border:none;border-radius:999px;padding:10px 18px 10px 10px;font-weight:700;font-size:15px;box-shadow:0 8px 24px rgba(249,115,22,.45);cursor:pointer;animation:ps-ch-bob 2.6s ease-in-out infinite}
   #ps-ch-bubble:hover{filter:brightness(1.06)}
   #ps-ch-bubble img{width:34px;height:34px;border-radius:50%;object-fit:cover;border:2px solid #fff;background:#fff}
   @keyframes ps-ch-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
@@ -961,7 +961,7 @@
   .ps-ch-register a{color:#b45309;font-weight:700}
   .ps-ch-again{display:block;margin:13px auto 0;background:none;border:none;color:#8a7a58;font-size:13.5px;text-decoration:underline;cursor:pointer}
   #ps-ch-confetti{position:fixed;inset:0;pointer-events:none;z-index:3200;display:none}
-  @media(max-width:560px){#ps-ch-bubble{left:14px;bottom:14px;font-size:13.5px;padding:8px 14px 8px 8px}#ps-ch-word{font-size:36px}}
+  @media(max-width:560px){ #ps-ch-bubble{left:14px;bottom:78px;font-size:13.5px;padding:8px 14px 8px 8px} #ps-ch-word{font-size:36px} }
 </style>
 <button id="ps-ch-bubble" type="button" aria-label="Open the 60-Second Chinese Challenge"><img src="{% static 'assets/img/panda-assistant.png' %}" alt=""> ⏱️ 60-Second Challenge</button>
 <div id="ps-ch-overlay" role="dialog" aria-label="60-Second Chinese Challenge">
