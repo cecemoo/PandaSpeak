@@ -595,6 +595,7 @@
         var capCtx = null, capAnalyser = null, capTimer = null;
         var capOn = false;
         var capProblem = '';   // '' | 'denied' | 'unsupported'
+        var capReopenTried = false;
         var capHeard = false, capSilenceSince = null, capStartedAt = 0;
         var capStopReason = '';
         var soloBeaconSent = false;
@@ -727,7 +728,27 @@
             }
             capStream = stream;
             capProblem = '';
-            if (convoActive() && !muted && !replyBusy && !capOn) {
+            // The voice meter may be waiting for this very
+            // stream (it borrows the capture's microphone in
+            // solo mode — see openVoiceMeter): attach it now if
+            // the unmute already landed. If the mute event is
+            // still behind this stream, leave the meter primed —
+            // paintSpeak's syncVoiceMeter attaches it on the
+            // event, and syncing here would only stop it and
+            // throw away the AudioContext the Speak gesture
+            // created (Chrome will not restart one outside a
+            // tap).
+            if (!muted) syncVoiceMeter();
+            if (convoActive() && !replyBusy && !capOn) {
+              // Deliberately no !muted condition: this stream
+              // only exists because an unmute gesture (or the
+              // already-Live room-emptied path) asked for it,
+              // and in meeting 16 the recorder additionally
+              // waited on Jitsi's mute event while the student
+              // was already speaking — the head of her first
+              // sentence was never recorded. The recorder starts
+              // the moment the microphone lands; a real mute
+              // still stops it via audioMuteStatusChanged.
               startRecorder();
             } else if (!replyBusy) {
               pandaState('');
@@ -760,6 +781,61 @@
           ensureAudioContext();
           if (!capStream && !capPending) openMic();
         }
+        function streamLive(){
+          // The held stream is only usable while at least one of
+          // its tracks is still live: a track can end on its own
+          // (device taken over, OS-level revoke, another capture
+          // on the same microphone) and a recorder built on the
+          // corpse throws NotSupportedError when it starts.
+          if (!capStream) return false;
+          var tracks = capStream.getAudioTracks();
+          for (var i = 0; i < tracks.length; i++) {
+            if (tracks[i].readyState === 'live') return true;
+          }
+          return false;
+        }
+        function dropHeldStream(){
+          // Give up the held stream (it died, or its recorder
+          // would not start): stop its tracks and detach the
+          // voice meter, which may be borrowing it — it
+          // re-attaches when a fresh stream lands (openMic calls
+          // syncVoiceMeter).
+          var held = capStream;
+          capStream = null;
+          if (held) {
+            held.getTracks().forEach(function(t){
+              try { t.stop(); } catch (e) {}
+            });
+          }
+          vmAnalyser = null;
+        }
+        function recorderFailed(e){
+          // A recorder that will not start on the held stream.
+          // Beacon it first (the trail is how meeting 16 was
+          // read), then treat it as a DEAD STREAM, not an
+          // unsupported browser. The old code latched
+          // capProblem='unsupported' here — so when the routine
+          // 30-second rollover (MAX_UTTER_MS) threw
+          // NotSupportedError at 00:59:56 in meeting 16, the
+          // "can't listen in this browser" note went up and the
+          // panda stayed deaf for the rest of the meeting: the
+          // dead stream was kept, every later startRecorder
+          // threw on it again, and nothing ever re-opened the
+          // microphone. Now the stream is dropped and the mic is
+          // re-opened ONCE; a second failure lands in openMic's
+          // own problem path — visible, never silent.
+          beacon('capture_error:' + ((e && e.name) || 'RecorderError'));
+          teardownTurn();
+          dropHeldStream();
+          if (capReopenTried || ended) {
+            capProblem = 'denied';
+            showProblem();
+            return;
+          }
+          capReopenTried = true;
+          beacon('capture_reopen');
+          openMic();
+        }
         function startRecorder(){
           if (capOn || !capStream) return;
           ensureAudioContext();
@@ -778,9 +854,8 @@
               ? new MediaRecorder(capStream, {mimeType: mime})
               : new MediaRecorder(capStream);
           } catch (e) {
-            beacon('capture_error:' + ((e && e.name) || 'RecorderError'));
-            capProblem = 'unsupported';
-            showProblem();
+            capRecorder = null;
+            recorderFailed(e);
             return;
           }
           capChunks = [];
@@ -794,12 +869,11 @@
           try { capRecorder.start(250); }
           catch (e) {
             capRecorder = null;
-            beacon('capture_error:' + ((e && e.name) || 'RecorderError'));
-            capProblem = 'unsupported';
-            showProblem();
+            recorderFailed(e);
             return;
           }
           capOn = true;
+          capReopenTried = false;
           beacon('capture_started');
           pandaState(STATE_LISTENING);
           pandaMood('listening');
@@ -808,6 +882,13 @@
         function maybeStartListening(){
           if (capOn || replyBusy) return;
           if (!convoActive() || muted) return;
+          if (capStream && !streamLive()) {
+            // The held stream died quietly while the panda was
+            // talking (its track ended on its own): drop it so
+            // the re-open below replaces it, instead of building
+            // a recorder on a corpse (meeting 16).
+            dropHeldStream();
+          }
           if (capStream) { startRecorder(); return; }
           if (capPending) { pandaState(STATE_WAITING); return; }
           // No gesture-primed stream (e.g. the room emptied back
@@ -870,6 +951,10 @@
             });
             capStream = null;
           }
+          // The voice meter may be borrowing this stream; it
+          // re-attaches (or opens its own, multi-party) when
+          // stopConversation reconciles it right after this.
+          vmAnalyser = null;
           capPending = null;
           if (capCtx) {
             try { capCtx.close(); } catch (e) {}
@@ -1023,6 +1108,11 @@
           capProblem = '';
           pandaState('');
           pandaMood('');
+          // The capture just released the stream the voice
+          // meter may have been borrowing: reconcile the meter
+          // (it opens its own stream when the room now has
+          // several people, and stops when the meeting ended).
+          syncVoiceMeter();
         }
 
         // --- Your-voice meter (Cece, 2026-12-07) ----------------
@@ -1047,18 +1137,35 @@
         // the same Web Audio AnalyserNode technique the solo
         // capture already uses.
         //
-        // The meter is independent of BOTH Jitsi and the solo
-        // conversation capture: it holds its OWN stream and
-        // context, opened from the unmute gesture (primeVoiceMeter
-        // in the Speak / bar-mic handlers, alongside primeCapture)
-        // and reconciled by syncVoiceMeter() from paintSpeak(),
-        // which runs on every real mute change. It therefore
-        // behaves the same solo and with several people in the
-        // room, survives the conversation capture starting,
-        // stopping and releasing its own stream, and a meter
-        // failure can never disturb the conversation — the worst
-        // case is a flat meter, reported by beacon
-        // (voice_meter_started / voice_meter_error:<name>).
+        // The meter is independent of Jitsi, and reconciled by
+        // syncVoiceMeter() from paintSpeak(), which runs on
+        // every real mute change. A meter failure can never
+        // disturb the conversation — the worst case is a flat
+        // meter, reported by beacon (voice_meter_started /
+        // voice_meter_error:<name>).
+        //
+        // ONE microphone in solo mode (meeting 16, 2026-12-08 —
+        // the design above, "its OWN stream", failed her live
+        // test): the first build opened the meter's own
+        // getUserMedia FIRST in the Speak gesture, ahead of the
+        // conversation capture's. The two requests serialised in
+        // her Chrome — voice_meter_started at 00:59:03,
+        // capture_started at 00:59:06 — she spoke the moment the
+        // button showed her live, and the recorder missed the
+        // head of her sentence; the tail (「…我是西西」) came
+        // back from transcription as 「謝謝。」 and the panda
+        // answered "you're welcome" to her introduction. A
+        // second stream on the same microphone is also the
+        // standing suspect for the capture stream going inactive
+        // later that meeting. So now: in solo mode the meter
+        // BORROWS the capture's stream (attachVoiceMeter on
+        // capStream, attached by openMic the moment the stream
+        // lands and by syncVoiceMeter on mute changes) and never
+        // issues a competing request; only with several people
+        // in the room — where no capture exists by design — or
+        // where the capture itself is impossible does the meter
+        // open a stream of its own. And the Speak gesture primes
+        // the CAPTURE first, the meter second.
         var vmStream = null, vmPending = null, vmCtx = null;
         var vmAnalyser = null, vmTimer = null, vmLevel = 0;
         var vmWanted = false, vmBeaconSent = false;
@@ -1093,8 +1200,52 @@
           }
           return vmCtx;
         }
+        function attachVoiceMeter(stream, own){
+          // Point the meter's analyser at a microphone stream
+          // and start the watch timer. `own` says whose tracks
+          // they are: the meter's own stream (opened only in
+          // the cases openVoiceMeter names) is remembered in
+          // vmStream and stopped on mute; the capture's stream
+          // is only BORROWED — stopping its tracks would deafen
+          // the panda, so a borrowed stream is never stored.
+          vmAnalyser = null;
+          if (vmEnsureCtx()) {
+            try {
+              var src = vmCtx.createMediaStreamSource(stream);
+              vmAnalyser = vmCtx.createAnalyser();
+              vmAnalyser.fftSize = 512;
+              src.connect(vmAnalyser);
+            } catch (e) { vmAnalyser = null; }
+          }
+          if (!vmAnalyser) return;
+          if (own) vmStream = stream;
+          if (!vmBeaconSent) {
+            vmBeaconSent = true;
+            beacon('voice_meter_started');
+          }
+          if (vmTimer) clearInterval(vmTimer);
+          vmTimer = setInterval(watchVoiceMeter, 120);
+          watchVoiceMeter();
+        }
         function openVoiceMeter(){
-          if (vmStream || vmPending || ended || !vmWanted) return;
+          if (vmAnalyser || vmPending || ended || !vmWanted) return;
+          // Solo mode: borrow the conversation capture's
+          // stream — never a competing mic request, and never
+          // first in the gesture (meeting 16, see the section
+          // comment). If the capture's mic is still opening,
+          // wait: openMic calls syncVoiceMeter when it lands.
+          if (capStream) { attachVoiceMeter(capStream, false); return; }
+          if (capPending) return;
+          if (remoteCount === 0 && captureSupported()
+              && capProblem !== 'unsupported') {
+            // Solo and the capture has not been primed (yet) or
+            // failed recoverably: its prime owns the microphone;
+            // the meter attaches when the stream lands.
+            return;
+          }
+          // Several people in the room (no capture exists by
+          // design), or the capture itself is impossible in
+          // this browser: the meter opens its own stream.
           if (!(navigator.mediaDevices
                 && navigator.mediaDevices.getUserMedia)) {
             beacon('voice_meter_error:Unsupported');
@@ -1117,23 +1268,7 @@
               stream.getTracks().forEach(function(t){ t.stop(); });
               return;
             }
-            vmStream = stream;
-            vmAnalyser = null;
-            if (vmEnsureCtx()) {
-              try {
-                var src = vmCtx.createMediaStreamSource(stream);
-                vmAnalyser = vmCtx.createAnalyser();
-                vmAnalyser.fftSize = 512;
-                src.connect(vmAnalyser);
-              } catch (e) { vmAnalyser = null; }
-            }
-            if (!vmBeaconSent) {
-              vmBeaconSent = true;
-              beacon('voice_meter_started');
-            }
-            if (vmTimer) clearInterval(vmTimer);
-            vmTimer = setInterval(watchVoiceMeter, 120);
-            watchVoiceMeter();
+            attachVoiceMeter(stream, true);
           }, function(err){
             if (vmPending === promise) vmPending = null;
             // Flat meter only — never a state-line alarm here:
@@ -1159,12 +1294,16 @@
           paintVoiceMeter();
         }
         function watchVoiceMeter(){
-          if (!vmStream) return;
+          // The analyser is the meter's life sign — NOT
+          // vmStream, which only ever holds the meter's OWN
+          // stream; a borrowed capture stream leaves it null
+          // while the meter is very much alive.
+          if (!vmAnalyser) return;
           // Only a running context tells the truth (the same
           // rule as the capture's watchLevel): a suspended one
           // hands back flat values that look like silence, so
           // try to wake it and stay flat meanwhile.
-          if (!vmAnalyser || !vmCtx || vmCtx.state !== 'running') {
+          if (!vmCtx || vmCtx.state !== 'running') {
             vmEnsureCtx();
             vmLevel = 0;
             paintVoiceMeter();
@@ -1190,6 +1329,10 @@
           vmWanted = false;
           if (vmTimer) { clearInterval(vmTimer); vmTimer = null; }
           if (vmStream) {
+            // vmStream only ever holds the meter's OWN stream:
+            // those tracks are the meter's to stop. A borrowed
+            // capture stream is released by the capture itself
+            // (releaseCapture) and must never be stopped here.
             vmStream.getTracks().forEach(function(t){
               try { t.stop(); } catch (e) {}
             });
@@ -1730,14 +1873,21 @@
             ev.preventDefault();
             if (!api) return;
             if (muted) {
-              // The voice meter primes in the same gesture, so
-              // its mic request and AudioContext belong to the
-              // tap too (it runs in every mode, solo or not).
-              primeVoiceMeter();
-              // Prime the solo-conversation mic from inside this
-              // gesture, before the unmute event arrives: the
-              // request then belongs to a real tap on this origin.
+              // Prime the solo-conversation mic FIRST, from
+              // inside this gesture, before the unmute event
+              // arrives: the request then belongs to a real tap
+              // on this origin, and the panda's recorder gets
+              // the microphone before anything else asks for it.
+              // (Meeting 16: the meter primed first, the two
+              // requests serialised, and the recorder started
+              // ~3 s after the tap — losing the head of her
+              // first sentence.)
               primeCapture();
+              // The voice meter primes in the same gesture, so
+              // its AudioContext belongs to the tap too; in solo
+              // mode it borrows the capture's stream rather than
+              // opening a second one (see openVoiceMeter).
+              primeVoiceMeter();
               api.executeCommand('toggleAudio');
             } else {
               api.executeCommand('toggleAudio');

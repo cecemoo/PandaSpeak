@@ -74,6 +74,26 @@ near-duplicate of an asked one. The same trail showed two turns
 dying in _extract_reply (unparseable model output -> a 503, and
 the student's words never entered the history at all), so a
 malformed reply now earns one clean-JSON retry before failing.
+
+Meeting #16 (2026-12-08, the 9:00 AM test): the student's first
+words were 「你好，我是西西」 and the panda answered 「不客氣…」.
+The stored conversation state is the whole diagnosis: the only
+user turn on record is 「謝謝。」 — the reply model answered the
+transcript it was given, correctly; the failure was upstream.
+The room beacons show the recorder starting ~3 s after the
+unmute tap (the new voice meter's mic request went first in the
+gesture), so the head of her sentence was never recorded and the
+surviving tail — 西西 — came back from transcription as 謝謝.
+The room-side fixes live in meeting_room.html (capture primes
+first, the meter shares the capture's stream, the recorder
+starts the moment the mic lands, and a dead stream is re-opened
+instead of latching "unsupported" — the same meeting's 30-second
+rollover throw had silenced the panda for its second half).
+The server-side belt is here: a bare-「謝謝」 transcript as the
+opening turn is treated as that mis-hear and not answered
+(is_bare_thanks), and the system prompt now carries an explicit
+introductions rule — a name the student gives (「我是西西」)
+wins over the room name and is greeted by name.
 """
 import difflib
 import json
@@ -116,6 +136,7 @@ The student's name in the room is {name}. Use it occasionally and naturally, the
 Today's meeting topic is 「{topic}」 — tie your replies to it where natural, but always respond to what the student actually said first.
 Rules:
 - ALWAYS answer the student's actual content first: answer their greeting with a greeting, answer their question, react to their news. Never ignore their words and jump to a generic prompt.
+- INTRODUCTIONS: if the student tells you their name (「我是…」or「我叫…」), greet them warmly BY THAT NAME and use it for them from then on — a name the student gives you wins over the room name above. A self-introduction is a greeting: never answer it as if it were thanks, a question, or anything else.
 - USE THE CONVERSATION SO FAR: build on what the student already told you, refer back to it naturally when it fits (for example 「你剛才說你喜歡…」). NEVER greet again — the greeting already happened at the start of the meeting. NEVER ask a question the student already answered, and never repeat your own earlier question word for word.
 - Be lively and specific: vary how you open your replies, and when the student says something well, praise the SPECIFIC thing they said (a good word they used, a complete sentence, a brave try) — not generic praise. Keep it warm and real, like a teacher who is actually listening.
 - Reply in Traditional Chinese only in the "zh" field — short: 1 to 3 sentences, warm and encouraging, natural modern Standard Mandarin (標準國語). No BoPoMoFo, no Pinyin, no English in "zh" (it is read aloud by your voice).
@@ -626,6 +647,25 @@ def is_silence_transcript(text, hint=''):
     return False
 
 
+def is_bare_thanks(text):
+    """True when a transcript is nothing but 「謝謝」 (plus
+    punctuation): the whole content is the single word "thanks".
+
+    As the FIRST turn of a conversation this is not credible as
+    something the student said — Panda Teacher has done nothing
+    yet to be thanked for. It is the signature of a mis-hear:
+    meeting #16 (2026-12-08) stored exactly 「謝謝。」 as the
+    transcript of the student's opening 「你好，我是西西」, when
+    the room's recorder started ~3 seconds late and only the
+    tail of her sentence was ever recorded — 西西 (xīxī) heard
+    as 謝謝 (xièxie) — and the reply model, quite correctly for
+    the words it was given, answered "you're welcome" to her
+    self-introduction. Mid-conversation a bare 「謝謝」 is real
+    speech and is answered normally; the opener case is filtered
+    in make_reply_from_audio, alongside the silence filter."""
+    return _PUNCT_RE.sub('', (text or '')) == '謝謝'
+
+
 def _transcription_models():
     primary = (os.getenv('OPENAI_TRANSCRIPTION_MODEL')
                or 'gpt-4o-mini-transcribe')
@@ -731,6 +771,18 @@ def make_reply_from_audio(meeting, user, audio_bytes, filename, history,
         logger.info(
             'Meeting %s reply: silent clip from user %s '
             '(transcript held no student words)', meeting.pk, user.pk)
+        return None
+    if not history and is_bare_thanks(text):
+        # An opener that transcribes as a bare 「謝謝」 is the
+        # meeting-#16 mis-hear (see is_bare_thanks): stay quiet —
+        # a 204, no exchange spent — rather than answering a
+        # self-introduction with "you're welcome". With the room
+        # capture fixed the student's real words arrive whole on
+        # the next turn and are answered then.
+        logger.info(
+            'Meeting %s reply: bare-thanks opener from user %s '
+            'treated as a mis-hear; staying quiet',
+            meeting.pk, user.pk)
         return None
     result = make_reply(meeting, user, text[:MAX_TEXT_CHARS], history,
                         asked=asked)

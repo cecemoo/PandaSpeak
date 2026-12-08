@@ -1144,9 +1144,17 @@ class SoloReplyTests(TestCase):
         self.assertContains(response, 'function startRecorder()')
         self.assertContains(
             response, 'if (muted) primeCapture();')
-        self.assertContains(response, 'primeCapture();\n'
-                            '              api.executeCommand'
-                            "('toggleAudio')")
+        # Meeting 16 (2026-12-08): the Speak gesture primes the
+        # CAPTURE before the voice meter. The meter's build had
+        # it the other way round, the two mic requests serialised
+        # in her Chrome, and the recorder started ~3 s after the
+        # tap — the head of her first sentence was never
+        # recorded. The bar-mic handler already had this order;
+        # both controls now agree.
+        html = response.content.decode('utf-8')
+        handler = html.index("speakBtn.addEventListener('pointerdown'")
+        self.assertLess(html.index('primeCapture();', handler),
+                        html.index('primeVoiceMeter();', handler))
         # The silent latch is gone; problems are shown, not hidden.
         self.assertNotContains(response, 'capDead')
         self.assertContains(response, 'function showProblem()')
@@ -1467,6 +1475,161 @@ class SoloReplyTests(TestCase):
             '我喜歡吃宮保雞丁', hint))
         self.assertFalse(is_silence_transcript(
             '我昨天去買蘋果', hint))
+
+    # -- Meeting #16 (2026-12-08): 「你好，我是西西」 answered
+    # with 「不客氣…」. The stored conversation state proved the
+    # chain: the only user turn on record was 「謝謝。」 — the
+    # recorder had started ~3 s late (the voice meter's mic
+    # request went first in the Speak gesture), the head of her
+    # sentence was never recorded, and the surviving tail 西西
+    # (xīxī) was transcribed as 謝謝 (xièxie). The reply model
+    # answered the transcript it was given. The tests below pin
+    # every layer of the fix: the words themselves get a greeting
+    # that acknowledges the introduction; the mis-heard opener is
+    # not answered at all; a real mid-conversation thanks still
+    # is; and the room page carries the capture/meter wiring.
+
+    def test_bare_thanks_detection(self):
+        from .meeting_reply import is_bare_thanks
+        for text in ('謝謝', '謝謝。', '謝謝！', ' 謝謝 '):
+            self.assertTrue(is_bare_thanks(text), text)
+        for text in ('謝謝老師', '謝謝你', '我想說謝謝', '不謝',
+                     '你好，我是西西', ''):
+            self.assertFalse(is_bare_thanks(text), text)
+
+    def test_bare_thanks_opener_is_treated_as_a_mishear(self):
+        # The exact transcript meeting 16 stored, as the FIRST
+        # turn: no reply is generated at all (204 — the panda
+        # stays quiet and keeps listening, no exchange spent), so
+        # no 「不客氣」 can ever come back for it. Only the
+        # transcription call may happen.
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            calls = self._fake_openai_with_transcription('謝謝。')
+            with self._fake_tts():
+                response = self._post_audio(history=[])
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('transcriptions', calls[0][0])
+
+    def test_bare_thanks_after_an_exchange_is_answered(self):
+        # The guard is opener-only: once the conversation is
+        # under way, a real 「謝謝」 still gets its answer.
+        history = [
+            {'role': 'user', 'content': '這個詞是什麼意思？'},
+            {'role': 'assistant', 'content': '我來解釋給你聽。'},
+        ]
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            calls = self._fake_openai_with_transcription('謝謝。')
+            with self._fake_tts():
+                response = self._post_audio(history=history)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['student_text'], '謝謝。')
+        self.assertEqual(len(calls), 2)
+
+    def test_first_utterance_introduction_gets_a_greeting(self):
+        # The regression case itself: a first utterance of
+        # 「你好，我是西西」, transcribed whole, MUST be answered
+        # with a greeting that acknowledges the introduction —
+        # never 「不客氣」. The fake model plays the prompt's
+        # introduction rule; the assertions pin the plumbing:
+        # the introduction reaches the model as the first user
+        # turn, the system prompt carries the rule, and the
+        # greeting comes back (and is recorded) as the reply.
+        from . import meeting_reply
+        greeting = ('西西你好！很高興認識你，我是熊貓老師。'
+                    '今天想先聊什麼？')
+        reply_payload = json.dumps({'zh': greeting,
+                                    'en': 'Hi Xixi!'})
+        calls = []
+
+        def fake_post(url, **kwargs):
+            calls.append((url, kwargs))
+            response = mock.Mock()
+            response.raise_for_status.return_value = None
+            response.status_code = 200
+            if 'transcriptions' in url:
+                response.json.return_value = {'text': '你好，我是西西'}
+            else:
+                response.json.return_value = {
+                    'output_text': reply_payload}
+            return response
+
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with mock.patch('student.meeting_reply.requests.post',
+                            side_effect=fake_post), self._fake_tts():
+                response = self._post_audio(history=[])
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['student_text'], '你好，我是西西')
+        self.assertEqual(data['zh'], greeting)
+        self.assertNotIn('不客氣', data['zh'])
+        # The reply call: the introduction is the model's last
+        # (and first) user turn, and the system prompt tells it
+        # an introduced name wins over the room name.
+        reply_input = calls[1][1]['json']['input']
+        self.assertEqual(reply_input[-1],
+                         {'role': 'user', 'content': '你好，我是西西'})
+        self.assertIn('INTRODUCTIONS', reply_input[0]['content'])
+        self.assertIn('wins over the room name',
+                      reply_input[0]['content'])
+        # And the exchange is on the server-side record, so the
+        # conversation builds on the introduction from here.
+        state = meeting_reply.load_convo_state(
+            self.client.session, self.meeting)
+        self.assertEqual(
+            [turn['content'] for turn in state['history']],
+            ['你好，我是西西', greeting])
+
+    def test_room_wires_the_meeting16_fixes(self):
+        # The room half of meeting 16 (see the template's own
+        # comments): one microphone in solo mode, the recorder
+        # starting the moment the mic lands, and a dead stream
+        # re-opened instead of latching "unsupported" — the same
+        # meeting's 30 s rollover throw (capture_error:
+        # NotSupportedError at exactly MAX_UTTER_MS) had put the
+        # fallback note up and silenced the panda for the rest
+        # of the meeting.
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        # The meter borrows the capture's stream in solo mode.
+        self.assertContains(response, 'function attachVoiceMeter(')
+        self.assertContains(
+            response,
+            'if (capStream) { attachVoiceMeter(capStream, false);'
+            ' return; }')
+        # …and attaches the moment the capture's stream lands.
+        self.assertContains(response, 'syncVoiceMeter();')
+        # The recorder no longer waits for Jitsi's mute event
+        # once the mic stream exists: inside openMic, the start
+        # condition carries no mute condition at all. (The
+        # engagement paths in graceCheck/pollSettled keep their
+        # own — they only decide whether to ask maybeStartListening
+        # to try, and it applies the mute rule itself.)
+        mic_start = html.index('function openMic()')
+        mic_end = html.index('function primeCapture()')
+        mic_body = html[mic_start:mic_end]
+        self.assertIn('if (convoActive() && !replyBusy && !capOn) {',
+                      mic_body)
+        self.assertNotIn('&& !muted', mic_body)
+        # A recorder that will not start is a dead stream to
+        # re-open (once), never an "unsupported" latch: the
+        # startRecorder body routes its failures to
+        # recorderFailed and never sets the unsupported state.
+        start = html.index('function startRecorder()')
+        end = html.index('function maybeStartListening()')
+        body = html[start:end]
+        self.assertIn('recorderFailed(e)', body)
+        self.assertNotIn("capProblem = 'unsupported'", body)
+        self.assertContains(response, 'function recorderFailed(e)')
+        self.assertContains(response, 'function streamLive()')
+        self.assertContains(response, 'function dropHeldStream()')
+        self.assertContains(response, "beacon('capture_reopen')")
 
 
 class RoomBeaconTests(TestCase):
