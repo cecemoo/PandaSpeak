@@ -5,6 +5,7 @@ from .models import (
     BuddyReport, CulturalInsight, CulturalInsightUnlock, LanguageTest,
     StudentSpeakingAnswer, StudentTestSubmission, StudentListeningAnswer,
     StudyBuddyProfile, TreasureHuntProgress, WeeklyStudentPoints,
+    WordChainRecord,
     WeeklyTeamPoints,
 )
 
@@ -143,3 +144,11 @@ class StudentTestSubmissionAdmin(admin.ModelAdmin):
         if obj.speaking_answers.filter(score__isnull=True).exists():
             return 'Waiting for speaking grade'
         return 'Completed'
+
+
+@admin.register(WordChainRecord)
+class WordChainRecordAdmin(admin.ModelAdmin):
+    list_display = ('student', 'best_chain_length', 'games_played', 'games_won', 'updated_at')
+    list_filter = ()
+    search_fields = ('student__email',)
+    readonly_fields = ('created_at', 'updated_at')

@@ -1,0 +1,189 @@
+{% extends 'account/base.html' %}
+{% load static %}
+{% block content %}
+<style>
+.wc-wrap{max-width:820px;margin:0 auto}
+.wc-card{background:#fffdf6;border:1px solid #f0dfc8;border-radius:18px;padding:22px;color:#2b2118;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.wc-hud{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;margin-bottom:14px}
+.wc-pill{background:#fdf1e3;border:1px solid #f3d3ac;color:#9a3412;border-radius:999px;padding:4px 14px;font-weight:700}
+.wc-panda{display:flex;align-items:center;gap:14px;background:#fdf6ec;border:1px solid #f3e2c7;border-radius:14px;padding:12px 16px;margin-bottom:14px}
+.wc-panda img{width:64px;height:64px;border-radius:50%}
+.wc-panda p{margin:0}
+.wc-chain{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin:6px 0 16px}
+.wc-link{display:flex;align-items:center}
+.wc-word{background:#fff;border:2px solid #fdba74;border-radius:12px;padding:8px 12px;text-align:center;min-width:96px}
+.wc-word.panda-turn{border-color:#f59e0b;background:#fffbeb}
+.wc-word .wc-chars{font-size:1.45rem;font-weight:800;line-height:1.15;letter-spacing:1px}
+.wc-word .wc-chars .wc-join{color:#ea580c}
+.wc-word .wc-rom{font-size:.78rem;color:#7c5a3a}
+.wc-word .wc-mean{font-size:.78rem;color:#57534e}
+.wc-arrow{font-size:1.2rem;color:#ea580c;padding:0 5px;font-weight:800}
+.wc-needed{background:#fff7ed;border:1px dashed #ea580c;border-radius:12px;padding:10px 14px;margin-bottom:12px}
+.wc-needed strong{color:#c2410c;font-size:1.15rem}
+.wc-cands{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.wc-chip{border:2px solid #fed7aa;background:#fff;border-radius:999px;padding:7px 14px;font-size:1rem;font-weight:700;color:#7c2d12;cursor:pointer;transition:transform .08s,background .15s}
+.wc-chip:hover{background:#ffedd5;transform:translateY(-1px)}
+.wc-chip small{display:block;font-weight:500;font-size:.7rem;color:#78716c}
+.wc-msg{border-radius:12px;padding:10px 14px;margin-bottom:12px;display:none}
+.wc-msg.error{display:block;background:#fef2f2;border:1px solid #fca5a5;color:#991b1b}
+.wc-msg.good{display:block;background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46}
+.wc-howto{background:#fdf6ec;border:1px solid #f3e2c7;border-radius:14px;padding:14px 18px;margin-top:16px}
+.wc-howto h5{color:#9a3412;margin-bottom:8px}
+.wc-howto li{margin-bottom:4px}
+.wc-empty{color:#78716c;text-align:center;padding:18px 0}
+@media (max-width:560px){.wc-word{min-width:82px}.wc-word .wc-chars{font-size:1.25rem}}
+</style>
+<main class="main"><section class="section" style="padding-top:110px"><div class="container wc-wrap">
+<div class="text-center mb-4"><h1>🔗 Word Chain 接龍遊戲</h1><p>Build the longest chain you can — every word must start with the last character of the word before it. Out-chain the panda to win!</p></div>
+<div class="wc-card">
+  <div class="wc-hud">
+    <span class="wc-pill">🔗 Chain length: <span id="wcScore">0</span></span>
+    <span class="wc-pill">🏆 Your best: <span id="wcBest">{{ best_chain_length }}</span></span>
+    <span class="wc-pill">📚 {{ level_label }} words</span>
+  </div>
+  <div class="wc-panda">
+    <img src="{% static 'assets/img/panda-assistant.png' %}" alt="PandaSpeak panda">
+    <p id="wcPandaSays"><strong>🐼 Panda:</strong> Tap <strong>New Game</strong> and I will start a chain. Then play a word that begins with my word's last character!</p>
+  </div>
+  <div class="wc-msg" id="wcMsg" role="alert"></div>
+  <div class="wc-chain" id="wcChain"><p class="wc-empty" id="wcEmpty">No chain yet — start a new game!</p></div>
+  <div class="wc-needed" id="wcNeeded" style="display:none"></div>
+  <div class="input-group mb-3">
+    <input type="text" class="form-control form-control-lg" id="wcInput" placeholder="Type your word in Chinese characters…" autocomplete="off" disabled>
+    <button type="button" class="btn btn-warning fw-bold" id="wcPlayBtn" disabled>Play Word</button>
+  </div>
+  <div id="wcCandWrap" style="display:none">
+    <p class="mb-2"><strong>Suggested words</strong> <span class="text-muted small">(tap one to play it)</span>:</p>
+    <div class="wc-cands" id="wcCands"></div>
+  </div>
+  <div class="d-flex flex-wrap gap-2 justify-content-center mt-2">
+    <button type="button" class="btn btn-success rounded-pill px-4" id="wcNewBtn">▶ New Game</button>
+    <button type="button" class="btn btn-outline-warning rounded-pill px-4" id="wcHintBtn" disabled>💡 Hint</button>
+    <button type="button" class="btn btn-outline-secondary rounded-pill px-4" id="wcEndBtn" disabled>End Game</button>
+    <a href="{% url 'student_dashboard' %}" class="btn btn-outline-success rounded-pill px-4">Back to Dashboard</a>
+  </div>
+  <div class="wc-howto">
+    <h5>❓ How to Play</h5>
+    <ol class="mb-0">
+      <li>The panda starts the chain with a word from your level, like <strong>中文</strong>.</li>
+      <li>Play a word that <strong>starts with the last character</strong> of the previous word — 中文 ends with 文， so 文學 works!</li>
+      <li>Type your word, or tap one of the suggested words. Words must come from your PandaSpeak vocabulary, and no word can be used twice in one chain.</li>
+      <li>Stuck? Tap <strong>💡 Hint</strong> to see every suggested word. The panda answers after each of your words — if the panda has no word left, <strong>you win the chain!</strong></li>
+      <li>Your score is the chain length. Your best chain is saved and shown at the top.</li>
+    </ol>
+  </div>
+</div>
+</div></section></main>
+<script>
+(function(){
+"use strict";
+var NEW_URL="{% url 'word_chain_new' %}",PLAY_URL="{% url 'word_chain_play' %}";
+var chainEl=document.getElementById('wcChain'),scoreEl=document.getElementById('wcScore'),
+bestEl=document.getElementById('wcBest'),msgEl=document.getElementById('wcMsg'),
+neededEl=document.getElementById('wcNeeded'),inputEl=document.getElementById('wcInput'),
+playBtn=document.getElementById('wcPlayBtn'),newBtn=document.getElementById('wcNewBtn'),
+hintBtn=document.getElementById('wcHintBtn'),endBtn=document.getElementById('wcEndBtn'),
+candWrap=document.getElementById('wcCandWrap'),candsEl=document.getElementById('wcCands'),
+pandaSays=document.getElementById('wcPandaSays');
+var chain=[],candidates=[],playing=false,busy=false;
+function csrf(){var m=document.cookie.match(/csrftoken=([^;]+)/);return m?decodeURIComponent(m[1]):''}
+function esc(s){var d=document.createElement('div');d.textContent=s||'';return d.innerHTML}
+function post(url,body){
+  return fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf(),'X-Requested-With':'XMLHttpRequest'},body:JSON.stringify(body||{})})
+  .then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})});
+}
+function showMsg(text,kind){msgEl.textContent=text;msgEl.className='wc-msg '+(kind||'error')}
+function clearMsg(){msgEl.textContent='';msgEl.className='wc-msg'}
+function renderChain(){
+  chainEl.innerHTML='';
+  if(!chain.length){chainEl.innerHTML='<p class="wc-empty">No chain yet — start a new game!</p>'}
+  chain.forEach(function(item,i){
+    var link=document.createElement('div');link.className='wc-link';
+    if(i>0){var arrow=document.createElement('span');arrow.className='wc-arrow';arrow.textContent='➜';link.appendChild(arrow)}
+    var box=document.createElement('div');box.className='wc-word'+(i%2===1?' panda-turn':'');
+    var chars=esc(item.word);
+    if(i>0){chars='<span class="wc-join">'+esc(item.word.charAt(0))+'</span>'+esc(item.word.slice(1))}
+    box.innerHTML='<div class="wc-chars">'+chars+'</div>'+
+      (item.bopomofo||item.pinyin?'<div class="wc-rom">'+esc(item.bopomofo)+(item.bopomofo&&item.pinyin?' · ':'')+esc(item.pinyin)+'</div>':'')+
+      (item.meaning?'<div class="wc-mean">'+esc(item.meaning)+'</div>':'');
+    link.appendChild(box);chainEl.appendChild(link);
+  });
+  scoreEl.textContent=chain.length;
+}
+function renderCandidates(showAll){
+  candsEl.innerHTML='';
+  var list=showAll?candidates:candidates.slice(0,3);
+  list.forEach(function(item){
+    var chip=document.createElement('button');chip.type='button';chip.className='wc-chip';
+    chip.innerHTML=esc(item.word)+'<small>'+esc(item.bopomofo||item.pinyin||'')+(item.meaning?' · '+esc(item.meaning):'')+'</small>';
+    chip.addEventListener('click',function(){playWord(item.word)});
+    candsEl.appendChild(chip);
+  });
+  candWrap.style.display=candidates.length?'block':'none';
+}
+function setPlaying(on){
+  playing=on;
+  inputEl.disabled=!on;playBtn.disabled=!on;hintBtn.disabled=!on;endBtn.disabled=!on;
+  if(on){inputEl.focus()}
+}
+function applyState(j,sayText){
+  chain=j.chain||[];candidates=j.candidates||[];
+  bestEl.textContent=j.best;
+  renderChain();renderCandidates(false);
+  if(chain.length){
+    neededEl.style.display='block';
+    neededEl.innerHTML='Next word must start with <strong>「'+esc(j.needed_char||'')+'」</strong> — the last character of 「'+esc(chain[chain.length-1].word)+'」.';
+  }else{neededEl.style.display='none'}
+  if(sayText){pandaSays.innerHTML='<strong>🐼 Panda:</strong> '+esc(sayText)}
+}
+function newGame(){
+  if(busy)return;busy=true;clearMsg();
+  post(NEW_URL,{}).then(function(res){
+    busy=false;
+    if(!res.ok){showMsg(res.j.error||'Could not start a game. Please try again.','error');return}
+    applyState(res.j,'My first word is 「'+res.j.chain[0].word+'」. Your turn — play a word that starts with 「'+res.j.needed_char+'」!');
+    setPlaying(true);
+  }).catch(function(){busy=false;showMsg('Could not start a game. Please try again.','error')});
+}
+function playWord(word){
+  if(!playing||busy)return;
+  word=(word||'').trim();
+  if(!word){showMsg('Type a word first, or tap one of the suggested words.','error');return}
+  busy=true;clearMsg();
+  post(PLAY_URL,{chain:chain.map(function(c){return c.word}),word:word}).then(function(res){
+    busy=false;
+    var j=res.j;
+    if(!res.ok){showMsg(j.error||'Something went wrong. Please start a new game.','error');return}
+    if(j.status==='rejected'){
+      candidates=j.candidates||candidates;
+      renderCandidates(false);
+      showMsg(j.message,'error');
+      inputEl.focus();
+      return;
+    }
+    inputEl.value='';
+    if(j.status==='student_wins'){
+      applyState(j,j.message+' Final chain length: '+j.score+'.');
+      showMsg(j.message+' Final chain length: '+j.score+'. Tap New Game to play again.','good');
+      setPlaying(false);
+      neededEl.style.display='none';candWrap.style.display='none';
+      return;
+    }
+    var pandaWord=j.chain[j.chain.length-1];
+    applyState(j,'Good one! My word is 「'+pandaWord.word+'」. Your turn — start with 「'+j.needed_char+'」!');
+  }).catch(function(){busy=false;showMsg('Something went wrong. Please try again.','error')});
+}
+newBtn.addEventListener('click',newGame);
+playBtn.addEventListener('click',function(){playWord(inputEl.value)});
+inputEl.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();playWord(inputEl.value)}});
+hintBtn.addEventListener('click',function(){renderCandidates(true);candWrap.style.display=candidates.length?'block':'none';if(!candidates.length)showMsg('No suggested words this time — the panda may be about to win!','error')});
+endBtn.addEventListener('click',function(){
+  if(!playing)return;
+  setPlaying(false);neededEl.style.display='none';candWrap.style.display='none';
+  showMsg('Game ended. Final chain length: '+chain.length+'. Your best is '+bestEl.textContent+'. Tap New Game to play again.','good');
+  pandaSays.innerHTML='<strong>🐼 Panda:</strong> Good game! Tap <strong>New Game</strong> whenever you want another chain.';
+});
+renderChain();
+})();
+</script>
+{% endblock %}

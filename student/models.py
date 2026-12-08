@@ -670,3 +670,20 @@ class TeacherMeetingProfile(models.Model):
 
     def __str__(self):
         return f'{self.teacher} - meeting identity'
+
+
+class WordChainRecord(models.Model):
+    """Word Chain 接龍遊戲 per-student record: the student's longest
+    chain ever built against the panda, plus how many chains they have
+    started and won. One row per student; the game itself is stateless
+    (the chain travels with the client and is re-validated server-side
+    on every play), so this row only keeps the durable best."""
+    student = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='word_chain_record')
+    best_chain_length = models.PositiveIntegerField(default=0)
+    games_played = models.PositiveIntegerField(default=0)
+    games_won = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.student} - Word Chain best {self.best_chain_length}'

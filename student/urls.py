@@ -7,6 +7,7 @@ from . import subscription_guard_views
 from . import tone_views
 from . import challenge_views
 from . import word_drop_views
+from . import word_chain_views
 from . import treasure_hunt_views
 from . import study_buddy_views
 from . import ai_teacher_views, meeting_views
@@ -79,6 +80,9 @@ urlpatterns = [
     path('study-buddy/block/<int:user_id>/', study_buddy_views.study_buddy_block, name='study_buddy_block'),
     path('study-buddy/report/<int:user_id>/', study_buddy_views.study_buddy_report, name='study_buddy_report'),
     path('word-drop/', subscription_required(word_drop_views.word_drop), name='word_drop'),
+    path('word-chain/', subscription_required(word_chain_views.word_chain), name='word_chain'),
+    path('word-chain/new/', subscription_required(word_chain_views.word_chain_new), name='word_chain_new'),
+    path('word-chain/play/', subscription_required(word_chain_views.word_chain_play), name='word_chain_play'),
     path('word-drop/items/', subscription_required(word_drop_views.word_drop_items), name='word_drop_items'),
     path('dialogues/', subscription_required(dialogue_views.dialogue_categories), name='dialogue_categories'),
     path('dialogues/<slug:category_slug>/', subscription_required(dialogue_views.dialogue_topics), name='dialogue_topics'),
