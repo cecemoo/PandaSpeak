@@ -126,22 +126,61 @@ def _playable(word, gloss):
         'surname', '(archaic)', '(old)', '(dialect)', 'abbr.'))
 
 
-def options_starting_with(needed_char, used_words, rng=None):
-    """Playable fallback words starting with ``needed_char``, best
-    first: common 2-character words, then 3, then longer — shuffled
-    within each length tier so picks vary between games."""
-    _load()
-    rng = rng or random
-    tiers = {2: [], 3: [], 4: []}
-    for word in _by_first.get(needed_char, []):
-        if word in used_words:
-            continue
-        _pinyin, gloss = _by_word[word]
-        if _playable(word, gloss):
-            tiers.setdefault(len(word), []).append(word)
+def _tiered(words, rng):
+    """Words ordered best-first for picks: 2-character words, then 3,
+    then longer — shuffled within each length tier so picks vary
+    between games."""
+    tiers = {}
+    for word in words:
+        tiers.setdefault(len(word), []).append(word)
     ordered = []
     for length in (2, 3, 4, 5):
         tier = tiers.get(length, [])
         rng.shuffle(tier)
         ordered.extend(tier)
-    return [lookup(word) for word in ordered]
+    return ordered
+
+
+def options_starting_with(needed_char, used_words, rng=None):
+    """Playable fallback words starting with ``needed_char``, best
+    first: common 2-character words, then 3, then longer — shuffled
+    within each length tier so picks vary between games. Only
+    'ordinary' words (see _playable) are offered."""
+    _load()
+    rng = rng or random
+    words = []
+    for word in _by_first.get(needed_char, []):
+        if word in used_words:
+            continue
+        _pinyin, gloss = _by_word[word]
+        if _playable(word, gloss):
+            words.append(word)
+    return [lookup(word) for word in _tiered(words, rng)]
+
+
+def unfiltered_options_starting_with(needed_char, used_words, rng=None):
+    """EVERY unused dictionary word starting with ``needed_char``,
+    best first, WITHOUT the ordinary-word filter. The last resort for
+    chips and panda picks: some characters (199 in the index) have
+    real, validatable words that are all proper nouns, surnames or
+    dialect entries, so the filtered list comes back empty — a word
+    the student could legally play must never be hidden from them."""
+    _load()
+    rng = rng or random
+    words = [
+        word for word in _by_first.get(needed_char, [])
+        if word not in used_words
+    ]
+    return [lookup(word) for word in _tiered(words, rng)]
+
+
+def any_word_starting_with(needed_char, used_words):
+    """True when the FULL dictionary index (no playability filter) has
+    an unused word starting with ``needed_char`` — one half of the
+    dead-end test: a round is only over when neither the site pool nor
+    this index can continue the chain."""
+    _load()
+    return any(
+        word not in used_words
+        for word in _by_first.get(needed_char, [])
+    )

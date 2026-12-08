@@ -17,6 +17,14 @@ typed in Simplified characters is converted to Traditional (OpenCC
 's2tw', the same conversion the teacher forms apply to typed input)
 and accepted in its Traditional form when that resolves.
 
+Dead ends (Cece's ruling, Dec 8, 2026): when the panda's word leaves
+the student a character that NO unused word in the full pool (site +
+whole dictionary index) starts with, the round is over — the student
+loses it, the game says so and offers a new game. The player is never
+left staring at a rejection that points at suggestions that do not
+exist; candidate chips and panda picks likewise relax the dictionary's
+ordinary-word filter rather than hide a legally playable word.
+
 Only words of 2+ characters are chain links (a one-character word makes
 a poor link and the brief asks for 2+ to be preferred). The game itself
 is stateless: the chain travels with the client and is fully
@@ -109,7 +117,10 @@ def _index_by_first_char(pool):
 def candidates(pool, needed_char, used_words, limit=MAX_CANDIDATES, rng=None):
     """Serialized unused words starting with ``needed_char``: the site
     pool first; when the site has none for the character, fallback
-    dictionary words, so the student is never left without a hint."""
+    dictionary words, so the student is never left without a hint.
+    The dictionary's ordinary-word filter is relaxed when it would
+    hide every word: if any unused word the student could legally
+    play exists, at least one suggestion is always offered."""
     rng = rng or random
     options = [
         row for row in pool
@@ -120,7 +131,22 @@ def candidates(pool, needed_char, used_words, limit=MAX_CANDIDATES, rng=None):
     if options:
         return [serialize(row) for row in options[:limit]]
     fallback = word_chain_dict.options_starting_with(needed_char, used_words, rng)
+    if not fallback:
+        fallback = word_chain_dict.unfiltered_options_starting_with(
+            needed_char, used_words, rng)
     return [serialize(entry) for entry in fallback[:limit]]
+
+
+def has_continuation(pool, needed_char, used_words):
+    """True when a legal next word exists in the FULL playable pool —
+    an unused site Vocabulary word or any unused word in the whole
+    dictionary index (unfiltered). When this is False the round is a
+    dead end and must be ended, never left sitting with no move."""
+    for row in pool:
+        word = (row.word or '').strip()
+        if word.startswith(needed_char) and word not in used_words:
+            return True
+    return word_chain_dict.any_word_starting_with(needed_char, used_words)
 
 
 def choose_opening(pool, rng=None):
@@ -218,8 +244,10 @@ def validate_play(pool, chain_words, played):
 def panda_reply(pool, chain_words, rng=None):
     """The panda's next word: a random unused pool word starting with
     the chain's last character; when the site pool has none, a fallback
-    dictionary word. None only when neither source has a word (the
-    panda concedes and the student wins the chain)."""
+    dictionary word (the ordinary-word filter relaxed as a last
+    resort, so the panda only concedes when the full pool is truly
+    empty). None only when neither source has a word (the panda
+    concedes and the student wins the chain)."""
     rng = rng or random
     if not chain_words:
         return None
@@ -231,7 +259,11 @@ def panda_reply(pool, chain_words, rng=None):
     ]
     if options:
         return rng.choice(options)
-    fallback = word_chain_dict.options_starting_with(needed, set(chain_words), rng)
+    used = set(chain_words)
+    fallback = word_chain_dict.options_starting_with(needed, used, rng)
+    if not fallback:
+        fallback = word_chain_dict.unfiltered_options_starting_with(
+            needed, used, rng)
     if fallback:
         return fallback[0]
     return None

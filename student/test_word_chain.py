@@ -1,6 +1,7 @@
 """Tests for the Word Chain 接龍遊戲 game."""
 import json
 from decimal import Decimal
+from unittest import mock
 
 from django.test import TestCase
 from django.urls import reverse
@@ -225,6 +226,51 @@ class WordChainFallbackTests(TestCase):
         self.assertEqual(error['code'], 'unknown_word')
 
 
+class WordChainDeadEndTests(TestCase):
+    """Dead ends and the dictionary pick filter (Cece's live trap,
+    Dec 8 2026: …苗裔 → 裔胄 → 胄裔 left her needing a 裔 word; the
+    only one in the whole dictionary, 裔胄, was already used, yet the
+    game rejected her 裔族 pointing at suggestions that did not
+    exist, and the round never ended)."""
+
+    def setUp(self):
+        self.user = _subscriber('deadend@example.com')
+        _seed()
+        self.pool = wc.load_pool(self.user)
+
+    def test_has_continuation_checks_the_full_pool(self):
+        # 情 has no site word in the seed pool but many dictionary ones.
+        self.assertTrue(wc.has_continuation(self.pool, '情', {'心情'}))
+        # 轍 starts nothing in either source.
+        self.assertFalse(wc.has_continuation(self.pool, '轍', {'汽車', '車轍'}))
+
+    def test_the_yi_dead_end(self):
+        # 裔胄 is the ONLY 裔 word in the dictionary index: while it is
+        # unused the round is playable; once used, 裔 is a dead end.
+        self.assertTrue(wc.has_continuation(self.pool, '裔', set()))
+        self.assertFalse(wc.has_continuation(self.pool, '裔', {'裔胄'}))
+
+    def test_candidates_relax_the_filter_rather_than_hide_words(self):
+        # Every 伢 word in the dictionary is a dialect entry, so the
+        # ordinary-word filter empties the pick list — but 伢子 is a
+        # legally playable word and must still be suggested.
+        found = wc.candidates(self.pool, '伢', set())
+        self.assertTrue(found)
+        self.assertTrue(all(item['word'].startswith('伢') for item in found))
+        self.assertTrue(all(item['source'] == 'dictionary' for item in found))
+        for item in found:
+            self.assertIsNotNone(wc.resolve(self.pool, item['word']))
+
+    def test_panda_relaxes_the_filter_before_conceding(self):
+        # Only the chain's last character matters to the panda's pick:
+        # left with 伢 it must play a (dialect-filtered) dictionary
+        # word rather than concede while playable words exist.
+        reply = wc.panda_reply(self.pool, ['大伢'])
+        self.assertIsNotNone(reply)
+        self.assertTrue(reply.word.startswith('伢'))
+        self.assertEqual(reply.source, 'dictionary')
+
+
 class WordChainViewTests(TestCase):
     def setUp(self):
         self.user = _subscriber('player@example.com')
@@ -354,12 +400,93 @@ class WordChainViewTests(TestCase):
         response = self.client.get(reverse('word_chain'))
         self.assertContains(response, 'id="wcBest">3<')
 
+    def test_cece_live_case_the_yi_trap_ends_the_round(self):
+        # Her chain: 苗裔 → 裔胄 → 胄裔 (all dictionary words). The
+        # only 裔 word anywhere, 裔胄, is used, so her 裔族 play must
+        # end the round as a dead end — not a rejection pointing at
+        # suggestions that do not exist.
+        response = self._post(reverse('word_chain_play'), {
+            'chain': ['苗裔', '裔胄', '胄裔'], 'word': '裔族'})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['status'], 'dead_end')
+        self.assertNotIn('suggested', data['message'])
+        self.assertIn('裔', data['message'])
+        self.assertIn('new game', data['message'].lower())
+        self.assertEqual(data['score'], 3)
+        self.assertEqual([item['word'] for item in data['chain']],
+                         ['苗裔', '裔胄', '胄裔'])
+        record = WordChainRecord.objects.get(student=self.user)
+        self.assertEqual(record.games_won, 0)
+        self.assertEqual(record.best_chain_length, 3)
+
+    def test_rejection_with_no_suggestions_never_mentions_them(self):
+        # Defensive: if a rejection is ever built with an empty
+        # suggestion list, its message must not point at suggestions.
+        with mock.patch.object(wc, 'candidates', return_value=[]):
+            response = self._post(reverse('word_chain_play'), {
+                'chain': ['中文'], 'word': '龍蝦蝦'})
+        data = response.json()
+        self.assertEqual(data['status'], 'rejected')
+        self.assertEqual(data['candidates'], [])
+        self.assertNotIn('suggested', data['message'])
+
     def test_a_tampered_chain_is_refused(self):
         response = self._post(reverse('word_chain_play'), {
             'chain': ['中文', '蘋果'], 'word': '果汁'})
         self.assertEqual(response.status_code, 400)
         self.assertFalse(WordChainRecord.objects.filter(
             student=self.user, best_chain_length__gte=3).exists())
+
+
+class WordChainDeadEndViewTests(TestCase):
+    """The round ends the moment the panda's word leaves the student
+    no legal move. A four-word pool makes the panda's reply the only
+    possible one: 學車 can only be answered by 車轍, and 轍 starts
+    nothing anywhere."""
+
+    def setUp(self):
+        self.user = _subscriber('trap@example.com')
+        for word, pinyin, meaning in [
+                ('中文', 'zhong wen', 'Chinese language'),
+                ('文學', 'wen xue', 'literature'),
+                ('學車', 'xue che', 'learn to drive'),
+                ('車轍', 'che zhe', 'wheel rut')]:
+            Vocabulary.objects.create(
+                word=word, pinyin=pinyin, english_translation=meaning,
+                meaning=meaning, level='level1', visibility='all')
+        self.client.force_login(self.user)
+
+    def _post(self, url, payload):
+        return self.client.post(
+            url, data=json.dumps(payload), content_type='application/json')
+
+    def test_panda_word_that_traps_the_student_ends_the_round(self):
+        response = self._post(reverse('word_chain_play'), {
+            'chain': ['中文', '文學'], 'word': '學車'})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['status'], 'dead_end')
+        self.assertEqual([item['word'] for item in data['chain']],
+                         ['中文', '文學', '學車', '車轍'])
+        self.assertEqual(data['score'], 4)
+        self.assertIn('車轍', data['message'])
+        self.assertIn('轍', data['message'])
+        self.assertIn('new game', data['message'].lower())
+        # A lost round is recorded as played out, never as a win.
+        record = WordChainRecord.objects.get(student=self.user)
+        self.assertEqual(record.games_won, 0)
+        self.assertEqual(record.best_chain_length, 4)
+
+    def test_play_attempted_in_a_dead_end_state_ends_the_round(self):
+        response = self._post(reverse('word_chain_play'), {
+            'chain': ['中文', '文學', '學車', '車轍'], 'word': '轍環'})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['status'], 'dead_end')
+        self.assertNotIn('suggested', data['message'])
+        record = WordChainRecord.objects.get(student=self.user)
+        self.assertEqual(record.games_won, 0)
 
 
 class WordChainAccessTests(TestCase):

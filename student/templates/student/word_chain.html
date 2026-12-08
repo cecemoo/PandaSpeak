@@ -69,7 +69,7 @@
       <li>The panda starts the chain with a word from your level, like <strong>中文</strong>.</li>
       <li>Play a word that <strong>starts with the last character</strong> of the previous word — 中文 ends with 文， so 文學 works!</li>
       <li>Type your word, or tap one of the suggested words. Words must come from your PandaSpeak vocabulary, and no word can be used twice in one chain.</li>
-      <li>Stuck? Tap <strong>💡 Hint</strong> to see every suggested word. The panda answers after each of your words — if the panda has no word left, <strong>you win the chain!</strong></li>
+      <li>Stuck? Tap <strong>💡 Hint</strong> to see every suggested word. The panda answers after each of your words — if the panda has no word left, <strong>you win the chain!</strong> If no word starting with the character you are left with exists at all, the round ends and the panda takes it.</li>
       <li>Your score is the chain length. Your best chain is saved and shown at the top.</li>
     </ol>
   </div>
@@ -166,6 +166,14 @@ function playWord(word){
       return;
     }
     inputEl.value='';
+    if(j.status==='dead_end'){
+      applyState(j,j.message);
+      showMsg(j.message+' Final chain length: '+j.score+'. Tap New Game to play again.','error');
+      PandaSfx.play('over');
+      setPlaying(false);
+      neededEl.style.display='none';candWrap.style.display='none';
+      return;
+    }
     if(j.status==='student_wins'){
       applyState(j,j.message+' Final chain length: '+j.score+'.');
       showMsg(j.message+' Final chain length: '+j.score+'. Tap New Game to play again.','good');
