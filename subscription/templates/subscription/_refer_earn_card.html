@@ -1,16 +1,19 @@
 {% load static %}
 {% if not hide_refer_earn_card %}
 <style>
-.refer-earn-card{margin:0 0 28px;padding:24px;border-radius:18px;background:linear-gradient(135deg,rgba(120,72,10,.94),rgba(30,64,175,.9));border:1px solid rgba(251,191,36,.55);box-shadow:0 12px 30px rgba(0,0,0,.12);color:#fff}
-.refer-earn-card h3{margin:0 0 6px;color:#fff}
+.refer-earn-card{margin:0 0 28px;padding:24px;border-radius:18px;background:linear-gradient(135deg,rgba(120,72,10,.94),rgba(30,64,175,.9));border:1px solid rgba(251,191,36,.55);box-shadow:0 12px 30px rgba(0,0,0,.12);color:#fff;scroll-margin-bottom:120px}
+.refer-earn-card h3{margin:0;color:#fff;white-space:nowrap;font-size:1.4rem}
 .refer-earn-card p{margin:0;color:#fef3c7}
-.refer-earn-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}
+.refer-earn-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .refer-earn-badge{white-space:nowrap;padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.14);color:#fde68a;font-weight:800;font-size:.8rem}
+.refer-earn-intro{margin-top:8px!important;max-width:80ch;line-height:1.55}
 .refer-earn-share-row{display:flex;gap:10px;align-items:stretch;margin-top:16px}
-.refer-earn-link{flex:1;min-width:0;padding:11px 13px;border:1px solid rgba(255,255,255,.25);border-radius:12px;background:rgba(255,255,255,.1);color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.refer-earn-copy{border:0;border-radius:999px;padding:10px 18px;background:#fff;color:#92400e;font-weight:900;cursor:pointer}
-.refer-earn-stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
-.refer-earn-stat{padding:6px 10px;border-radius:999px;background:rgba(0,0,0,.18);font-size:.78rem;color:#fef3c7}
+.refer-earn-link{flex:1 1 auto;min-width:0;padding:11px 13px;border:1px solid rgba(255,255,255,.25);border-radius:12px;background:rgba(255,255,255,.1);color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.refer-earn-copy{flex:0 0 auto;white-space:nowrap;border:0;border-radius:999px;padding:10px 18px;background:#fff;color:#92400e;font-weight:900;cursor:pointer}
+.refer-earn-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+.refer-earn-stat{padding:10px 12px;border-radius:13px;background:rgba(0,0,0,.18);color:#fef3c7}
+.refer-earn-stat-label{display:block;font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#fde68a;margin-bottom:3px}
+.refer-earn-stat strong{display:block;font-size:1.05rem;color:#fff}
 .refer-earn-recent{margin-top:14px;padding:12px 14px;border-radius:13px;background:rgba(0,0,0,.15)}
 .refer-earn-recent h5{margin:0 0 8px;color:#fff;font-size:.9rem}
 .refer-earn-recent ul{list-style:none;margin:0;padding:0}
@@ -21,25 +24,24 @@
 .refer-earn-stripe strong{color:#fff}
 .refer-earn-stripe .btn-stripe{display:inline-block;margin-top:8px;border:0;border-radius:999px;padding:9px 18px;background:#635bff;color:#fff;font-weight:800;text-decoration:none;cursor:pointer}
 .refer-earn-terms{display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:.8rem;color:#fef3c7;text-align:left}
-@media(max-width:768px){.refer-earn-head{flex-direction:column}.refer-earn-share-row{flex-direction:column}.refer-earn-copy{align-self:flex-start}}
+@media(max-width:900px){.refer-earn-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:768px){.refer-earn-share-row{flex-direction:column}.refer-earn-copy{align-self:flex-start}}
 </style>
 <section class="refer-earn-card" aria-labelledby="refer-earn-title">
   <div class="refer-earn-head">
-    <div>
-      <h3 id="refer-earn-title">💰 Refer &amp; Earn</h3>
-      <p>$1 every time a student you referred pays — $1 for each base subscription payment and $1 for each Plus payment. Earnings are paid monthly to your connected Stripe account (minimum payout $10).</p>
-    </div>
+    <h3 id="refer-earn-title">💰 Refer &amp; Earn</h3>
     <span class="refer-earn-badge">$1 per payment</span>
   </div>
+  <p class="refer-earn-intro">$1 every time a student you referred pays — $1 for each base subscription payment and $1 for each Plus payment. Earnings are paid monthly to your connected Stripe account (minimum payout $10).</p>
   <div class="refer-earn-share-row">
     <div class="refer-earn-link" id="cash-referral-link" title="{{ cash_referral_url }}">{{ cash_referral_url }}</div>
     <button type="button" class="refer-earn-copy" id="copy-cash-referral-link">Copy Invite Link</button>
   </div>
   <div class="refer-earn-stats">
-    <span class="refer-earn-stat">Referred subscribers: <strong>{{ referred_subscribers }}</strong></span>
-    <span class="refer-earn-stat">Earned this month: <strong>${{ earnings_this_month }}</strong></span>
-    <span class="refer-earn-stat">Pending balance: <strong>${{ pending_balance }}</strong></span>
-    <span class="refer-earn-stat">Total earned: <strong>${{ total_earned }}</strong></span>
+    <div class="refer-earn-stat"><span class="refer-earn-stat-label">Referred subscribers</span><strong>{{ referred_subscribers }}</strong></div>
+    <div class="refer-earn-stat"><span class="refer-earn-stat-label">Earned this month</span><strong>${{ earnings_this_month }}</strong></div>
+    <div class="refer-earn-stat"><span class="refer-earn-stat-label">Pending balance</span><strong>${{ pending_balance }}</strong></div>
+    <div class="refer-earn-stat"><span class="refer-earn-stat-label">Total earned</span><strong>${{ total_earned }}</strong></div>
   </div>
   {% if recent_earnings %}
   <div class="refer-earn-recent">
