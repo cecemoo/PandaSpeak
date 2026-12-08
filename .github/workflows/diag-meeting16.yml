@@ -1,0 +1,68 @@
+name: Diag meeting 16 (one-off, remove after use)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull meeting 16 records from EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 10m
+          script: |
+            set +e
+            cd ~/PandaSpeak
+            source venv/bin/activate
+            echo "===== SERVER TIME ====="
+            date -u
+            echo "===== MEETING + SESSION STATE ====="
+            python manage.py shell <<'PYEOF'
+            import json
+            from django.contrib.sessions.models import Session
+            from django.contrib.auth import get_user_model
+            from django.utils import timezone
+            from student.models import VirtualMeeting, MeetingOptIn
+
+            m = VirtualMeeting.objects.get(pk=16)
+            print('MEETING 16:', m.topic, '| starts_at:', m.starts_at,
+                  '| tz:', m.timezone_name, '| room:', m.room_name)
+            for oi in MeetingOptIn.objects.filter(meeting=m):
+                print('OPTIN user pk=%s username=%s' % (oi.user_id, oi.user.username))
+
+            target = 'meeting_convo:16'
+            found = 0
+            for s in Session.objects.filter(expire_date__gte=timezone.now()):
+                try:
+                    data = s.get_decoded()
+                except Exception:
+                    continue
+                if target in data:
+                    found += 1
+                    uid = data.get('_auth_user_id')
+                    uname = ''
+                    if uid:
+                        try:
+                            uname = get_user_model().objects.get(pk=int(uid)).username
+                        except Exception:
+                            pass
+                    print('--- SESSION', s.session_key, 'auth_user:', uid, uname)
+                    print(json.dumps(data[target], ensure_ascii=False, indent=1))
+            print('sessions with meeting_convo:16 ->', found)
+            PYEOF
+            echo "===== AUDIO CACHE meeting_audio/16 ====="
+            ls -la --time-style=full-iso media/meeting_audio/16/ 2>/dev/null
+            echo "===== LOG FILES PRESENT ====="
+            ls -la *.log 2>/dev/null
+            echo "===== BEACON GREP IN HOME LOGS ====="
+            grep -h "meeting room beacon meeting=16" *.log 2>/dev/null | tail -60
+            grep -h "Meeting 16" *.log 2>/dev/null | tail -40
+            echo "===== SERVICES ====="
+            systemctl list-units --type=service --all 2>/dev/null | grep -iE "gunicorn|panda|django" | head
+            echo "===== JOURNAL 00:50-01:30 UTC ====="
+            journalctl --no-pager --since "2026-12-08 00:50:00" --until "2026-12-08 01:30:00" 2>/dev/null | grep -E "beacon meeting=16|Meeting 16|meeting=16" | tail -100
+            echo "===== DONE ====="
