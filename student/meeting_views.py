@@ -320,7 +320,14 @@ def meeting_solo_reply(request, pk):
         return JsonResponse(
             {'error': 'Panda Teacher could not answer just now — '
                       'please try again in a moment.'}, status=503)
-    meeting_reply.record_turn(state, text, result['zh'])
+    if result.get('fallback'):
+        # Generation failed and the panda answered with the
+        # spoken say-it-again fallback (meeting #18): keep the
+        # student's words on the record WITHOUT storing the
+        # fallback as an exchange, so the thread survives.
+        meeting_reply.record_unanswered_turn(state, text)
+    else:
+        meeting_reply.record_turn(state, text, result['zh'])
     meeting_reply.save_convo_state(request.session, meeting, state)
     meeting_reply.record_exchange(meeting, request.user)
     return JsonResponse(result)
@@ -364,8 +371,17 @@ def _solo_reply_from_audio(request, meeting, upload):
                       'please try again in a moment.'}, status=503)
     if result is None:
         return HttpResponse(status=204)
-    meeting_reply.record_turn(state, result.get('student_text'),
-                              result['zh'])
+    if result.get('fallback'):
+        # Generation failed and the panda answered with the
+        # spoken say-it-again fallback (meeting #18): keep the
+        # student's transcribed words on the record WITHOUT
+        # storing the fallback as an exchange, so the next reply
+        # can pick the thread back up.
+        meeting_reply.record_unanswered_turn(
+            state, result.get('student_text'))
+    else:
+        meeting_reply.record_turn(state, result.get('student_text'),
+                                  result['zh'])
     meeting_reply.save_convo_state(request.session, meeting, state)
     meeting_reply.record_exchange(meeting, request.user)
     return JsonResponse(result)

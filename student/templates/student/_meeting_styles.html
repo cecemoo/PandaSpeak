@@ -182,6 +182,17 @@ section.mt-section-few{padding:16px 0 24px}
    visually subordinate bar under the stage — it shows no people. */
 .mt-call-note{font-size:.8rem;text-align:center;margin:18px 0 6px}
 #mt-call{position:relative;width:100%;max-width:560px;height:96px;margin:0 auto;background:#0b1622;border:1px solid rgba(125,190,235,.25);border-radius:12px;overflow:hidden}
+/* The Jitsi frame itself must never PAINT anything (Cece,
+   2026-12-08, meeting 18: a Jitsi avatar placeholder disc —
+   a blue circle with an initial — appeared on top of the
+   scene, covering the Speak button's text). The frame is an
+   audio pipe under our own bar; visibility:hidden keeps it
+   loaded and its WebRTC/audio connection fully live (unlike
+   display:none it changes nothing about the frame's
+   behaviour) while making it impossible for any Jitsi visual
+   — avatar placeholder, filmstrip, video tile, watermark,
+   speaking indicator — to show anywhere on the page. */
+#mt-call iframe{visibility:hidden}
 /* The room's own call bar, covering the Jitsi frame: the embed's
    native toolbar is disabled (its logo sat at the left and its
    mute/hangup buttons landed off-centre in this slim bar), so the

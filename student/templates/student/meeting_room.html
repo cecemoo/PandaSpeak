@@ -679,6 +679,7 @@
         var STATE_THINKING = '🐼 …';
         var STATE_DENIED = '🐼 麥克風還沒開啟，熊貓老師聽不到你。請點網址列的 🎙 圖示，允許這個網站使用麥克風，再按一次 Speak。Panda Teacher needs microphone access — tap the 🎙 icon in the address bar, allow the microphone, then tap Speak again.';
         var STATE_UNSUPPORTED = '🐼 這個瀏覽器沒辦法讓熊貓老師聽你說話，我們先用提示一起練習。Panda Teacher can\'t listen in this browser — let\'s practise with the prompts instead.';
+        var STATE_NOT_HEARD = '🐼 不好意思，我剛才沒有聽清楚。再點一次 Speak，慢慢再說一次好嗎？Panda Teacher didn\'t catch that — tap Speak and say it again.';
 
         function convoActive(){
           return !ended && inConference && remoteCount === 0;
@@ -1101,6 +1102,32 @@
             else pandaState('');
             maybeStartListening();
           }
+          function fail(){
+            // A reply error must never be invisible (meeting
+            // #18: the endpoint's 503 landed while she was
+            // muted, the old path ran done() — which cleared
+            // the state line — and the room simply sat there:
+            // her turn was gone and nothing said so). Show the
+            // say-it-again line instead, and leave the states
+            // consistent: if she is Live, listening resumes and
+            // its own state line takes over once the mic is
+            // rolling; if she is muted, maybeStartListening
+            // stands down and the invitation stays on screen
+            // until she taps Speak. The grace clock restarts
+            // too, so a companion prompt does not barge in on
+            // top of the message.
+            if (settled) return;
+            settled = true;
+            if (epoch !== convoEpoch) return;
+            replyBusy = false;
+            replyAudio = null;
+            pandaMood('');
+            lastActivityAt = Date.now();
+            beacon('reply_error_shown');
+            if (capProblem) showProblem();
+            else pandaState(STATE_NOT_HEARD);
+            maybeStartListening();
+          }
           var ext = 'webm';
           if (blob.type.indexOf('mp4') >= 0) ext = 'mp4';
           else if (blob.type.indexOf('ogg') >= 0) ext = 'ogg';
@@ -1125,13 +1152,21 @@
           }).then(function(res){
             if (!res) return;
             if (epoch !== convoEpoch) { done(); return; }
-            if (!res.ok || !res.data || !res.data.zh) { done(); return; }
+            if (!res.ok || !res.data || !res.data.zh) { fail(); return; }
             var zh = res.data.zh, en = res.data.en || '';
             if (res.data.student_text) {
               replyHistory.push(
                 {role: 'user', content: res.data.student_text});
             }
-            replyHistory.push({role: 'assistant', content: zh});
+            // A fallback reply (the panda's spoken say-it-again
+            // line, when generation failed on the server) is
+            // heard and read like any line — but it is NOT an
+            // exchange: the server kept only the student's
+            // words, so the client copy must not invent the
+            // assistant turn either.
+            if (!res.data.fallback) {
+              replyHistory.push({role: 'assistant', content: zh});
+            }
             // The rolling memory the server prompt builds on:
             // the last ~6 turns (12 entries), matching
             // meeting_reply.MAX_HISTORY_ITEMS.
@@ -1175,7 +1210,7 @@
             }
           }).catch(function(){
             beacon('reply_status:error');
-            done();
+            fail();
           });
         }
         function stopConversation(){
@@ -1591,7 +1626,19 @@
               // through the API below.
               toolbarButtons: [],
               prejoinPageEnabled: false,
-              disableDeepLinking: true
+              disableDeepLinking: true,
+              // No picture-in-picture, ever (Cece, 2026-12-08,
+              // meeting 18): the current external API arms an
+              // IntersectionObserver on the embed and pops the
+              // conference into a floating always-on-top PiP
+              // window — which renders the on-stage participant's
+              // avatar placeholder — whenever this slim bar
+              // scrolls out of view; in meeting 18 that avatar
+              // disc landed on top of the Speak button. `disabled`
+              // is the kill switch the API itself checks before
+              // arming that observer, and it disables the
+              // in-conference PiP feature as well.
+              pip: { disabled: true, enableBrowserPiP: false }
             },
             interfaceConfigOverwrite: {
               TOOLBAR_BUTTONS: [],

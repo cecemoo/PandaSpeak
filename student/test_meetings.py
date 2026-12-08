@@ -695,6 +695,32 @@ class IdentityTests(TestCase):
         self.assertEqual(identity['role'], 'Student')
         self.assertEqual(identity['image']['emoji'], '🦊')
 
+    def test_student_identity_prefers_nickname_even_without_toggle(self):
+        # Cece (2026-12-08, meeting 18): a student who SET a nickname
+        # appears under it in the meeting room even when the Study
+        # Buddy nickname-only toggle is off — the room name also
+        # feeds the Jitsi displayName (and the initial Jitsi draws
+        # from it), so the real name must never reach the room when
+        # a nickname exists. This is meeting 18's exact setup:
+        # nickname 'Dizzy Cloud', toggle off, real name shown.
+        StudyBuddyProfile.objects.create(
+            student=self.student, nickname='Dizzy Cloud',
+            nickname_only=False)
+        identity = meeting_helpers.participant_identity(self.student)
+        self.assertEqual(identity['name'], 'Dizzy Cloud')
+
+    def test_student_identity_falls_back_without_nickname(self):
+        # No nickname set: the current default (the Study Buddy
+        # public name — here the real display name) is unchanged.
+        StudyBuddyProfile.objects.create(
+            student=self.student, nickname='', nickname_only=False)
+        identity = meeting_helpers.participant_identity(self.student)
+        self.assertEqual(identity['name'], 'Pat Person')
+        # No profile at all: same fallback.
+        other = _user('id-noprofile@example.com')
+        identity = meeting_helpers.participant_identity(other)
+        self.assertEqual(identity['name'], 'Pat Person')
+
     def test_teacher_identity_settings_save_nickname_and_picture(self):
         url = reverse('teacher_identity_settings')
         self.client.force_login(self.teacher)
@@ -1036,16 +1062,37 @@ class SoloReplyTests(TestCase):
         self.assertEqual(data['zh'], self.REPLY_ZH)
         self.assertEqual(data['audio_url'], '')
 
-    def test_openai_failure_is_a_clean_503(self):
+    def test_openai_failure_gets_the_spoken_fallback(self):
+        # Meeting #18 inverted this contract: a total generation
+        # failure used to be a clean 503 — and in the room that
+        # 503 silently ate the student's turn (no reply, her
+        # words never stored, nothing shown). Now the panda
+        # audibly asks her to say it again: 200, the fallback
+        # line and its voice, flagged as a fallback — and the
+        # student's words are preserved on the record with NO
+        # fake exchange stored.
         import requests as requests_lib
+        from . import meeting_reply
         self.client.force_login(self.student)
         with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
             with mock.patch(
                     'student.meeting_reply.requests.post',
-                    side_effect=requests_lib.ConnectionError('down')):
-                response = self._post({'text': '你好', 'history': []})
-        self.assertEqual(response.status_code, 503)
-        self.assertIn('could not answer', response.json()['error'])
+                    side_effect=requests_lib.ConnectionError('down')), \
+                    self._fake_tts():
+                response = self._post({'text': '我喜歡吃水煮魚',
+                                       'history': []})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['zh'], meeting_reply.FALLBACK_ZH)
+        self.assertEqual(data['en'], meeting_reply.FALLBACK_EN)
+        self.assertTrue(data['fallback'])
+        self.assertIn('/audio/reply-', data['audio_url'])
+        state = meeting_reply.load_convo_state(
+            self.client.session, self.meeting)
+        self.assertEqual(
+            state['history'],
+            [{'role': 'user', 'content': '我喜歡吃水煮魚'}])
+        self.assertEqual(state['asked'], [])
 
     def test_exchange_cap_is_enforced(self):
         from . import meeting_reply
@@ -1425,6 +1472,170 @@ class SoloReplyTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertIn('could not answer', response.json()['error'])
 
+    # -- Meeting #18 (2026-12-08, the 10:30 AM retest): eleven
+    # healthy cycles, then the last turn's generation failed
+    # twice in a row — an empty response, then a truncated one —
+    # and the old endpoint's 503 silently dropped the turn: no
+    # reply, her transcribed words never stored, nothing shown
+    # (the room's error path cleared its state line; muted, she
+    # never got listening back, and a sparkle prompt ~52 s later
+    # read as a stall). The tests below pin the fix end to end:
+    # one more fresh generation attempt, then a SPOKEN fallback
+    # instead of the 503, the student's turn preserved with no
+    # fake exchange, and the room's error path made visible.
+
+    def _fake_openai_flaky_replies(self, transcript, reply_outcomes):
+        """Transcription always hears ``transcript``; each reply
+        round trip consumes the next of ``reply_outcomes`` — an
+        'output_text' value to hand back, or an exception to
+        raise. Returns the list of (url, kwargs) calls."""
+        calls = []
+        outcomes = list(reply_outcomes)
+
+        def fake_post(url, **kwargs):
+            calls.append((url, kwargs))
+            response = mock.Mock()
+            response.raise_for_status.return_value = None
+            response.status_code = 200
+            if 'transcriptions' in url:
+                response.json.return_value = {'text': transcript}
+            else:
+                outcome = outcomes.pop(0)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                response.json.return_value = {'output_text': outcome}
+            return response
+
+        patcher = mock.patch(
+            'student.meeting_reply.requests.post',
+            side_effect=fake_post)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_empty_then_truncated_gets_the_spoken_fallback(self):
+        # Meeting #18's exact failure chain: round trip 1 comes
+        # back EMPTY, the clean-JSON retry comes back TRUNCATED,
+        # and the extra fresh attempt fails too. The endpoint
+        # must NOT 503: the panda speaks the say-it-again
+        # fallback (200, audio present), the student's turn is
+        # preserved on the record, and no fake exchange is
+        # stored.
+        from . import meeting_reply
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            calls = self._fake_openai_flaky_replies(
+                self.STUDENT_LINE,
+                ['', '{"zh": "你好！很高興', ''])
+            with self._fake_tts():
+                response = self._post_audio(history=[])
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['student_text'], self.STUDENT_LINE)
+        self.assertEqual(data['zh'], meeting_reply.FALLBACK_ZH)
+        self.assertEqual(data['en'], meeting_reply.FALLBACK_EN)
+        self.assertTrue(data['fallback'])
+        self.assertIn('/audio/reply-', data['audio_url'])
+        # 1 transcription + 3 generation attempts — no more.
+        self.assertEqual(len(calls), 4)
+        state = meeting_reply.load_convo_state(
+            self.client.session, self.meeting)
+        self.assertEqual(
+            state['history'],
+            [{'role': 'user', 'content': self.STUDENT_LINE}])
+        self.assertEqual(state['asked'], [])
+
+    def test_third_generation_attempt_can_still_answer(self):
+        # The extra fresh round trip is a real retry, not a
+        # formality: empty, then truncated, then a good answer —
+        # the student hears the REAL reply, no fallback flag,
+        # and the exchange is recorded normally.
+        from . import meeting_reply
+        good = json.dumps({'zh': self.REPLY_ZH, 'en': self.REPLY_EN})
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            calls = self._fake_openai_flaky_replies(
+                self.STUDENT_LINE, ['', '{"zh": "你好', good])
+            with self._fake_tts():
+                response = self._post_audio(history=[])
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['zh'], self.REPLY_ZH)
+        self.assertNotIn('fallback', data)
+        self.assertEqual(len(calls), 4)
+        state = meeting_reply.load_convo_state(
+            self.client.session, self.meeting)
+        self.assertEqual(
+            [turn['content'] for turn in state['history']],
+            [self.STUDENT_LINE, self.REPLY_ZH])
+
+    def test_turn_after_a_fallback_picks_the_thread_back_up(self):
+        # The preserved unanswered turn reaches the model on the
+        # NEXT successful reply: the prompt's history holds her
+        # words even though the panda never answered them, and
+        # the record then continues as a normal conversation.
+        from . import meeting_reply
+        good = json.dumps({'zh': self.REPLY_ZH, 'en': self.REPLY_EN})
+        self.client.force_login(self.student)
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'test-key'}):
+            with mock.patch.object(meeting_reply, 'MIN_GAP_SECONDS', 0):
+                self._fake_openai_flaky_replies(
+                    self.STUDENT_LINE, ['', '', ''])
+                with self._fake_tts():
+                    first = self._post_audio(history=[])
+                self.assertEqual(first.status_code, 200)
+                self.assertTrue(first.json()['fallback'])
+                calls = self._fake_openai_flaky_replies(
+                    '我喜歡吃水煮魚。', [good])
+                with self._fake_tts():
+                    second = self._post_audio(history=[])
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json()['zh'], self.REPLY_ZH)
+        # The second reply's model input: the preserved first
+        # turn rides ahead of the new one.
+        reply_input = calls[1][1]['json']['input']
+        contents = [item.get('content') for item in reply_input]
+        self.assertEqual(
+            contents[1:],
+            [self.STUDENT_LINE, '我喜歡吃水煮魚。'])
+        state = meeting_reply.load_convo_state(
+            self.client.session, self.meeting)
+        self.assertEqual(
+            [turn['content'] for turn in state['history']],
+            [self.STUDENT_LINE, '我喜歡吃水煮魚。', self.REPLY_ZH])
+
+    def test_room_reply_error_is_never_silent(self):
+        # The room half of meeting #18: whatever error response
+        # still arrives (a transcription 503, a network failure),
+        # sendAudio's error path must SHOW the say-it-again line
+        # — never just clear the state and sit there — and the
+        # client's rolling history must not record a fallback
+        # line as an exchange.
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertContains(response, 'var STATE_NOT_HEARD')
+        self.assertContains(response, '沒有聽清楚')
+        self.assertContains(response, "beacon('reply_error_shown')")
+        self.assertContains(response, 'function fail(){')
+        # Both failure shapes route to fail(): an HTTP error
+        # response and a rejected fetch.
+        self.assertContains(
+            response,
+            'if (!res.ok || !res.data || !res.data.zh) { fail(); return; }')
+        catch = html.index("beacon('reply_status:error')")
+        self.assertIn('fail();', html[catch:catch + 120])
+        # fail() leaves the invitation on the state line and
+        # hands listening back to the mute-aware path.
+        fail_at = html.index('function fail(){')
+        fail_body = html[fail_at:fail_at + 2200]
+        self.assertIn('pandaState(STATE_NOT_HEARD)', fail_body)
+        self.assertIn('maybeStartListening();', fail_body)
+        # A server fallback is spoken, not recorded as a turn.
+        self.assertContains(response, 'if (!res.data.fallback) {')
+
     def test_audio_exchange_cap_is_enforced(self):
         from . import meeting_reply
         self.client.force_login(self.student)
@@ -1679,6 +1890,66 @@ class SoloReplyTests(TestCase):
         stop = html.index('function stopConversation()')
         self.assertIn('revealSpokenLine();',
                       html[stop:stop + 2500])
+
+    def test_room_jitsi_embed_cannot_paint_or_pop_out(self):
+        # Cece (2026-12-08, meeting 18): a blue Jitsi avatar
+        # placeholder disc — a circle with an initial — appeared on
+        # top of the garden scene, covering the Speak button's
+        # text ("You are live — t[A]o mute"). The iframe's own box
+        # is clipped inside #mt-call and covered by our bar, so the
+        # disc painted on a Jitsi surface OUTSIDE that box: the
+        # current external API's automatic picture-in-picture,
+        # which pops the conference into a floating window showing
+        # the on-stage participant's avatar whenever the slim bar
+        # scrolls out of view. Two independent locks now keep every
+        # Jitsi visual off the scene:
+        #   * the embed config disables PiP outright — `disabled`
+        #     is the switch the API checks before arming its
+        #     scroll observer, and it kills the in-conference
+        #     browser-PiP feature too;
+        #   * the frame itself is visibility:hidden — it stays
+        #     loaded and its audio/WebRTC connection untouched,
+        #     but it can never paint an avatar, filmstrip, tile,
+        #     watermark or indicator anywhere.
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, 'pip: { disabled: true, enableBrowserPiP: false }')
+        self.assertContains(response, '#mt-call iframe{visibility:hidden}')
+        # The audio path itself is untouched: the embed is still
+        # created against #mt-call with the same core config.
+        self.assertContains(
+            response, "parentNode: document.getElementById('mt-call')")
+        self.assertContains(response, 'startWithAudioMuted: true')
+
+    def test_room_identity_uses_nickname_for_jitsi_and_nameplates(self):
+        # The name the room hands to the Jitsi embed (mt-identity ->
+        # me.name -> userInfo.displayName) and the name on the
+        # garden-scene nameplates both come from
+        # participant_identity: with a nickname set, both must be
+        # the nickname — never the real name (meeting 18: nickname
+        # 'Dizzy Cloud' set, toggle off, room still used the real
+        # name 'Pat Person' here).
+        StudyBuddyProfile.objects.create(
+            student=self.student, nickname='Dizzy Cloud',
+            nickname_only=False)
+        # Nameplates for everyone in the room.
+        names = [p['name'] for p in
+                 meeting_helpers.participants_for(self.meeting)]
+        self.assertEqual(names, ['Dizzy Cloud'])
+        # The identity the room passes to the embed.
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        block = html.split('id="mt-identity"', 1)[1].split('>', 1)[1]
+        block = block.split('</script>', 1)[0]
+        self.assertEqual(json.loads(block)['name'], 'Dizzy Cloud')
+        self.assertNotIn('Pat Person', block)
+        self.assertContains(response, 'Dizzy Cloud')
 
 
 class RoomBeaconTests(TestCase):

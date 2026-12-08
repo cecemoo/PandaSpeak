@@ -123,6 +123,24 @@ follow-up resets to topic selection while a thread exists,
 stripping just the reset question when the regeneration still
 resets. A topic invitation in the FIRST reply — before any
 thread exists — remains allowed.
+
+Meeting #18 (2026-12-08, the 10:30 AM retest): eleven healthy
+cycles, then the final turn died in generate_reply_text — the
+first round trip raised "The AI service returned an empty
+response" and the clean-JSON retry came back truncated
+(JSONDecodeError in _extract_reply) — so the endpoint returned
+503 and the turn was SILENTLY dropped: no reply, her transcribed
+words never stored, nothing shown to her (the room's error path
+cleared its state line and, muted as she was, never listened
+again; a sparkle prompt ~52 s later read as a stall). Two
+guards, one per side: generation now retries once more with a
+fresh round trip after the empty/truncated pair, and if it
+still fails, make_reply answers with a spoken fallback — the
+panda audibly asks the student to say that again — flagged so
+the caller preserves the student's turn WITHOUT recording a
+fake exchange (record_unanswered_turn). The room page's part
+(a visible say-it-again line on any reply error) lives in
+meeting_room.html.
 """
 import difflib
 import json
@@ -313,6 +331,26 @@ def record_turn(state, user_text, reply_zh):
         if question not in asked:
             asked.append(question)
     state['asked'] = asked[-MAX_ASKED_QUESTIONS:]
+    return state
+
+
+def record_unanswered_turn(state, user_text):
+    """Preserve ONLY the student's words from a turn the panda
+    could not answer (the meeting-#18 spoken fallback — see
+    make_reply): the history keeps the student's turn, marked as
+    unanswered by the absence of an assistant entry after it, so
+    the next successful reply's prompt still holds what they
+    said and can pick the thread back up. The fallback line
+    itself never enters the record as a fake exchange, and the
+    asked list is untouched — nothing was asked."""
+    history = state.setdefault('history', [])
+    user_text = _traditional(str(user_text or '').strip())
+    if user_text:
+        entry = {'role': 'user',
+                 'content': user_text[:MAX_HISTORY_CHARS]}
+        if not history or history[-1] != entry:
+            history.append(entry)
+    state['history'] = history[-MAX_STORED_HISTORY_ITEMS:]
     return state
 
 
@@ -638,32 +676,53 @@ _RESET_RETRY_INSTRUCTION = (
 def generate_reply_text(meeting, user, text, history, asked=None):
     """The reply for one student turn -> (zh, en, fix).
 
-    Three single retries guard the conversation's continuity:
-    an unparseable model answer is re-asked once with a
-    JSON-only instruction (meeting #15 lost two whole turns to
-    503s this way — the student's words never even entered the
-    history), a reply whose follow-up question repeats an
-    already-asked one is regenerated once with the repeat named
-    (the similarity guard above — the prompt instruction alone
-    did not stop the repeats), and a reply whose follow-up
-    resets to choosing a topic while a thread is underway is
-    regenerated once with the reset named (meeting #17 — the
-    pattern guard above). A retry that fails or still repeats
-    leaves the original answer in place; a retry that still
-    resets loses just its reset question, keeping the reaction
-    that preceded it."""
+    Raises (requests.RequestException, RuntimeError, ValueError)
+    when generation fails outright; make_reply turns that into
+    the spoken fallback, so a raise from here never reaches the
+    student as a silent 503 again.
+
+    Retries guard the conversation's continuity: generation
+    itself is attempted up to three times (below), an unparseable
+    model answer is re-asked with a JSON-only instruction
+    (meeting #15 lost two whole turns to 503s this way — the
+    student's words never even entered the history), a reply
+    whose follow-up question repeats an already-asked one is
+    regenerated once with the repeat named (the similarity guard
+    above — the prompt instruction alone did not stop the
+    repeats), and a reply whose follow-up resets to choosing a
+    topic while a thread is underway is regenerated once with
+    the reset named (meeting #17 — the pattern guard above). A
+    retry that fails or still repeats leaves the original answer
+    in place; a retry that still resets loses just its reset
+    question, keeping the reaction that preceded it."""
     asked = asked or []
-    try:
-        zh, en, fix = _reply_round_trip(meeting, user, text, history,
-                                        asked)
-    except (ValueError, RuntimeError):
-        # ValueError: the answer was not the JSON object (the
-        # meeting-#15 failure). RuntimeError: it parsed but held
-        # no reply. Either way, one clean-JSON retry before the
-        # turn is given up as a 503.
-        zh, en, fix = _reply_round_trip(
-            meeting, user, text, history, asked,
-            extra_instruction=_JSON_RETRY_INSTRUCTION)
+    zh = en = fix = None
+    last_error = None
+    # Up to three generation attempts: the plain round trip, the
+    # clean-JSON retry (ValueError: the answer was not the JSON
+    # object — the meeting-#15 failure; RuntimeError: it parsed
+    # but held no reply), and one more FRESH round trip —
+    # meeting #18 chained the two failure shapes back to back
+    # (an empty response, then a truncated one), so the pair of
+    # guards alone still lost the turn. A network failure gets
+    # the same retries: a dropped connection is no more the
+    # student's fault than a truncated answer.
+    for instruction in ('', _JSON_RETRY_INSTRUCTION,
+                        _JSON_RETRY_INSTRUCTION):
+        try:
+            zh, en, fix = _reply_round_trip(
+                meeting, user, text, history, asked,
+                extra_instruction=instruction)
+            break
+        except (requests.RequestException, RuntimeError,
+                ValueError) as exc:
+            last_error = exc
+            logger.warning(
+                'Meeting %s reply generation attempt failed: %s',
+                meeting.pk, exc)
+    if zh is None:
+        raise RuntimeError(
+            'Reply generation failed after retries') from last_error
     repeat = repeated_question(zh, asked)
     if repeat:
         logger.warning(
@@ -718,16 +777,41 @@ def generate_reply_text(meeting, user, text, history, asked=None):
     return zh, en, fix
 
 
+# The spoken fallback (meeting #18 — see the module docstring):
+# when reply generation fails outright, the panda still answers,
+# with a set line asking the student to say that again, instead
+# of the endpoint erroring and the turn vanishing. The line goes
+# through the normal TTS pipeline in make_reply and is flagged
+# 'fallback' in the result, so the caller preserves the
+# student's turn WITHOUT recording a fake exchange
+# (record_unanswered_turn).
+FALLBACK_ZH = '不好意思，我剛才沒有聽清楚，可以請你再說一次嗎？'
+FALLBACK_EN = ("Sorry — I didn't catch that just now. "
+               "Could you say it once more?")
+
+
 def make_reply(meeting, user, text, history, asked=None):
     """The full exchange: reply text + Panda Teacher's voice clip.
 
-    Returns {'zh', 'en', 'fix', 'audio_url'}. 'fix' is the optional
-    one-error correction note for the bubble (never spoken). The
-    voice is best-effort — if TTS fails the text still goes back
-    (audio_url '') and the bubble shows it silently; the room never
-    errors over a voice failure."""
-    zh, en, fix = generate_reply_text(meeting, user, text, history,
-                                      asked=asked)
+    Returns {'zh', 'en', 'fix', 'audio_url'} — plus 'fallback':
+    True when generation failed outright and the reply is the
+    spoken say-it-again fallback instead of a generated answer.
+    'fix' is the optional one-error correction note for the
+    bubble (never spoken). The voice is best-effort — if TTS
+    fails the text still goes back (audio_url '') and the bubble
+    shows it silently; the room never errors over a voice
+    failure."""
+    fallback = False
+    try:
+        zh, en, fix = generate_reply_text(meeting, user, text, history,
+                                          asked=asked)
+    except (requests.RequestException, RuntimeError, ValueError):
+        logger.warning(
+            'Meeting %s reply generation failed after retries; '
+            'answering with the spoken fallback',
+            meeting.pk, exc_info=True)
+        zh, en, fix = FALLBACK_ZH, FALLBACK_EN, ''
+        fallback = True
     audio_url = ''
     kind = 'reply-{}'.format(uuid.uuid4().hex[:16])
     try:
@@ -741,7 +825,10 @@ def make_reply(meeting, user, text, history, asked=None):
         logger.warning(
             'Meeting %s reply voice could not be generated',
             meeting.pk, exc_info=True)
-    return {'zh': zh, 'en': en, 'fix': fix, 'audio_url': audio_url}
+    result = {'zh': zh, 'en': en, 'fix': fix, 'audio_url': audio_url}
+    if fallback:
+        result['fallback'] = True
+    return result
 
 
 # ---------------------------------------------------------------------------

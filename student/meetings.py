@@ -54,9 +54,19 @@ def meetings_eligible(user):
 
 def participant_identity(user):
     """How ``user`` appears in a meeting: display name, role tag, and
-    identity image. Students use their Study Buddy identity (the
-    nickname-only privacy option is respected); teachers use their
-    meeting identity (nickname when set)."""
+    identity image. Teachers use their meeting identity (nickname
+    when set).
+
+    Students appear under their Study Buddy nickname WHENEVER they
+    have set one — not only when the nickname-only privacy toggle is
+    on (Cece, 2026-12-08). This name is what the garden-scene
+    nameplates show AND what the room passes to the Jitsi embed as
+    the participant's displayName, from which Jitsi derives the
+    initials on its avatar placeholder — so a set nickname must win
+    over the real name on every meeting surface, or the real name
+    (and its initial) leaks into the room. With no nickname set, the
+    student gets their Study Buddy public name, exactly as before
+    (nickname-only privacy still respected)."""
     if getattr(user, 'is_teacher', False):
         profile = getattr(user, 'meeting_profile', None)
         nickname = (profile.nickname.strip()
@@ -66,8 +76,11 @@ def participant_identity(user):
             'role': 'Teacher',
             'image': identity_image(profile),
         }
+    profile = getattr(user, 'study_buddy_profile', None)
+    nickname = (profile.nickname.strip()
+                if profile is not None else '')
     return {
-        'name': public_name(user),
+        'name': nickname or public_name(user),
         'role': 'Student',
         'image': identity_image_for(user),
     }
