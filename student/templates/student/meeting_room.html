@@ -187,16 +187,26 @@
         }
         function pandaSpeaks(zh, en, zhKind, enKind){
           pandaMood('speaking');
+          // The line is a SPOKEN line (see holdSpokenLine): its
+          // text stays out of the bubble until the voice has
+          // finished saying it.
+          var seq = holdSpokenLine(zh, en);
           if (audioState === 'ready') {
             playClip(zhKind).then(function(ok){
               if (ok) return playClip(enKind);
+              // The Mandarin clip failed: the device voice is
+              // the fallback, and the text lands with it — the
+              // text is only ever held while real audio plays.
               pandaSays(zh, en);
+              revealSpokenLine(seq);
             }).then(function(){
+              revealSpokenLine(seq);
               pandaMood(capOn ? 'listening' : '');
             });
             return;
           }
           pandaSays(zh, en);
+          setTimeout(function(){ revealSpokenLine(seq); }, 600);
           setTimeout(function(){
             pandaMood(capOn ? 'listening' : '');
           }, 4000);
@@ -248,6 +258,59 @@
           }
         }
 
+        // --- Spoken lines: hear it first, read it after -------
+        // (Cece, 2026-12-08, from inside live meeting 17: "Panda
+        // teacher speech bubble text should show after what is
+        // said and not before.") Every line the panda SPEAKS — a
+        // conversation reply, the greeting, the closing, a
+        // companion or sparkle prompt — used to land in the
+        // bubble the moment it arrived, so the student read the
+        // answer before hearing a word of it. Now a spoken line
+        // is HELD while its audio plays: the bubble shows only
+        // the speaking state (the panda's speaking mood and a
+        // bare "…"), and the text — with the reply's correction
+        // note, which is part of the line — is revealed only
+        // when the audio finishes. A line's text is never lost:
+        // the audio's error paths reveal it, a blocked play()
+        // reveals it, and a generous fallback timer reveals it
+        // if playback never settles at all. A newer line
+        // supersedes a held one (the sequence guard in
+        // revealSpokenLine), and a line whose audio is cut
+        // short — a second person joins, the meeting ends — is
+        // flushed by the stop paths, so its text lands instead
+        // of vanishing with its voice.
+        var spokenSeq = 0;
+        var spokenPending = null;
+        var SPOKEN_FALLBACK_MS = 45000;
+        function holdSpokenLine(zh, en, fix){
+          var seq = ++spokenSeq;
+          if (spokenPending && spokenPending.timer) {
+            clearTimeout(spokenPending.timer);
+          }
+          var pending = spokenPending = {
+            seq: seq, zh: zh, en: en, fix: fix || '', timer: null
+          };
+          var gz = document.getElementById('mt-greet-zh');
+          var ge = document.getElementById('mt-greet-en');
+          if (gz) gz.textContent = '…';
+          if (ge) ge.textContent = '';
+          var gf = document.getElementById('mt-panda-fix');
+          if (gf) { gf.textContent = ''; gf.hidden = true; }
+          pending.timer = setTimeout(function(){
+            revealSpokenLine(seq);
+          }, SPOKEN_FALLBACK_MS);
+          return seq;
+        }
+        function revealSpokenLine(seq){
+          var pending = spokenPending;
+          if (!pending) return;
+          if (seq != null && pending.seq !== seq) return;
+          spokenPending = null;
+          if (pending.timer) clearTimeout(pending.timer);
+          showBubble(pending.zh, pending.en, pending.fix);
+          beacon('bubble_text_revealed');
+        }
+
         // --- Panda Teacher's visible moods ----------------------
         // The panda picture reacts to the conversation pipeline's
         // real states (Cece, 2026-12-06: livelier): attentive
@@ -293,20 +356,30 @@
               try { audioCache[kind].pause(); } catch (e) {}
             }
           });
+          // A prompt cut short here (a second person arrived,
+          // the meeting ended) will never reach its audio's end:
+          // flush its held text so the line is not lost with
+          // its voice.
+          revealSpokenLine();
         }
         function pandaSolo(prompt){
-          showBubble(prompt.zh, prompt.en);
+          // A prompt is a spoken line too: text after voice
+          // (see holdSpokenLine).
+          var seq = holdSpokenLine(prompt.zh, prompt.en);
           pandaMood('speaking');
           // Server audio only: if the clip is not ready yet or
           // fails, the bubble text alone keeps the student company —
           // no speechSynthesis here (it mispronounces on devices
           // without a Chinese voice; that is why the panda's voice
-          // is server-generated at all).
+          // is server-generated at all). The chain settling IS
+          // the failure path: it reveals the held text either
+          // way, after the voice when there is one.
           playClip(prompt.zh_kind).then(function(ok){
             if (ok && !ended && remoteCount === 0) {
               return playClip(prompt.en_kind);
             }
           }).then(function(){
+            revealSpokenLine(seq);
             pandaMood(capOn ? 'listening' : '');
           });
         }
@@ -1074,15 +1147,30 @@
               convoStarted = true;
               armSparkle(lastReplyAt);
             }
-            showBubble(zh, en, res.data.fix || '');
+            // The reply is a spoken line (see holdSpokenLine):
+            // the bubble shows only the speaking state while
+            // the clip plays, and the text — correction note
+            // included — appears the moment the voice finishes.
+            // The audio's end, its error, and a blocked play()
+            // all reveal it; done() then resumes listening as
+            // before.
+            var seq = holdSpokenLine(zh, en, res.data.fix || '');
             if (res.data.audio_url) {
               replyAudio = new Audio(res.data.audio_url);
-              replyAudio.onended = function(){ done(); };
-              replyAudio.onerror = function(){ done(); };
+              replyAudio.onended = function(){
+                revealSpokenLine(seq); done();
+              };
+              replyAudio.onerror = function(){
+                revealSpokenLine(seq); done();
+              };
               pandaMood('speaking');
               var p = replyAudio.play();
-              if (p && p.catch) p.catch(function(){ done(); });
+              if (p && p.catch) p.catch(function(){
+                revealSpokenLine(seq); done();
+              });
             } else {
+              // No clip for this reply: the text IS the answer.
+              revealSpokenLine(seq);
               done();
             }
           }).catch(function(){
@@ -1104,6 +1192,10 @@
             try { replyAudio.pause(); } catch (e) {}
             replyAudio = null;
           }
+          // A reply cut short here will never reach its audio's
+          // end: flush its held text so the student can still
+          // read what the panda was saying.
+          revealSpokenLine();
           replyBusy = false;
           capProblem = '';
           pandaState('');
@@ -1414,8 +1506,10 @@
           document.querySelectorAll('.mt-person.mt-speaking').forEach(function(p){
             p.classList.remove('mt-speaking');
           });
-          // Panda Teacher's speech bubble delivers the closing lines.
-          showBubble('{{ closing.zh|escapejs }}', '{{ closing.en|escapejs }}');
+          // Panda Teacher's speech bubble delivers the closing
+          // lines: pandaSpeaks above holds their text until the
+          // closing voice finishes, like every spoken line (the
+          // ended panel below carries its own static copy).
           document.getElementById('mt-live').hidden = true;
           document.getElementById('mt-ended').hidden = false;
         }

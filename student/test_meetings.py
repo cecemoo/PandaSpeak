@@ -1631,6 +1631,55 @@ class SoloReplyTests(TestCase):
         self.assertContains(response, 'function dropHeldStream()')
         self.assertContains(response, "beacon('capture_reopen')")
 
+    def test_room_reveals_spoken_text_only_after_the_voice(self):
+        # Cece (2026-12-08, from inside live meeting 17): "Panda
+        # teacher speech bubble text should show after what is
+        # said and not before." Every spoken line — reply,
+        # greeting, closing, companion/sparkle prompt — is now
+        # HELD by the spoken-line presenter while its audio
+        # plays (bubble shows only the speaking "…") and revealed
+        # when the audio ends; the audio's error paths, a blocked
+        # play(), and a fallback timer reveal it too, and the
+        # stop paths flush a cut-short line. showBubble itself is
+        # only ever called by the reveal.
+        self.client.force_login(self.student)
+        response = self.client.get(
+            reverse('meeting_room', args=[self.meeting.pk]))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        # The presenter exists and is the bubble's only writer.
+        self.assertContains(response, 'function holdSpokenLine(')
+        self.assertContains(response, 'function revealSpokenLine(')
+        self.assertContains(
+            response, 'showBubble(pending.zh, pending.en, pending.fix)')
+        self.assertContains(response, "beacon('bubble_text_revealed')")
+        self.assertEqual(html.count('showBubble('), 2)  # def + reveal
+        # The reply path holds its line and reveals it from the
+        # audio's end AND error handlers, correction note riding
+        # with the held line.
+        self.assertContains(
+            response,
+            "var seq = holdSpokenLine(zh, en, res.data.fix || '');")
+        self.assertContains(
+            response,
+            'replyAudio.onended = function(){\n'
+            '                revealSpokenLine(seq); done();')
+        self.assertContains(
+            response,
+            'replyAudio.onerror = function(){\n'
+            '                revealSpokenLine(seq); done();')
+        # Greeting/closing and prompts go through the same hold.
+        self.assertContains(
+            response, 'var seq = holdSpokenLine(zh, en);')
+        self.assertContains(
+            response,
+            'var seq = holdSpokenLine(prompt.zh, prompt.en);')
+        # A line cut short by the conversation stop is flushed,
+        # not lost.
+        stop = html.index('function stopConversation()')
+        self.assertIn('revealSpokenLine();',
+                      html[stop:stop + 2500])
+
 
 class RoomBeaconTests(TestCase):
     """The room page beacons its solo-conversation state
