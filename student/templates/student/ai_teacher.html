@@ -102,6 +102,7 @@
         {% if quiz %}
         <div class="text-center mt-4">
           <button type="button" id="ait-show-quiz" class="btn btn-outline-light rounded-pill">Show the quiz</button>
+          <button type="button" class="btn btn-outline-light rounded-pill ms-2" data-ps-sfx-toggle aria-pressed="false" title="Turn sound on or off">🔊 Sound On</button>
           <p class="ait-note mt-2 mb-0">The quiz also appears automatically when the video ends.</p>
         </div>
         <div id="ait-quiz" class="ait-quiz" hidden>
@@ -279,6 +280,7 @@
 {% endif %}
 
 {% if record and record.status == 'ready' and quiz %}
+<script src="{% static 'student/game_sfx.js' %}"></script>
 <script>
 (function () {
   var quizData = JSON.parse(document.getElementById('ait-quiz-data').textContent);
@@ -303,14 +305,17 @@
         buttons.forEach(function (b) { b.disabled = true; });
         if (oi === q.answer) {
           btn.classList.add('correct');
+          PandaSfx.play('correct');
           score += 1;
         } else {
           btn.classList.add('wrong');
+          PandaSfx.play('wrong');
           buttons[q.answer].classList.add('correct');
         }
         answered += 1;
         if (answered === quizData.length) {
           if (window.__aitMarkComplete) window.__aitMarkComplete();
+          if (score === quizData.length) setTimeout(function () { PandaSfx.play('win'); }, 400);
           scoreLine.hidden = false;
           scoreLine.textContent = 'You scored ' + score + ' / ' + quizData.length + '. ' +
             (score === quizData.length ? 'Perfect — great job! 🎉' : 'Good try — watch the class again to catch the ones you missed!');
@@ -324,6 +329,7 @@
   function revealQuiz() {
     if (revealed) return;
     revealed = true;
+    PandaSfx.play('reveal');
     quizBox.hidden = false;
     quizBox.scrollIntoView({behavior: 'smooth', block: 'start'});
   }

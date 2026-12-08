@@ -48,6 +48,7 @@
   </div>
 
   <div class="dlg-card">
+    <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill" data-ps-sfx-toggle aria-pressed="false" title="Turn sound on or off" style="float:right">🔊 Sound On</button>
     <h3>❓ Listening comprehension</h3>
     <div class="dlg-progress" id="dlg-progress"></div>
     <div id="dlg-quiz"></div>
@@ -72,6 +73,7 @@
 </div>
 
 {{ dialogue_questions|json_script:"dlg-questions-data" }}
+<script src="{% static 'student/game_sfx.js' %}"></script>
 <script>
 (function(){
   var questions = JSON.parse(document.getElementById('dlg-questions-data').textContent);
@@ -105,16 +107,19 @@
         answered += 1;
         if (oi === item.answer) {
           score += 1;
+          PandaSfx.play('correct');
           feedback.textContent = '✓ Correct! Well done.';
           feedback.classList.add('ok');
         } else {
           btn.classList.add('wrong');
+          PandaSfx.play('wrong');
           feedback.textContent = '✗ Not quite — the correct answer is: ' + item.options[item.answer];
           feedback.classList.add('no');
         }
         feedback.style.display = 'block';
         updateProgress();
         if (answered === questions.length) {
+          setTimeout(function(){ PandaSfx.play('win'); }, 400);
           var done = document.getElementById('dlg-done');
           document.getElementById('dlg-score').textContent = 'You scored ' + score + ' / ' + questions.length;
           document.getElementById('dlg-done-msg').textContent =

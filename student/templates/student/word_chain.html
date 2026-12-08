@@ -40,6 +40,7 @@
     <span class="wc-pill">🔗 Chain length: <span id="wcScore">0</span></span>
     <span class="wc-pill">🏆 Your best: <span id="wcBest">{{ best_chain_length }}</span></span>
     <span class="wc-pill">📚 {{ level_label }} words</span>
+    <button type="button" class="wc-pill" data-ps-sfx-toggle aria-pressed="false" title="Turn sound on or off" style="cursor:pointer">🔊 Sound On</button>
   </div>
   <div class="wc-panda">
     <img src="{% static 'assets/img/panda-assistant.png' %}" alt="PandaSpeak panda">
@@ -74,6 +75,7 @@
   </div>
 </div>
 </div></section></main>
+<script src="{% static 'student/game_sfx.js' %}"></script>
 <script>
 (function(){
 "use strict";
@@ -137,11 +139,12 @@ function applyState(j,sayText){
   if(sayText){pandaSays.innerHTML='<strong>🐼 Panda:</strong> '+esc(sayText)}
 }
 function newGame(){
-  if(busy)return;busy=true;clearMsg();
+  if(busy)return;busy=true;clearMsg();PandaSfx.play('click');
   post(NEW_URL,{}).then(function(res){
     busy=false;
-    if(!res.ok){showMsg(res.j.error||'Could not start a game. Please try again.','error');return}
+    if(!res.ok){showMsg(res.j.error||'Could not start a game. Please try again.','error');PandaSfx.play('wrong');return}
     applyState(res.j,'My first word is 「'+res.j.chain[0].word+'」. Your turn — play a word that starts with 「'+res.j.needed_char+'」!');
+    PandaSfx.play('panda');
     setPlaying(true);
   }).catch(function(){busy=false;showMsg('Could not start a game. Please try again.','error')});
 }
@@ -158,6 +161,7 @@ function playWord(word){
       candidates=j.candidates||candidates;
       renderCandidates(false);
       showMsg(j.message,'error');
+      PandaSfx.play('wrong');
       inputEl.focus();
       return;
     }
@@ -165,20 +169,23 @@ function playWord(word){
     if(j.status==='student_wins'){
       applyState(j,j.message+' Final chain length: '+j.score+'.');
       showMsg(j.message+' Final chain length: '+j.score+'. Tap New Game to play again.','good');
+      PandaSfx.play('place');setTimeout(function(){PandaSfx.play('win')},250);
       setPlaying(false);
       neededEl.style.display='none';candWrap.style.display='none';
       return;
     }
     var pandaWord=j.chain[j.chain.length-1];
     applyState(j,'Good one! My word is 「'+pandaWord.word+'」. Your turn — start with 「'+j.needed_char+'」!');
+    PandaSfx.play('place');setTimeout(function(){PandaSfx.play('panda')},300);
   }).catch(function(){busy=false;showMsg('Something went wrong. Please try again.','error')});
 }
 newBtn.addEventListener('click',newGame);
 playBtn.addEventListener('click',function(){playWord(inputEl.value)});
 inputEl.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();playWord(inputEl.value)}});
-hintBtn.addEventListener('click',function(){renderCandidates(true);candWrap.style.display=candidates.length?'block':'none';if(!candidates.length)showMsg('No suggested words this time — the panda may be about to win!','error')});
+hintBtn.addEventListener('click',function(){PandaSfx.play('click');renderCandidates(true);candWrap.style.display=candidates.length?'block':'none';if(!candidates.length)showMsg('No suggested words this time — the panda may be about to win!','error')});
 endBtn.addEventListener('click',function(){
   if(!playing)return;
+  PandaSfx.play('over');
   setPlaying(false);neededEl.style.display='none';candWrap.style.display='none';
   showMsg('Game ended. Final chain length: '+chain.length+'. Your best is '+bestEl.textContent+'. Tap New Game to play again.','good');
   pandaSays.innerHTML='<strong>🐼 Panda:</strong> Good game! Tap <strong>New Game</strong> whenever you want another chain.';

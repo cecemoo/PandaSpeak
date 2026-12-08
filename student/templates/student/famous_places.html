@@ -70,6 +70,7 @@
 <div class="fp-head">
 <h2>🗺️ Famous Spots &amp; Food <span class="zh">景點美食地圖</span></h2>
 <p>Travel around China, Hong Kong, Taiwan and Macau! Tap a pin to visit a famous place, learn its words, taste its most famous food — then try the quiz.</p>
+<button type="button" class="btn btn-sm btn-light rounded-pill mt-2" data-ps-sfx-toggle aria-pressed="false" title="Turn sound on or off">🔊 Sound On</button>
 </div>
 
 <div class="fp-map" id="fpMap">
@@ -145,6 +146,7 @@
 <p class="fp-credits">Photos via Wikimedia Commons: {% for file, credit in photo_credits.items %}{{ file }} — {{ credit }}{% if not forloop.last %}; {% endif %}{% endfor %}.</p>
 </div></section>
 </main>
+<script src="{% static 'student/game_sfx.js' %}"></script>
 <script>
 (function(){
   function selectSpot(slug){
@@ -154,7 +156,7 @@
     if (detail) { detail.scrollIntoView({behavior:'smooth', block:'start'}); }
   }
   document.querySelectorAll('.fp-pin,.fp-card').forEach(function(el){
-    el.addEventListener('click', function(){ selectSpot(el.getAttribute('data-spot')); });
+    el.addEventListener('click', function(){ PandaSfx.play('click'); selectSpot(el.getAttribute('data-spot')); });
   });
   function csrf(){
     var m = document.cookie.match(/csrftoken=([^;]+)/);
@@ -183,6 +185,7 @@
       var box = quiz.querySelector('.fp-score');
       if (answered === questions.length) {
         reportCompletion();
+        setTimeout(function(){ PandaSfx.play('win'); }, 400);
         box.style.display = '';
         box.textContent = correct === questions.length
           ? '🎉 Perfect! You got ' + correct + ' of ' + questions.length + '. You know ' + 'this place well!'
@@ -200,13 +203,14 @@
             b.disabled = true;
             if (parseInt(b.getAttribute('data-idx'), 10) === answer) b.classList.add('correct');
           });
-          if (idx === answer) { q.setAttribute('data-won', '1'); }
-          else { btn.classList.add('wrong'); }
+          if (idx === answer) { q.setAttribute('data-won', '1'); PandaSfx.play('correct'); }
+          else { btn.classList.add('wrong'); PandaSfx.play('wrong'); }
           refreshScore();
         });
       });
     });
     quiz.querySelector('.fp-reset').addEventListener('click', function(){
+      PandaSfx.play('click');
       questions.forEach(function(q){
         q.removeAttribute('data-done'); q.removeAttribute('data-won');
         q.querySelectorAll('.fp-choice').forEach(function(b){ b.disabled = false; b.classList.remove('correct','wrong'); });
