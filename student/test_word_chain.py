@@ -24,8 +24,9 @@ def _subscriber(email, level='level1'):
 
 
 # A small interlocking pool: 中文→文學→學生/學校→生日→日本→本來,
-# plus 蘋果→果汁, where 果汁 ends in 汁, a character nothing starts
-# with — playing it makes the panda concede.
+# plus 蘋果→果汁, where 果汁 ends in 汁 — the site has no 汁 word, so
+# the panda must fall back to the dictionary there — and 汽車→車轍,
+# where 轍 starts no word in either source (a true dead end).
 WORDS = [
     ('中文', 'zhong wen', 'Chinese language'),
     ('文學', 'wen xue', 'literature'),
@@ -36,6 +37,9 @@ WORDS = [
     ('本來', 'ben lai', 'originally'),
     ('蘋果', 'ping guo', 'apple'),
     ('果汁', 'guo zhi', 'fruit juice'),
+    ('心情', 'xin qing', 'mood'),
+    ('汽車', 'qi che', 'car'),
+    ('車轍', 'che zhe', 'wheel rut'),
 ]
 
 
@@ -80,8 +84,10 @@ class WordChainLogicTests(TestCase):
         self.assertIn('文', error['message'])
 
     def test_validate_play_rejects_unknown_word(self):
-        _row, error = wc.validate_play(self.pool, ['中文'], '龍蝦')
+        # 龍蝦蝦 is in neither the site vocabulary nor the dictionary.
+        _row, error = wc.validate_play(self.pool, ['中文'], '龍蝦蝦')
         self.assertEqual(error['code'], 'unknown_word')
+        self.assertIn("isn't a word we can verify", error['message'])
 
     def test_validate_play_rejects_a_repeated_word(self):
         _row, error = wc.validate_play(self.pool, ['中文', '文學'], '中文')
@@ -104,8 +110,16 @@ class WordChainLogicTests(TestCase):
             self.assertTrue(reply.word.startswith('學'))
             self.assertNotIn(reply.word, ['中文', '文學'])
 
-    def test_panda_concedes_when_no_word_exists(self):
-        self.assertIsNone(wc.panda_reply(self.pool, ['蘋果', '果汁']))
+    def test_panda_falls_back_to_the_dictionary(self):
+        # The site pool has no 汁 word, but the dictionary does.
+        reply = wc.panda_reply(self.pool, ['蘋果', '果汁'])
+        self.assertIsNotNone(reply)
+        self.assertTrue(reply.word.startswith('汁'))
+        self.assertEqual(reply.source, 'dictionary')
+
+    def test_panda_concedes_only_when_both_sources_are_empty(self):
+        # 轍 starts no word in the site pool or the dictionary.
+        self.assertIsNone(wc.panda_reply(self.pool, ['汽車', '車轍']))
 
     def test_choose_opening_always_has_a_follow_up(self):
         for _ in range(25):
@@ -119,26 +133,95 @@ class WordChainLogicTests(TestCase):
         self.assertEqual(error['code'], 'wrong_start')
 
     def test_validate_chain_catches_an_unknown_word(self):
-        error = wc.validate_chain(self.pool, ['中文', '龍蝦'])
+        error = wc.validate_chain(self.pool, ['中文', '龍蝦蝦'])
         self.assertEqual(error['code'], 'unknown_word')
 
     def test_level_scope_is_cumulative(self):
         Vocabulary.objects.create(
             word='文化', pinyin='wen hua', english_translation='culture',
             meaning='culture', level='level2', visibility='all')
-        _row, error = wc.validate_play(self.pool, ['中文'], '文化')
-        self.assertEqual(error['code'], 'unknown_word')
+        # The Level 1 pool excludes the Level 2 site word; the Level 2
+        # pool includes it and validation returns the site row itself.
+        self.assertNotIn('文化', {(row.word or '') for row in self.pool})
         advanced = _subscriber('logic2@example.com', level='level2')
         pool2 = wc.load_pool(advanced)
+        self.assertIn('文化', {(row.word or '') for row in pool2})
         row, error = wc.validate_play(pool2, ['中文'], '文化')
         self.assertIsNone(error)
         self.assertEqual(row.word, '文化')
+        self.assertIsInstance(row, Vocabulary)
 
     def test_group_restricted_words_are_not_in_the_pool(self):
         Vocabulary.objects.create(
             word='文具', pinyin='wen ju', english_translation='stationery',
             meaning='stationery', level='level1', visibility='groups')
-        _row, error = wc.validate_play(self.pool, ['中文'], '文具')
+        self.assertNotIn('文具', {(row.word or '') for row in wc.load_pool(self.user)})
+
+
+class WordChainFallbackTests(TestCase):
+    """The CC-CEDICT fallback: real words beyond the site vocabulary."""
+
+    def setUp(self):
+        self.user = _subscriber('fallback@example.com')
+        _seed()
+        self.pool = wc.load_pool(self.user)
+
+    def test_the_live_case_qinggan_after_xinqing(self):
+        # Cece's live game, Dec 8 2026: the panda played 心情 and her
+        # 情感 was rejected for not being site vocabulary. It is a
+        # real word and must now be accepted from the dictionary.
+        entry, error = wc.validate_play(self.pool, ['心情'], '情感')
+        self.assertIsNone(error)
+        self.assertEqual(entry.word, '情感')
+        self.assertEqual(entry.source, 'dictionary')
+        data = wc.serialize(entry)
+        self.assertEqual(data['pinyin'], 'qíng gǎn')
+        self.assertEqual(data['bopomofo'], 'ㄑㄧㄥˊ ㄍㄢˇ')
+        self.assertEqual(data['meaning'], 'feeling')
+        self.assertEqual(data['source'], 'dictionary')
+
+    def test_site_word_still_wins_over_the_dictionary(self):
+        entry, error = wc.validate_play(self.pool, ['中文'], '文學')
+        self.assertIsNone(error)
+        self.assertIsInstance(entry, Vocabulary)
+
+    def test_dictionary_word_with_wrong_start_is_rejected(self):
+        _entry, error = wc.validate_play(self.pool, ['中文'], '情感')
+        self.assertEqual(error['code'], 'wrong_start')
+        self.assertEqual(error['needed'], '文')
+
+    def test_dictionary_word_cannot_repeat_in_a_chain(self):
+        _entry, error = wc.validate_play(self.pool, ['心情', '情感'], '情感')
+        self.assertEqual(error['code'], 'already_used')
+
+    def test_nonsense_is_in_neither_source(self):
+        for bogus in ('龍蝦蝦', '書書書', '貓狗貓'):
+            _entry, error = wc.validate_play(self.pool, ['中文'], bogus)
+            self.assertEqual(error['code'], 'unknown_word', bogus)
+
+    def test_simplified_play_is_accepted_as_traditional(self):
+        # 情绪 is the Simplified form of 情緒; typed input is converted
+        # (OpenCC s2tw, as elsewhere on the site) and the chain takes
+        # the Traditional form.
+        entry, error = wc.validate_play(self.pool, ['心情'], '情绪')
+        self.assertIsNone(error)
+        self.assertEqual(entry.word, '情緒')
+
+    def test_candidates_come_from_the_dictionary_when_site_has_none(self):
+        found = wc.candidates(self.pool, '情', {'心情'})
+        self.assertTrue(found)
+        self.assertTrue(all(item['word'].startswith('情') for item in found))
+        self.assertTrue(all(item['source'] == 'dictionary' for item in found))
+        self.assertTrue(all(item['bopomofo'] for item in found))
+
+    def test_candidates_still_prefer_the_site_pool(self):
+        found = wc.candidates(self.pool, '學', {'學生'})
+        self.assertEqual({item['word'] for item in found}, {'學校'})
+        self.assertTrue(all(item['source'] == 'site' for item in found))
+
+    def test_chain_validation_accepts_dictionary_words(self):
+        self.assertIsNone(wc.validate_chain(self.pool, ['心情', '情感']))
+        error = wc.validate_chain(self.pool, ['心情', '龍蝦蝦'])
         self.assertEqual(error['code'], 'unknown_word')
 
 
@@ -199,9 +282,9 @@ class WordChainViewTests(TestCase):
         self.assertIn('文', data['message'])
         self.assertTrue(data['candidates'])
 
-    def test_student_wins_when_the_panda_has_no_word(self):
+    def test_student_wins_when_neither_source_has_a_word(self):
         response = self._post(reverse('word_chain_play'), {
-            'chain': ['蘋果'], 'word': '果汁'})
+            'chain': ['汽車'], 'word': '車轍'})
         data = response.json()
         self.assertEqual(data['status'], 'student_wins')
         self.assertEqual(data['score'], 2)
@@ -209,12 +292,63 @@ class WordChainViewTests(TestCase):
         self.assertEqual(record.games_won, 1)
         self.assertEqual(record.best_chain_length, 2)
 
+    def test_panda_uses_the_dictionary_when_the_site_runs_out(self):
+        response = self._post(reverse('word_chain_play'), {
+            'chain': ['蘋果'], 'word': '果汁'})
+        data = response.json()
+        self.assertEqual(data['status'], 'playing')
+        words = [item['word'] for item in data['chain']]
+        self.assertEqual(words[:2], ['蘋果', '果汁'])
+        self.assertTrue(words[2].startswith('汁'))
+        self.assertEqual(data['chain'][2]['source'], 'dictionary')
+
+    def test_play_accepts_a_real_word_beyond_site_vocabulary(self):
+        # The live case: panda's 心情, the student's 情感.
+        response = self._post(reverse('word_chain_play'), {
+            'chain': ['心情'], 'word': '情感'})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['status'], 'playing')
+        played = data['chain'][1]
+        self.assertEqual(played['word'], '情感')
+        self.assertEqual(played['source'], 'dictionary')
+        self.assertEqual(played['pinyin'], 'qíng gǎn')
+        self.assertEqual(played['bopomofo'], 'ㄑㄧㄥˊ ㄍㄢˇ')
+        self.assertEqual(played['meaning'], 'feeling')
+        # The panda answers from 感.
+        self.assertTrue(data['chain'][2]['word'].startswith('感'))
+
+    def test_play_rejects_a_word_in_neither_source(self):
+        response = self._post(reverse('word_chain_play'), {
+            'chain': ['心情'], 'word': '龍蝦蝦'})
+        data = response.json()
+        self.assertEqual(data['status'], 'rejected')
+        self.assertEqual(data['code'], 'unknown_word')
+        self.assertIn("isn't a word we can verify", data['message'])
+        # The student is not stuck: dictionary candidates are offered.
+        self.assertTrue(data['candidates'])
+        self.assertTrue(all(
+            item['source'] == 'dictionary' for item in data['candidates']))
+
+    def test_a_chain_holding_a_dictionary_word_validates(self):
+        response = self._post(reverse('word_chain_play'), {
+            'chain': ['心情', '情感'], 'word': '感謝'})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        words = [item['word'] for item in data['chain']]
+        self.assertEqual(words[:3], ['心情', '情感', '感謝'])
+
+    def test_a_tampered_chain_with_a_fake_word_is_refused(self):
+        response = self._post(reverse('word_chain_play'), {
+            'chain': ['心情', '龍蝦蝦'], 'word': '感謝'})
+        self.assertEqual(response.status_code, 400)
+
     def test_best_chain_length_persists_across_plays(self):
         self._post(reverse('word_chain_play'), {'chain': ['中文'], 'word': '文學'})
         record = WordChainRecord.objects.get(student=self.user)
         self.assertEqual(record.best_chain_length, 3)
         # A shorter later chain never lowers the saved best.
-        self._post(reverse('word_chain_play'), {'chain': ['蘋果'], 'word': '果汁'})
+        self._post(reverse('word_chain_play'), {'chain': ['汽車'], 'word': '車轍'})
         record.refresh_from_db()
         self.assertEqual(record.best_chain_length, 3)
         response = self.client.get(reverse('word_chain'))

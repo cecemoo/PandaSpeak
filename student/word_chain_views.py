@@ -94,9 +94,6 @@ def word_chain_play(request):
     played = str(data.get('word') or '').strip()
 
     pool = wc.load_pool(request.user)
-    by_word = {}
-    for row in pool:
-        by_word.setdefault((row.word or '').strip(), row)
 
     chain_error = wc.validate_chain(pool, chain_words)
     if chain_error is not None:
@@ -114,8 +111,11 @@ def word_chain_play(request):
             'candidates': wc.candidates(pool, chain_words[-1][-1], set(chain_words)),
         }, status=200)
 
+    # The accepted word in its stored form (a Simplified play comes
+    # back from validation as its Traditional entry).
+    played = (row.word or '').strip()
     record = _record(request.user)
-    chain_rows = [by_word[word] for word in chain_words] + [row]
+    chain_rows = [wc.resolve(pool, word) for word in chain_words] + [row]
     new_chain_words = chain_words + [played]
     _save_best(record, len(new_chain_words))
 

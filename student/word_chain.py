@@ -1,12 +1,21 @@
 """Word Chain 接龍遊戲 — game logic.
 
 The student and the panda take turns extending a chain of Traditional
-Chinese words from the site's own vocabulary: each new word must start
-with the last character of the previous word. Words are drawn from the
+Chinese words: each new word must start with the last character of the
+previous word. Words come first from the site's own vocabulary — the
 same Vocabulary data (and the same visibility rule) as the dashboard
 search, scoped to the student's level cumulatively — the same
 LEVEL_FILTER semantics as Panda Teacher: a Level 2 student plays with
 Level 1 + Level 2 + All-Level words.
+
+When a word is not in the site vocabulary, a bundled CC-CEDICT index
+(student/word_chain_dict.py) is the fallback: a real Traditional word
+from the dictionary is accepted for student plays, and the panda and
+the candidate chips draw on it when the site pool runs out for a
+character, so a chain only ends when neither source has a word. A word
+typed in Simplified characters is converted to Traditional (OpenCC
+'s2tw', the same conversion the teacher forms apply to typed input)
+and accepted in its Traditional form when that resolves.
 
 Only words of 2+ characters are chain links (a one-character word makes
 a poor link and the brief asks for 2+ to be preferred). The game itself
@@ -17,10 +26,16 @@ the saved best length.
 import random
 
 from django.db.models import Q
+from opencc import OpenCC
 
 from teacher.models import Vocabulary
 
+from . import word_chain_dict
 from .bopomofo import pinyin_to_zhuyin
+
+# Simplified -> Traditional, as used for typed input elsewhere on the
+# site (teacher/forms.py uses the same 's2tw' conversion).
+TRADITIONAL_CONVERTER = OpenCC('s2tw')
 
 LEVELS = {'level1': 'Level I', 'level2': 'Level II', 'level3': 'Level III'}
 # Cumulative level semantics, mirroring ai_teacher.LEVEL_FILTER.
@@ -52,15 +67,34 @@ def load_pool(user):
     return [row for row in rows if len((row.word or '').strip()) >= MIN_WORD_LENGTH]
 
 
-def serialize(row):
-    word = (row.word or '').strip()
-    pinyin = row.pinyin or ''
+def serialize(entry):
+    word = (entry.word or '').strip()
+    pinyin = entry.pinyin or ''
     return {
         'word': word,
         'pinyin': pinyin,
         'bopomofo': pinyin_to_zhuyin(pinyin),
-        'meaning': (row.english_translation or row.meaning or '').strip(),
+        'meaning': (entry.english_translation or entry.meaning or '').strip(),
+        'source': getattr(entry, 'source', 'site'),
     }
+
+
+def _site_index(pool):
+    by_word = {}
+    for row in pool:
+        by_word.setdefault((row.word or '').strip(), row)
+    return by_word
+
+
+def resolve(pool, word, _site_index_cache=None):
+    """Resolve a chain word to its entry: the site's Vocabulary row
+    when the student has the word, otherwise a CC-CEDICT fallback
+    entry, otherwise None."""
+    index = _site_index_cache if _site_index_cache is not None else _site_index(pool)
+    row = index.get(word)
+    if row is not None:
+        return row
+    return word_chain_dict.lookup(word)
 
 
 def _index_by_first_char(pool):
@@ -73,7 +107,9 @@ def _index_by_first_char(pool):
 
 
 def candidates(pool, needed_char, used_words, limit=MAX_CANDIDATES, rng=None):
-    """Serialized unused pool words starting with ``needed_char``."""
+    """Serialized unused words starting with ``needed_char``: the site
+    pool first; when the site has none for the character, fallback
+    dictionary words, so the student is never left without a hint."""
     rng = rng or random
     options = [
         row for row in pool
@@ -81,7 +117,10 @@ def candidates(pool, needed_char, used_words, limit=MAX_CANDIDATES, rng=None):
         and (row.word or '').strip() not in used_words
     ]
     rng.shuffle(options)
-    return [serialize(row) for row in options[:limit]]
+    if options:
+        return [serialize(row) for row in options[:limit]]
+    fallback = word_chain_dict.options_starting_with(needed_char, used_words, rng)
+    return [serialize(entry) for entry in fallback[:limit]]
 
 
 def choose_opening(pool, rng=None):
@@ -107,16 +146,15 @@ def choose_opening(pool, rng=None):
 def validate_chain(pool, chain_words):
     """Validate a whole chain. Returns an error dict or None.
 
-    Every word must be a known pool word, no word may repeat, and each
-    word must start with the previous word's last character.
+    Every word must resolve — a known pool word or a fallback
+    dictionary word — no word may repeat, and each word must start
+    with the previous word's last character.
     """
-    by_word = {}
-    for row in pool:
-        by_word.setdefault((row.word or '').strip(), row)
+    index = _site_index(pool)
     seen = set()
     previous = None
     for word in chain_words:
-        if word not in by_word:
+        if resolve(pool, word, index) is None:
             return {'code': 'unknown_word', 'word': word}
         if word in seen:
             return {'code': 'already_used', 'word': word}
@@ -130,11 +168,14 @@ def validate_chain(pool, chain_words):
 def validate_play(pool, chain_words, played):
     """Validate the student's next word against the current chain.
 
-    Returns (row, None) on success or (None, error dict) where the
-    error carries a machine-readable ``code`` and a friendly message.
-    Checks run in the order a player would want explained: the word
-    must exist, must not repeat, and must start with the needed
-    character.
+    Returns (entry, None) on success — a site Vocabulary row or a
+    fallback DictEntry — or (None, error dict) where the error carries
+    a machine-readable ``code`` and a friendly message. Checks run in
+    the order a player would want explained: the word must be one we
+    can verify, must not repeat, and must start with the needed
+    character. A word typed in Simplified characters is converted to
+    Traditional and, when the Traditional form resolves, accepted as
+    that form (the returned entry carries the Traditional word).
     """
     played = (played or '').strip()
     if not played:
@@ -142,15 +183,20 @@ def validate_play(pool, chain_words, played):
             'code': 'empty',
             'message': 'Type a word first, or tap one of the suggested words.',
         }
-    by_word = {}
-    for row in pool:
-        by_word.setdefault((row.word or '').strip(), row)
-    row = by_word.get(played)
-    if row is None:
+    index = _site_index(pool)
+    entry = resolve(pool, played, index)
+    if entry is None:
+        converted = TRADITIONAL_CONVERTER.convert(played)
+        if converted and converted != played:
+            entry = resolve(pool, converted, index)
+            if entry is not None:
+                played = converted
+    if entry is None:
         return None, {
             'code': 'unknown_word',
-            'message': f'「{played}」 is not in your vocabulary yet. '
-                       'Try one of the suggested words below!',
+            'message': f'「{played}」 isn\'t a word we can verify — it may not be '
+                       'a Traditional Chinese word. Try one of the suggested '
+                       'words below!',
         }
     if played in chain_words:
         return None, {
@@ -166,13 +212,14 @@ def validate_play(pool, chain_words, played):
                            f'the last character of 「{chain_words[-1]}」.',
                 'needed': needed,
             }
-    return row, None
+    return entry, None
 
 
 def panda_reply(pool, chain_words, rng=None):
     """The panda's next word: a random unused pool word starting with
-    the chain's last character. None when the panda has no valid word
-    (the panda concedes and the student wins the chain)."""
+    the chain's last character; when the site pool has none, a fallback
+    dictionary word. None only when neither source has a word (the
+    panda concedes and the student wins the chain)."""
     rng = rng or random
     if not chain_words:
         return None
@@ -182,6 +229,9 @@ def panda_reply(pool, chain_words, rng=None):
         if (row.word or '').strip().startswith(needed)
         and (row.word or '').strip() not in chain_words
     ]
-    if not options:
-        return None
-    return rng.choice(options)
+    if options:
+        return rng.choice(options)
+    fallback = word_chain_dict.options_starting_with(needed, set(chain_words), rng)
+    if fallback:
+        return fallback[0]
+    return None
