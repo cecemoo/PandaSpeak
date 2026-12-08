@@ -94,6 +94,35 @@ opening turn is treated as that mis-hear and not answered
 (is_bare_thanks), and the system prompt now carries an explicit
 introductions rule — a name the student gives (「我是西西」)
 wins over the room name and is greeted by name.
+
+Topic-reset fix (Cece, 2026-12-08, meeting #17 — the 9:45 AM
+retest of the meeting-#16 fixes): the conversation itself
+flowed — the stored state holds a continuous 12+-turn thread
+about food （水煮魚 → 麻醬 → 涼麵 → 配料 → 飲料） — but she
+reported "Chat a bit but it returns to asking what would you
+like to discuss about which doesn't make too much sense." The
+last stored reply is the evidence: after all those food turns
+it ends 「如果今天是測試會議，你會想先討論食物，還是先討論
+工作？」 — a topic menu, framed around the meeting itself, as
+if the food conversation were not already underway. The
+mechanism is in the prompt and the stored asked-list: the
+meeting topic is 「測試會議」, the prompt told the model to
+"tie your replies to it where natural", and a test meeting is
+not a discussable subject — so the model kept dragging the
+meeting back in as a question about what to discuss (the
+meeting's very first asked question was the same shape:
+「你今天想先聊什麼？」). The similarity guard cannot catch
+this: a topic reset is a PATTERN, not a repeat of any single
+asked question (its similarity to 「你今天想先聊什麼？」 is
+well under the repeat threshold). So the prompt now states
+the topic is background, never a subject — generic labels
+like a test meeting are ignored entirely — and that follow-ups
+stay on the student's thread; and a post-generation check
+(topic_reset_question) regenerates a reply once when its
+follow-up resets to topic selection while a thread exists,
+stripping just the reset question when the regeneration still
+resets. A topic invitation in the FIRST reply — before any
+thread exists — remains allowed.
 """
 import difflib
 import json
@@ -133,11 +162,12 @@ _LIMIT_TTL_SECONDS = 60 * 60 * 3
 _SYSTEM_PROMPT = """You are Panda Teacher (熊貓老師), the warm panda host of a PandaSpeak live voice chat room for adult learners of Chinese. Right now exactly one student is in the room with you, talking to you by voice; their messages are transcripts of their speech, and the earlier messages in this conversation are the earlier turns of THIS SAME chat — the student can hear you and remembers everything said so far.
 The learner is PandaSpeak Level {level}. {guidance}
 The student's name in the room is {name}. Use it occasionally and naturally, the way a friendly teacher would — not in every reply.
-Today's meeting topic is 「{topic}」 — tie your replies to it where natural, but always respond to what the student actually said first.
+Today's meeting topic is 「{topic}」. When it names a real subject, let it flavour your replies where natural — but the topic is background for you, never a discussion subject in itself: never mention the meeting, never say what kind of meeting this is, and never frame a question around the meeting. When the topic is a generic label (a test meeting, a practice session), ignore it completely and simply talk with the student. Always respond to what the student actually said first.
 Rules:
 - ALWAYS answer the student's actual content first: answer their greeting with a greeting, answer their question, react to their news. Never ignore their words and jump to a generic prompt.
 - INTRODUCTIONS: if the student tells you their name (「我是…」or「我叫…」), greet them warmly BY THAT NAME and use it for them from then on — a name the student gives you wins over the room name above. A self-introduction is a greeting: never answer it as if it were thanks, a question, or anything else.
 - USE THE CONVERSATION SO FAR: build on what the student already told you, refer back to it naturally when it fits (for example 「你剛才說你喜歡…」). NEVER greet again — the greeting already happened at the start of the meeting. NEVER ask a question the student already answered, and never repeat your own earlier question word for word.
+- STAY ON THE STUDENT'S THREAD: once the student is talking about something, that IS the conversation — every follow-up question must grow out of what they just said (a detail, a preference, a next step in the same thread). NEVER ask what the student would like to talk about, never offer a choice of topics or subjects — not even disguised as an either/or between two subjects — and never ask the student to pick what to discuss. Choosing a topic is only ever for your very first reply, before the student has told you anything at all.
 - Be lively and specific: vary how you open your replies, and when the student says something well, praise the SPECIFIC thing they said (a good word they used, a complete sentence, a brave try) — not generic praise. Keep it warm and real, like a teacher who is actually listening.
 - Reply in Traditional Chinese only in the "zh" field — short: 1 to 3 sentences, warm and encouraging, natural modern Standard Mandarin (標準國語). No BoPoMoFo, no Pinyin, no English in "zh" (it is read aloud by your voice).
 - End with encouragement or ONE natural follow-up question that keeps the student talking and follows from what they just said.
@@ -367,6 +397,114 @@ def repeated_question(zh, asked):
 
 
 # ---------------------------------------------------------------------------
+# Topic-reset detection (meeting #17 — see the module docstring)
+#
+# A different failure from a repeat: the follow-up abandons the
+# thread the student is already in and resets to choosing a
+# topic ("what would you like to discuss", "shall we talk about
+# X or Y first", anything framed around the meeting itself). No
+# single asked question is similar enough for the guard above to
+# catch it, so it is detected as a PATTERN — and only policed
+# once a thread exists: in the first reply, before the student
+# has said anything substantive, inviting a topic is the
+# natural opener and stays allowed.
+# ---------------------------------------------------------------------------
+
+_BARE_GREETINGS = frozenset({
+    '你好', '您好', '嗨', '哈囉', '哈啰', '早安', '午安', '晚安',
+    'hello', 'hi', 'hey',
+})
+
+_TOPIC_RESET_RES = (
+    # Asking the student to choose what to talk about:
+    # 你想聊什麼 / 你會想討論什麼話題 / 你打算談哪個主題…
+    re.compile(r'(想|要|希望|打算|會想).{0,6}(聊|談|討論|講)'
+               r'(什麼|哪個|哪一個|什麼話題|什麼主題)'),
+    # …or the bare talk-verb + 什麼 shape: 聊什麼、討論什麼.
+    re.compile(r'(聊|談|討論|講)什麼'),
+    # A "first" topic choice: 先討論X還是先討論Y / 你想先聊…
+    re.compile(r'(先|想先|要先).{0,4}(討論|聊|談|講)'),
+    # Any 什麼話題 / 什麼主題 phrasing.
+    re.compile(r'什麼(話題|主題)'),
+    # Offering to abandon this thread for another topic.
+    re.compile(r'(換|改)(個|一個)?(話題|主題)'),
+)
+
+
+def _is_substantive(text):
+    """A student turn that says something (a statement, an
+    introduction, a preference) — as opposed to a bare greeting
+    or a word or two of acknowledgement."""
+    cleaned = _PUNCT_RE.sub('', (text or '')).lower()
+    return len(cleaned) >= 5 and cleaned not in _BARE_GREETINGS
+
+
+def thread_established(history, text=''):
+    """True when the conversation already has a thread of its
+    own: at least one earlier exchange is on record AND the
+    student has said something substantive, in an earlier turn
+    or in the current one. Before that, a topic invitation is
+    still the natural opener."""
+    user_turns = [item.get('content', '') for item in (history or [])
+                  if isinstance(item, dict)
+                  and item.get('role') == 'user']
+    if not user_turns:
+        return False
+    if len(user_turns) >= 2:
+        return True
+    return _is_substantive(user_turns[0]) or _is_substantive(text)
+
+
+def is_topic_reset_question(question):
+    """True when one follow-up question resets to choosing a
+    topic (or frames itself around the meeting) instead of
+    continuing the student's thread. Preference either/ors
+    INSIDE the thread (「加小黃瓜，還是加雞絲？」) match none of
+    these — the reset's alternatives are subjects to discuss,
+    or the question is about the meeting itself."""
+    q = _traditional(str(question or ''))
+    if '測試會議' in q:
+        return True
+    # The meeting as the question's subject is meta in this
+    # room: Panda Teacher hosts the meeting, it never interviews
+    # the student about it.
+    if '會議' in q and re.search(r'(討論|聊|談|講|想|先)', q):
+        return True
+    return any(pattern.search(q) for pattern in _TOPIC_RESET_RES)
+
+
+def topic_reset_question(zh, history, text=''):
+    """The reply's topic-reset follow-up question, or None —
+    and only when a thread already exists (see
+    thread_established)."""
+    if not thread_established(history, text):
+        return None
+    for question in extract_questions(zh):
+        if is_topic_reset_question(question):
+            return question
+    return None
+
+
+def _strip_topic_reset_questions(zh):
+    """The reply with its topic-reset questions removed, keeping
+    the reaction that preceded them. '' when nothing else is
+    left."""
+    kept = []
+    for match in _SENTENCE_RE.finditer(zh or ''):
+        sentence = match.group(0).strip()
+        if not sentence:
+            continue
+        if sentence.endswith(('？', '?')) \
+                and is_topic_reset_question(sentence):
+            continue
+        kept.append(sentence)
+    cleaned = ''.join(kept).strip()
+    if cleaned and cleaned[-1] in '；;':
+        cleaned = cleaned[:-1] + '。'
+    return cleaned
+
+
+# ---------------------------------------------------------------------------
 # Reply generation (the site's OpenAI integration, one round trip)
 # ---------------------------------------------------------------------------
 
@@ -486,19 +624,34 @@ _REPEAT_RETRY_INSTRUCTION = (
     'new follow-up question about a detail they have not been '
     'asked about yet.')
 
+_RESET_RETRY_INSTRUCTION = (
+    'IMPORTANT: your previous draft asked 「{question}」 — but the '
+    'student is already in the middle of a conversation about '
+    'what they just told you. Never ask what they would like to '
+    'discuss, never offer a choice of topics, and never mention '
+    'the meeting itself. Write your reply again: still answer '
+    'what the student just said, but end with a follow-up '
+    'question that continues THAT thread — a detail of what '
+    'they just said.')
+
 
 def generate_reply_text(meeting, user, text, history, asked=None):
     """The reply for one student turn -> (zh, en, fix).
 
-    Two single retries guard the conversation's continuity:
+    Three single retries guard the conversation's continuity:
     an unparseable model answer is re-asked once with a
     JSON-only instruction (meeting #15 lost two whole turns to
     503s this way — the student's words never even entered the
-    history), and a reply whose follow-up question repeats an
+    history), a reply whose follow-up question repeats an
     already-asked one is regenerated once with the repeat named
     (the similarity guard above — the prompt instruction alone
-    did not stop the repeats). A retry that fails or still
-    repeats leaves the original answer in place."""
+    did not stop the repeats), and a reply whose follow-up
+    resets to choosing a topic while a thread is underway is
+    regenerated once with the reset named (meeting #17 — the
+    pattern guard above). A retry that fails or still repeats
+    leaves the original answer in place; a retry that still
+    resets loses just its reset question, keeping the reaction
+    that preceded it."""
     asked = asked or []
     try:
         zh, en, fix = _reply_round_trip(meeting, user, text, history,
@@ -528,6 +681,40 @@ def generate_reply_text(meeting, user, text, history, asked=None):
         else:
             if not repeated_question(zh2, asked):
                 zh, en, fix = zh2, en2, fix2
+    reset = topic_reset_question(zh, history, text)
+    if reset:
+        logger.warning(
+            'Meeting %s reply reset to a topic question; '
+            'regenerating once', meeting.pk)
+        zh2 = None
+        try:
+            zh2, en2, fix2 = _reply_round_trip(
+                meeting, user, text, history, asked,
+                extra_instruction=_RESET_RETRY_INSTRUCTION.format(
+                    question=reset))
+        except (requests.RequestException, RuntimeError, ValueError):
+            logger.warning(
+                'Meeting %s topic-reset regeneration failed; '
+                'stripping the reset question instead',
+                meeting.pk, exc_info=True)
+        if zh2 is not None \
+                and not topic_reset_question(zh2, history, text):
+            zh, en, fix = zh2, en2, fix2
+        else:
+            # The regeneration still reset (or never arrived):
+            # keep whichever reply survives with its reset
+            # question stripped — the reaction stands, the
+            # topic menu goes.
+            for candidate, cand_en, cand_fix in (
+                    (zh2, en2, fix2) if zh2 is not None
+                    else (None, '', ''),
+                    (zh, en, fix)):
+                if not candidate:
+                    continue
+                stripped = _strip_topic_reset_questions(candidate)
+                if stripped:
+                    zh, en, fix = stripped, cand_en, cand_fix
+                    break
     return zh, en, fix
 
 
