@@ -350,8 +350,15 @@ class WordChainViewTests(TestCase):
 
     def test_play_accepts_a_real_word_beyond_site_vocabulary(self):
         # The live case: panda's 心情, the student's 情感.
-        response = self._post(reverse('word_chain_play'), {
-            'chain': ['心情'], 'word': '情感'})
+        # The panda's dictionary draw is stubbed to 感謝: left random,
+        # it can pick a trapping word (感喟 — no word starts with 喟),
+        # which legitimately ends the round as a dead end under the
+        # dead-end rule; that is not what this test is about.
+        with mock.patch.object(
+                wc, 'panda_reply',
+                return_value=wc.word_chain_dict.lookup('感謝')):
+            response = self._post(reverse('word_chain_play'), {
+                'chain': ['心情'], 'word': '情感'})
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data['status'], 'playing')
@@ -362,6 +369,7 @@ class WordChainViewTests(TestCase):
         self.assertEqual(played['bopomofo'], 'ㄑㄧㄥˊ ㄍㄢˇ')
         self.assertEqual(played['meaning'], 'feeling')
         # The panda answers from 感.
+        self.assertEqual(data['chain'][2]['word'], '感謝')
         self.assertTrue(data['chain'][2]['word'].startswith('感'))
 
     def test_play_rejects_a_word_in_neither_source(self):
