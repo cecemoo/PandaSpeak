@@ -98,6 +98,9 @@ class VisitorTrackingMiddleware:
             return
         visitor_key = visitor_key_for(request)
         today = timezone.localdate()
+        if request.path == reverse('home'):
+            VisitorAction.objects.get_or_create(
+                visitor_key=visitor_key, action='home_view', date=today)
         if request.path == reverse('register'):
             VisitorAction.objects.get_or_create(
                 visitor_key=visitor_key, action='register_view', date=today)

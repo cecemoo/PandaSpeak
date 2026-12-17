@@ -196,6 +196,7 @@ def manager_dashboard(request):
 
     assistant_today, assistant_total = _action_counts('help_chat')
     challenge_players_today, challenge_players_total = _action_counts('challenge_play')
+    home_views_today, home_views_total = _action_counts('home_view')
     register_views_today, register_views_total = _action_counts('register_view')
     tutoring_views_today, tutoring_views_total = _action_counts('tutoring_view')
     course_detail_views_today, course_detail_views_total = _action_counts('course_detail_view')
@@ -298,6 +299,10 @@ def manager_dashboard(request):
         'challenge_players_today': challenge_players_today,
 
         'challenge_players_total': challenge_players_total,
+
+        'home_views_today': home_views_today,
+
+        'home_views_total': home_views_total,
 
         'register_views_today': register_views_today,
 

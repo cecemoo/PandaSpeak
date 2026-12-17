@@ -181,6 +181,12 @@ class PageViewTrackingTests(TestCase):
         self.assertEqual(
             VisitorAction.objects.filter(action='tutoring_view').count(), 1)
 
+    def test_home_page_view_recorded_once_per_day(self):
+        self.client.get(reverse('home'), HTTP_USER_AGENT=BROWSER_UA)
+        self.client.get(reverse('home'), HTTP_USER_AGENT=BROWSER_UA)
+        self.assertEqual(
+            VisitorAction.objects.filter(action='home_view').count(), 1)
+
     def test_about_page_view_recorded_once_per_day(self):
         self.client.get(reverse('about'), HTTP_USER_AGENT=BROWSER_UA)
         self.client.get(reverse('about'), HTTP_USER_AGENT=BROWSER_UA)
