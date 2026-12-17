@@ -539,7 +539,7 @@
       <div class="row align-items-stretch gy-4">
         <div class="col-lg-6" data-aos="fade-right" data-aos-delay="200">
           <div class="students-life-img position-relative">
-            <video id="panda-home-video" class="img-fluid rounded-4 shadow-sm" autoplay muted loop controls playsinline preload="auto"
+            <video id="panda-home-video" class="img-fluid rounded-4 shadow-sm" muted loop controls playsinline preload="auto"
               poster="{% static 'assets/img/education/practical-chinese-panda-v2-poster.jpg' %}"
               aria-label="Practical Chinese for Everyday Use — a short PandaSpeak cartoon about daily practice">
               <source src="{% static 'assets/img/education/practical-chinese-panda-v2.mp4' %}" type="video/mp4">
@@ -553,15 +553,34 @@
               var badge = document.getElementById('panda-sound-badge');
               if (!v || !badge) return;
               function showBadge() { badge.style.display = 'inline-block'; }
-              v.muted = false;
-              var p = v.play();
-              if (p && p.catch) {
-                p.catch(function () {
-                  v.muted = true;
-                  var p2 = v.play();
-                  if (p2 && p2.catch) p2.catch(function () {});
-                  showBadge();
-                });
+              var soundTried = false;
+              function tryPlay() {
+                if (!soundTried) {
+                  soundTried = true;
+                  v.muted = false;
+                  var p = v.play();
+                  if (p && p.catch) {
+                    p.catch(function () {
+                      v.muted = true;
+                      var p2 = v.play();
+                      if (p2 && p2.catch) p2.catch(function () {});
+                      showBadge();
+                    });
+                  }
+                } else {
+                  var p3 = v.play();
+                  if (p3 && p3.catch) p3.catch(function () {});
+                }
+              }
+              if ('IntersectionObserver' in window) {
+                var io = new IntersectionObserver(function (entries) {
+                  entries.forEach(function (e) {
+                    if (e.isIntersecting) { tryPlay(); } else { v.pause(); }
+                  });
+                }, { threshold: 0.25 });
+                io.observe(v);
+              } else {
+                tryPlay();
               }
               v.addEventListener('volumechange', function () {
                 if (!v.muted && v.volume > 0) badge.style.display = 'none';
