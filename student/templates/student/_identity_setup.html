@@ -16,11 +16,15 @@
 .identity-setup-label{font-weight:700;font-size:.85rem;margin:12px 0 6px;color:#dbeafe}
 .identity-setup-card p.d-flex{flex-wrap:wrap}
 .identity-setup-card strong{overflow-wrap:anywhere;min-width:0}
+.identity-setup-grid{display:grid;grid-template-columns:1fr;column-gap:44px}
+.identity-setup-grid>*{min-width:0}
+@media(min-width:992px){.identity-setup-grid{grid-template-columns:1fr 1fr}}
+.identity-setup-col>.identity-setup-label:first-child{margin-top:0}
+.identity-setup-actions{margin-top:16px}
 </style>
 <div class="identity-setup-card">
   {% if identity_set %}
   <h4>🎭 Your identity</h4>
-  <p class="d-flex align-items-center gap-2">Other students see you as: {% include 'student/_sb_identity_image.html' with img=identity_image size=40 %} <strong>{{ identity_public_name }}</strong></p>
   <p>Update your nickname or picture below — the change applies everywhere: meeting rooms, the progress leaderboard and Study Buddy chat.</p>
   {% else %}
   <h4>🎭 Set up your PandaSpeak identity</h4>
@@ -28,33 +32,44 @@
   {% endif %}
   <form method="post" action="{% url 'identity_setup' %}" enctype="multipart/form-data">
     {% csrf_token %}
-    <div class="input-group mb-2" style="max-width:420px">
-      <span class="input-group-text">Nickname</span>
-      <input type="text" name="nickname" value="{{ identity_profile.nickname }}" maxlength="30" required class="form-control" placeholder="e.g. PandaPal">
+    <div class="identity-setup-grid">
+      <div class="identity-setup-col">
+        {% if identity_set %}
+        <p class="d-flex align-items-center gap-2">Other students see you as: {% include 'student/_sb_identity_image.html' with img=identity_image size=40 %} <strong>{{ identity_public_name }}</strong></p>
+        {% endif %}
+        <div class="input-group mb-2">
+          <span class="input-group-text">Nickname</span>
+          <input type="text" name="nickname" value="{{ identity_profile.nickname }}" maxlength="30" required class="form-control" placeholder="e.g. PandaPal">
+        </div>
+        <div class="form-check mb-2">
+          <input type="checkbox" name="nickname_only" value="1" class="form-check-input" id="identity-nickname-only" {% if identity_profile.nickname_only %}checked{% endif %}>
+          <label class="form-check-label" for="identity-nickname-only">Show only my nickname to other students</label>
+        </div>
+      </div>
+      <div class="identity-setup-col">
+        <p class="identity-setup-label">Upload a picture (JPG or PNG, under 5 MB — it is cropped square)</p>
+        <input type="file" name="image_file" accept="image/*" class="form-control mb-2">
+        <p class="identity-setup-label">…or choose an avatar</p>
+        <div class="sb-pick-grid mb-2">
+          {% for c in avatar_choices %}
+          <label class="sb-pick" title="Avatar"><input type="radio" name="image_choice" value="avatar:{{ c.key }}" {% if c.selected %}checked{% endif %}><span class="sb-medallion" style="--sbsize:56px;background:{{ c.gradient }}">{{ c.emoji }}</span></label>
+          {% endfor %}
+        </div>
+        <p class="identity-setup-label">…or choose an animal</p>
+        <div class="sb-pick-grid mb-2">
+          {% for c in animal_choices %}
+          <label class="sb-pick" title="Animal"><input type="radio" name="image_choice" value="animal:{{ c.key }}" {% if c.selected %}checked{% endif %}><span class="sb-medallion" style="--sbsize:56px;background:{{ c.gradient }}">{{ c.emoji }}</span></label>
+          {% endfor %}
+        </div>
+        <div class="form-check mb-3">
+          <input type="radio" name="image_choice" value="default" class="form-check-input" id="identity-image-default">
+          <label class="form-check-label" for="identity-image-default">Use the default panda 🐼 (removes an uploaded picture)</label>
+        </div>
+      </div>
     </div>
-    <div class="form-check mb-2">
-      <input type="checkbox" name="nickname_only" value="1" class="form-check-input" id="identity-nickname-only" {% if identity_profile.nickname_only %}checked{% endif %}>
-      <label class="form-check-label" for="identity-nickname-only">Show only my nickname to other students</label>
+    <div class="identity-setup-actions">
+      <button type="submit" class="btn btn-success rounded-pill">{% if identity_set %}Save changes{% else %}Save my identity{% endif %}</button>
     </div>
-    <p class="identity-setup-label">Upload a picture (JPG or PNG, under 5 MB — it is cropped square)</p>
-    <input type="file" name="image_file" accept="image/*" class="form-control mb-2" style="max-width:420px">
-    <p class="identity-setup-label">…or choose an avatar</p>
-    <div class="sb-pick-grid mb-2">
-      {% for c in avatar_choices %}
-      <label class="sb-pick" title="Avatar"><input type="radio" name="image_choice" value="avatar:{{ c.key }}" {% if c.selected %}checked{% endif %}><span class="sb-medallion" style="--sbsize:56px;background:{{ c.gradient }}">{{ c.emoji }}</span></label>
-      {% endfor %}
-    </div>
-    <p class="identity-setup-label">…or choose an animal</p>
-    <div class="sb-pick-grid mb-2">
-      {% for c in animal_choices %}
-      <label class="sb-pick" title="Animal"><input type="radio" name="image_choice" value="animal:{{ c.key }}" {% if c.selected %}checked{% endif %}><span class="sb-medallion" style="--sbsize:56px;background:{{ c.gradient }}">{{ c.emoji }}</span></label>
-      {% endfor %}
-    </div>
-    <div class="form-check mb-3">
-      <input type="radio" name="image_choice" value="default" class="form-check-input" id="identity-image-default">
-      <label class="form-check-label" for="identity-image-default">Use the default panda 🐼 (removes an uploaded picture)</label>
-    </div>
-    <button type="submit" class="btn btn-success rounded-pill">{% if identity_set %}Save changes{% else %}Save my identity{% endif %}</button>
   </form>
 </div>
 {% endif %}
