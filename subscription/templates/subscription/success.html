@@ -74,6 +74,7 @@
         <p>Your subscription was successful, {{ user.first_name }}! You can now access all the learning materials.</p>
         <a href="{% url 'access_learning_materials' %}" class="subscribe-btn">Go to learning materials</a>
       </div>
+      {% include "student/_identity_setup.html" %}
     </div>
 
   </section><!-- /Starter Section Section -->

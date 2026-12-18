@@ -14,6 +14,10 @@ from .checkout_consent import require_checkout_consent
 from .models import Subscription
 from .views import _paypal_access_token, _paypal_headers, _get_or_create_paypal_product, _get_or_create_paypal_plan
 
+from student.study_buddy import (
+    identity_image, identity_is_set, identity_picker_choices, public_name,
+)
+
 User = get_user_model()
 
 
@@ -151,7 +155,20 @@ def paypal_subscription_success(request):
         messages.error(request, "PayPal confirmed the subscription, but PandaSpeak could not enable access. Please contact support.")
         return redirect("subscribe")
 
-    return render(request, "subscription/success.html", {"user": request.user, "first_name": request.user.first_name})
+    identity_profile = getattr(request.user, 'study_buddy_profile', None)
+    context = {
+        "user": request.user,
+        "first_name": request.user.first_name,
+        # Post-subscription identity setup prompt (shared partial):
+        # shown until the student has set their nickname + picture.
+        "show_identity_setup": True,
+        "identity_profile": identity_profile,
+        "identity_set": identity_is_set(identity_profile),
+        "identity_image": identity_image(identity_profile),
+        "identity_public_name": public_name(request.user),
+        **identity_picker_choices(identity_profile),
+    }
+    return render(request, "subscription/success.html", context)
 
 
 def _verify_paypal_webhook(event, request, access_token):
