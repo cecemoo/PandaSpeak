@@ -428,6 +428,70 @@ class ExamplesSidebarTests(MultiSegmentComposerSetup):
             reverse('toggle_favorite', args=['sentence', self.s1.id]),
             content)
 
+    def test_patterns_page_examples_intro_readable_on_dark(self):
+        response = self.client.get(reverse('sentence_patterns'))
+        content = response.content.decode()
+        # The note under the Examples heading sits on the page's dark
+        # background, so it must not use Bootstrap's .text-muted (a
+        # dark gray made for light surfaces, nearly invisible there).
+        self.assertIn(
+            'class="small text-on-dark">The saved sentences are examples.',
+            content)
+
+    def test_patterns_page_examples_grouped_collapsible(self):
+        sub = _sentence(
+            '我每天喝咖啡。', 'Wǒ měitiān hē kāfēi.', 'I drink coffee daily.',
+            self.category)
+        sub.subcategory = 'Routines'
+        sub.save()
+        food = SentenceCategory.objects.create(
+            category_name='Food and Dining')
+        _sentence('我喜歡吃麵。', 'Wǒ xǐhuān chī miàn.', 'I like noodles.',
+                  food)
+        drink = _sentence(
+            '我喜歡喝茶。', 'Wǒ xǐhuān hē chá.', 'I like drinking tea.', food)
+        drink.subcategory = 'Drinks'
+        drink.save()
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        # One collapsible group per (category, subcategory), each
+        # header naming the group and counting its sentences. The
+        # uncategorized seed sentence forms a fifth, last group.
+        self.assertIn('id="examplesAccordion"', content)
+        self.assertEqual(content.count('id="example-group-'), 5)
+        self.assertEqual(content.count('data-bs-toggle="collapse"'), 5)
+        self.assertIn('Daily Conversation', content)
+        self.assertIn('Daily Conversation · Routines', content)
+        self.assertIn('Food and Dining · Drinks', content)
+        self.assertIn('Other Sentences 其他句子', content)
+        self.assertLess(
+            content.index('Daily Conversation'),
+            content.index('Other Sentences 其他句子'))
+        # Only the first group starts open; the rest start collapsed.
+        self.assertEqual(
+            content.count('accordion-collapse collapse show'), 1)
+        self.assertEqual(content.count('accordion-button collapsed'), 4)
+        # Examples still load into the composer from inside a group.
+        sidebar_at = content.index('id="examples-sidebar"')
+        sidebar = content[sidebar_at:]
+        self.assertIn('我喜歡喝茶。', sidebar)
+        self.assertIn('Make my own version', sidebar)
+
+    def test_category_page_accordion_for_uncurated_category(self):
+        travel = SentenceCategory.objects.create(category_name='Travel')
+        _sentence('我想去旅行。', 'Wǒ xiǎng qù lǚxíng.', 'I want to travel.',
+                  travel)
+        response = self.client.get(
+            reverse('sentence_category_page', args=[travel.id]))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        # The collapsible topic accordion is available for every
+        # category, not only the ones with curated topic lists; the
+        # page script groups its sentences by subcategory.
+        self.assertIn('id="sentenceTopicAccordion"', content)
+        self.assertIn('我想去旅行。', content)
+
 
 def _fake_openai_response(payload):
     """A Responses-API reply whose output_text is the given JSON."""

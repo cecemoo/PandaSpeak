@@ -4,6 +4,25 @@
 
 {% block content %}
 
+<style>
+  /* Helper text that sits directly on this page's dark background.
+     Bootstrap's .text-muted is a dark gray made for light surfaces
+     (rgba(33,37,41,.75)) and is nearly invisible on the site's black
+     sections, so on-dark notes use this light color instead. Muted
+     text inside the white cards keeps the default .text-muted. */
+  .text-on-dark { color: rgba(255, 255, 255, 0.78) !important; }
+  /* Examples sidebar: collapsible category groups, styled like the
+     sentence-topic accordion on the category pages. */
+  .examples-accordion .accordion-item { border: 1px solid #aec8f5; border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
+  .examples-accordion .accordion-button { background: #e4edff; color: #28558d; font-weight: 700; box-shadow: none; }
+  .examples-accordion .accordion-button:hover,
+  .examples-accordion .accordion-button:focus-visible { background: #cbdcfb; color: #1e416f; }
+  .examples-accordion .accordion-button:not(.collapsed) { background: #cbdcfb; color: #1e416f; box-shadow: none; }
+  .examples-accordion .accordion-button:focus-visible { outline: 2px solid #aec8f5; outline-offset: -2px; }
+  .examples-accordion .accordion-body { padding: 12px; }
+  .examples-accordion .accordion-body .card:last-child { margin-bottom: 0 !important; }
+</style>
+
 <main class="main">
 
   <!-- Page Title -->
@@ -54,7 +73,7 @@
           {% for card in pattern_cards %}
           {% include "student/_sentence_pattern_card.html" %}
           {% empty %}
-          <p>No patterns at this level yet.</p>
+          <p class="text-on-dark">No patterns at this level yet.</p>
           {% endfor %}
 
           <h2 class="mb-3 mt-4">My Sentences 我的句子</h2>
@@ -86,30 +105,52 @@
             </div>
           </div>
           {% empty %}
-          <p>Sentences you build above will appear here.</p>
+          <p class="text-on-dark">Sentences you build above will appear here.</p>
           {% endfor %}
         </div>
         <aside class="col-lg-4 order-lg-1" id="examples-sidebar">
           <h2 class="mb-3">Examples 例句</h2>
-          <p class="small text-muted">The saved sentences are examples. Tap
+          <p class="small text-on-dark">The saved sentences are examples. Tap
             “✎ Make my own version” to load one into the composer and
             replace its words with your own.</p>
-          {% for example in example_sentences %}
-          <div class="card mb-2">
-            <div class="card-body py-2">
-              <div class="fs-5">{{ example.text }}</div>
-              {% if example.pinyin %}<div class="text-muted small">{{ example.pinyin }}</div>{% endif %}
-              {% if example.translation %}<div class="small">{{ example.translation }}</div>{% endif %}
-              <div class="d-flex justify-content-between align-items-center mt-1">
-                <small class="text-muted">{{ example.category.category_name }}</small>
-                <a href="?sentence={{ example.id }}" data-compose-sentence="{{ example.id }}"
-                  class="btn btn-sm btn-outline-success py-0">✎ Make my own version</a>
+          {% if example_groups %}
+          <div class="accordion examples-accordion mb-4" id="examplesAccordion">
+            {% for group in example_groups %}
+            <div class="accordion-item">
+              <h3 class="accordion-header">
+                <button class="accordion-button{% if not forloop.first %} collapsed{% endif %}" type="button"
+                  data-bs-toggle="collapse" data-bs-target="#example-group-{{ forloop.counter }}"
+                  aria-expanded="{% if forloop.first %}true{% else %}false{% endif %}"
+                  aria-controls="example-group-{{ forloop.counter }}">
+                  {{ group.title }}
+                  <span class="badge bg-success rounded-pill ms-2">{{ group.sentences|length }}</span>
+                </button>
+              </h3>
+              <div id="example-group-{{ forloop.counter }}"
+                class="accordion-collapse collapse{% if forloop.first %} show{% endif %}">
+                <div class="accordion-body">
+                  {% for example in group.sentences %}
+                  <div class="card mb-2">
+                    <div class="card-body py-2">
+                      <div class="fs-5">{{ example.text }}</div>
+                      {% if example.pinyin %}<div class="text-muted small">{{ example.pinyin }}</div>{% endif %}
+                      {% if example.translation %}<div class="small">{{ example.translation }}</div>{% endif %}
+                      <div class="d-flex justify-content-between align-items-center mt-1">
+                        <small class="text-muted">{{ example.category.category_name }}</small>
+                        <a href="?sentence={{ example.id }}" data-compose-sentence="{{ example.id }}"
+                          class="btn btn-sm btn-outline-success py-0">✎ Make my own version</a>
+                      </div>
+                    </div>
+                  </div>
+                  {% endfor %}
+                </div>
               </div>
             </div>
+            {% endfor %}
           </div>
-          {% empty %}
-          <p>No examples at this level yet.</p>
-          {% endfor %}
+          {% else %}
+          <p class="text-on-dark">No examples at this level yet.</p>
+          {% endif %}
 
           <h2 class="mb-3 mt-4">Everyday Situations 情境</h2>
           <div class="list-group mb-4">
@@ -119,7 +160,7 @@
               <span class="badge bg-success rounded-pill">{{ situation.sentence_count }}</span>
             </a>
             {% empty %}
-            <p>No situations yet.</p>
+            <p class="text-on-dark">No situations yet.</p>
             {% endfor %}
           </div>
         </aside>

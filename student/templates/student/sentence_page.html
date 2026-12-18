@@ -34,6 +34,11 @@
   .sentence-topic-accordion .accordion-button:not(.collapsed) { background: #cbdcfb; color: #1e416f; box-shadow: none; }
   .sentence-topic-accordion .accordion-button:focus-visible { outline: 2px solid #aec8f5; outline-offset: -2px; }
   .sentence-topic-accordion .accordion-body { display: flex; flex-wrap: wrap; gap: 12px; }
+  /* Helper text that sits directly on this page's dark background.
+     Bootstrap's .text-muted is a dark gray made for light surfaces
+     and is nearly invisible on the site's black sections, so on-dark
+     notes use this light color instead. */
+  .text-on-dark { color: rgba(255, 255, 255, 0.78) !important; }
   .word-container {
     display: flex;
     flex-wrap: wrap;
@@ -97,15 +102,13 @@
           {% for card in pattern_cards %}
           {% include "student/_sentence_pattern_card.html" %}
           {% empty %}
-          <p>No patterns for this situation yet — practise with the examples on the side.</p>
+          <p class="text-on-dark">No patterns for this situation yet — practise with the examples on the side.</p>
           {% endfor %}
         </div>
 
         <aside class="col-lg-5 order-lg-1" id="examples-sidebar">
           <h3 class="mb-3">Examples 例句</h3>
-      {% if category.category_name|lower == 'greetings' or category.category_name|lower == 'family' or category.category_name|lower == 'time and dates' or category.category_name|lower == 'weather' or category.category_name|lower == 'food and dining' or category.category_name|lower == 'shopping' or category.category_name|lower == 'making new friends' or category.category_name|lower == 'expressing feelings' or category.category_name|lower == 'daily conversation' or category.category_name|lower == 'health' %}
       <div class="accordion sentence-topic-accordion mb-4" id="sentenceTopicAccordion"></div>
-      {% endif %}
       <div class="word-container" id="sentence-word-container">
         {% for item in sentences %}
 
@@ -197,7 +200,7 @@
         </div>
 
         {% empty %}
-        <p>No sentences added yet.</p>
+        <p class="text-on-dark">No sentences added yet.</p>
         {% endfor %}
       </div>
         </aside>
@@ -230,7 +233,6 @@
 <script>
   document.addEventListener('DOMContentLoaded', function () {
     const sentenceCategory = '{{ category.category_name|lower|escapejs }}';
-    if (!['greetings', 'family', 'time and dates', 'weather', 'food and dining', 'shopping', 'making new friends', 'expressing feelings', 'daily conversation', 'health'].includes(sentenceCategory)) return;
     const container = document.getElementById('sentence-word-container');
     const accordion = document.getElementById('sentenceTopicAccordion');
     if (!container || !accordion) return;
@@ -322,8 +324,13 @@
       { title: 'Mental Health & Emotional Well-being 心理健康與情緒照顧', patterns: ['壓力', '焦慮', '憂鬱', '沮喪', '心情不好', '心情', '情緒', '緊張', '放鬆', '擔心', '害怕', '心理', '心理健康', '心理諮商', '諮商', '失眠', '睡不著', '難過', '煩惱', '需要支持', '需要幫助', '感到孤單', '感到疲憊'] },
       { title: 'Emergencies & Getting Help 緊急狀況與求助', patterns: ['救命', '救護車', '急救', '緊急', '意外', '受傷', '流血', '骨折', '昏倒', '昏迷', '呼吸困難', '喘不過氣', '過敏反應', '急性', '中毒', '叫救護車', '打急救電話', '需要急救', '快幫忙', '發生事故'] }
     ];
-    const definitions = sentenceCategory === 'health' ? healthDefinitions : sentenceCategory === 'daily conversation' ? dailyConversationDefinitions : sentenceCategory === 'expressing feelings' ? expressingFeelingsDefinitions : sentenceCategory === 'making new friends' ? makingFriendsDefinitions : sentenceCategory === 'shopping' ? shoppingDefinitions : sentenceCategory === 'food and dining' ? foodDiningDefinitions : sentenceCategory === 'weather' ? weatherDefinitions : sentenceCategory === 'time and dates' ? timeDateDefinitions : sentenceCategory === 'family' ? familyDefinitions : greetingDefinitions;
+    // Categories without a curated topic list get no keyword groups;
+    // their sentences are grouped by saved subcategory below (with an
+    // "Other Sentences" group for any without one), so every category's
+    // sidebar is organized into collapsible groups.
+    const definitions = sentenceCategory === 'health' ? healthDefinitions : sentenceCategory === 'daily conversation' ? dailyConversationDefinitions : sentenceCategory === 'expressing feelings' ? expressingFeelingsDefinitions : sentenceCategory === 'making new friends' ? makingFriendsDefinitions : sentenceCategory === 'shopping' ? shoppingDefinitions : sentenceCategory === 'food and dining' ? foodDiningDefinitions : sentenceCategory === 'weather' ? weatherDefinitions : sentenceCategory === 'time and dates' ? timeDateDefinitions : sentenceCategory === 'family' ? familyDefinitions : sentenceCategory === 'greetings' ? greetingDefinitions : [];
     const buttons = Array.from(container.querySelectorAll(':scope > button.vocab-pill'));
+    if (!buttons.length) return;
     const remaining = new Set(buttons);
     const groups = definitions.map(def => {
       // Saved subcategories override the legacy keyword-based grouping.
@@ -380,6 +387,18 @@
       item.appendChild(panel);
       accordion.appendChild(item);
     });
+    // The first group starts open; the rest start collapsed so the
+    // sidebar stays compact.
+    const firstItem = accordion.querySelector('.accordion-item');
+    if (firstItem) {
+      const firstPanel = firstItem.querySelector('.accordion-collapse');
+      const firstToggle = firstItem.querySelector('.accordion-button');
+      if (firstPanel && firstToggle) {
+        firstPanel.classList.add('show');
+        firstToggle.classList.remove('collapsed');
+        firstToggle.setAttribute('aria-expanded', 'true');
+      }
+    }
     container.style.display = 'none';
     // Deep links from My Review and Learned Items must open the correct group.
     const itemId = new URLSearchParams(window.location.search).get('item');

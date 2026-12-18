@@ -16,7 +16,7 @@ import json
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -124,7 +124,37 @@ def sidebar_sentences(request, selected_level):
         student=request.user, sentence__isnull=False
     ).values_list('sentence_id', flat=True)
     sentences = sentences.exclude(id__in=learned_ids)
-    return sentences.order_by('category__category_name', 'text')[:80]
+    return sentences.order_by(
+        F('category__category_name').asc(nulls_last=True),
+        'subcategory', 'text')[:80]
+
+
+def grouped_sidebar_sentences(request, selected_level):
+    """Sidebar examples grouped for the collapsible sidebar: one
+    group per (category, subcategory), in sidebar order."""
+    groups = []
+    by_key = {}
+    for sentence in sidebar_sentences(request, selected_level):
+        subcategory = (sentence.subcategory or '').strip()
+        key = (sentence.category_id, subcategory)
+        group = by_key.get(key)
+        if group is None:
+            category_name = (
+                sentence.category.category_name
+                if sentence.category else 'Other Sentences 其他句子')
+            title = category_name
+            if subcategory:
+                title = f'{category_name} · {subcategory}'
+            group = {
+                'category_name': category_name,
+                'subcategory': subcategory,
+                'title': title,
+                'sentences': [],
+            }
+            by_key[key] = group
+            groups.append(group)
+        group['sentences'].append(sentence)
+    return groups
 
 
 @login_required(login_url='my_login')
@@ -167,6 +197,8 @@ def sentence_patterns_home(request):
         'composer_patterns': composer_patterns,
         'initial_composer': initial_composer,
         'example_sentences': sidebar_sentences(request, selected_level),
+        'example_groups': grouped_sidebar_sentences(
+            request, selected_level),
         'situations': situations,
         'selected_level': selected_level,
         'learned_vocab': learned,
