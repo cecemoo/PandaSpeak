@@ -31,8 +31,13 @@ from teacher.sentence_patterns import (
     pattern_payload,
 )
 
+from .ai_conversation_views import _student_level
 from .bopomofo import pinyin_to_zhuyin
 from .models import LearnedItem, StudentSentence
+from .sentence_correction import (
+    MAX_FREE_BUILD_CHARS, check_sentence, situation_word_chips,
+    validate_words,
+)
 
 
 def level_filtered(request, queryset):
@@ -319,6 +324,121 @@ def save_student_sentence(request):
     )
     messages.success(request, 'Your sentence was saved to My Sentences.')
     return redirect('sentence_patterns')
+
+
+def _json_body(request):
+    try:
+        body = json.loads(request.body.decode('utf-8'))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+@login_required(login_url='my_login')
+@subscription_required
+def free_build_words(request):
+    """JSON: the word chips for free-building in one situation.
+
+    Two groups: the situation's own words (words that appear in its
+    saved sentences and exist in the Vocabulary table) and the
+    student's learned vocabulary.
+    """
+    category = get_object_or_404(
+        SentenceCategory, id=request.GET.get('category_id'))
+    level = request.GET.get('level')
+    if level not in EXAMPLE_LEVELS:
+        level = request.user.learning_level
+    learned = learned_vocabulary(request)
+    learned_ids = {chip['id'] for chip in learned}
+    return JsonResponse({
+        'category_id': category.id,
+        'category_name': category.category_name,
+        'situation': situation_word_chips(category, learned_ids, level),
+        'learned': learned,
+    })
+
+
+@login_required(login_url='my_login')
+@subscription_required
+@require_POST
+def free_build_check(request):
+    """JSON: check a free-built sentence and show the correct one.
+
+    Always answers 200 with the student's sentence preserved — when
+    the AI checker is unavailable (or today's cap is reached) the
+    payload carries checked=False and a note instead of a correction.
+    """
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({'error': 'Invalid request.'}, status=400)
+    text = validate_words(body.get('words'))
+    if text is None:
+        return JsonResponse(
+            {'error': 'Build your sentence from the word chips first '
+                      '(up to 30 words).'},
+            status=400)
+    category = None
+    if body.get('category_id'):
+        category = SentenceCategory.objects.filter(
+            id=body['category_id']).first()
+    result = check_sentence(
+        request.user, text, level=_student_level(request.user),
+        situation_name=category.category_name if category else '')
+    result['category_id'] = category.id if category else None
+    return JsonResponse(result)
+
+
+@login_required(login_url='my_login')
+@subscription_required
+@require_POST
+def free_build_save(request):
+    """JSON: save a free-built sentence pair to My Sentences.
+
+    Stores the corrected sentence as the sentence, together with the
+    student's original attempt and the checker's notes, so the list
+    teaches from the difference.
+    """
+    body = _json_body(request)
+    if body is None:
+        return JsonResponse({'error': 'Invalid request.'}, status=400)
+    original = str(body.get('original_text', '')).strip()
+    corrected = str(body.get('corrected_text', '')).strip()
+    pinyin = str(body.get('corrected_pinyin', '')).strip()
+    if not corrected or len(corrected) > MAX_FREE_BUILD_CHARS + 20:
+        return JsonResponse(
+            {'error': 'There is no checked sentence to save.'}, status=400)
+    if len(original) > MAX_FREE_BUILD_CHARS + 20 or len(pinyin) > 500:
+        return JsonResponse({'error': 'That sentence is too long.'},
+                            status=400)
+    changes = body.get('changes') or []
+    if not isinstance(changes, list):
+        changes = []
+    changes = [str(change).strip()[:200] for change in changes
+               if str(change).strip()][:4]
+    words = body.get('words') or []
+    if not isinstance(words, list):
+        words = []
+    words = [str(word).strip() for word in words
+             if isinstance(word, str) and str(word).strip()][:30]
+    category = None
+    if body.get('category_id'):
+        category = SentenceCategory.objects.filter(
+            id=body['category_id']).first()
+    saved = StudentSentence.objects.create(
+        student=request.user,
+        category=category,
+        frame_text=(
+            f'Free build: {category.category_name}'
+            if category else 'Free build 自由造句'),
+        filler_text=' + '.join(words)[:100],
+        fillers=words,
+        composed_text=corrected,
+        composed_pinyin=pinyin,
+        original_text=original,
+        corrected_text=corrected,
+        correction_notes=changes,
+    )
+    return JsonResponse({'ok': True, 'id': saved.id})
 
 
 @login_required(login_url='my_login')

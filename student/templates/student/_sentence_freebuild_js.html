@@ -1,0 +1,288 @@
+<script>
+  (function () {
+    const root = document.getElementById('sentence-freebuild');
+    if (!root) return;
+    const wordsUrl = '{% url "sentence_free_build_words" %}';
+    const checkUrl = '{% url "sentence_free_build_check" %}';
+    const saveUrl = '{% url "sentence_free_build_save" %}';
+    const speechUrl = '{% url "ai_conversation_speech" %}';
+    const builder = document.getElementById('fb-builder');
+    const select = document.getElementById('fb-situation-select');
+    const builtEl = document.getElementById('fb-built');
+    const situationChipsEl = document.getElementById('fb-situation-chips');
+    const learnedChipsEl = document.getElementById('fb-learned-chips');
+    const statusEl = document.getElementById('fb-status');
+    const resultEl = document.getElementById('fb-result');
+    const noteEl = document.getElementById('fb-note');
+    const correctLabel = document.getElementById('fb-correct-label');
+    const correctedEl = document.getElementById('fb-corrected');
+    const correctedPinyinEl = document.getElementById('fb-corrected-pinyin');
+    const correctedZhuyinEl = document.getElementById('fb-corrected-zhuyin');
+    const attemptBlock = document.getElementById('fb-attempt-block');
+    const attemptEl = document.getElementById('fb-attempt');
+    const changesEl = document.getElementById('fb-changes');
+    const saveStatusEl = document.getElementById('fb-save-status');
+    let categoryId = root.dataset.categoryId || '';
+    let built = [];
+    let selected = -1;
+    let lastCheck = null;
+
+    function csrfToken() {
+      const match = document.cookie.match(/(^|;)\s*csrftoken\s*=\s*([^;]+)/);
+      return match ? match.pop() : '';
+    }
+
+    function speak(text) {
+      fetch(speechUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+        body: JSON.stringify({ text: String(text), voice: 'female' })
+      }).then(function (response) {
+        if (!response.ok) throw new Error('speech unavailable');
+        return response.blob();
+      }).then(function (blob) {
+        const audio = new Audio(URL.createObjectURL(blob));
+        audio.play();
+      }).catch(function () { /* Text + pinyin remain available. */ });
+    }
+
+    function renderBuilt() {
+      builtEl.innerHTML = '';
+      if (!built.length) {
+        const empty = document.createElement('span');
+        empty.className = 'text-muted';
+        empty.textContent = 'Tap words below to start building…';
+        builtEl.appendChild(empty);
+        selected = -1;
+        return;
+      }
+      built.forEach(function (entry, index) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'btn btn-sm ' +
+          (index === selected ? 'btn-warning selected' : 'btn-outline-dark');
+        chip.textContent = entry.word;
+        chip.addEventListener('click', function () {
+          selected = (selected === index) ? -1 : index;
+          renderBuilt();
+        });
+        builtEl.appendChild(chip);
+      });
+    }
+
+    function renderChips(container, chips, emptyText) {
+      container.innerHTML = '';
+      if (!chips.length) {
+        const empty = document.createElement('span');
+        empty.className = 'text-muted';
+        empty.textContent = emptyText;
+        container.appendChild(empty);
+        return;
+      }
+      chips.forEach(function (chip) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-outline-primary btn-sm';
+        button.textContent = chip.word;
+        const small = document.createElement('small');
+        small.className = 'd-block';
+        small.textContent = ((chip.zhuyin || '') + ' ' + (chip.pinyin || '') +
+          (chip.translation ? ' · ' + chip.translation : '')).trim();
+        if (small.textContent) button.appendChild(small);
+        button.addEventListener('click', function () {
+          built.push({ word: chip.word, pinyin: chip.pinyin || '', zhuyin: chip.zhuyin || '' });
+          selected = built.length - 1;
+          lastCheck = null;
+          resultEl.classList.add('d-none');
+          renderBuilt();
+        });
+        container.appendChild(button);
+      });
+    }
+
+    function loadWords() {
+      if (!categoryId) return;
+      const level = new URLSearchParams(window.location.search).get('level') || '';
+      fetch(wordsUrl + '?category_id=' + encodeURIComponent(categoryId) +
+        (level ? '&level=' + encodeURIComponent(level) : ''),
+        { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (data) {
+          if (!data) return;
+          renderChips(situationChipsEl, data.situation || [],
+            'No extra words for this situation yet.');
+          renderChips(learnedChipsEl, data.learned || [],
+            'You have not marked any vocabulary as learned yet — learn some words first, then build sentences with them.');
+        })
+        .catch(function () { /* The groups stay empty. */ });
+    }
+
+    function tokenSpans(container, tokens) {
+      container.innerHTML = '';
+      (tokens || []).forEach(function (token) {
+        const span = document.createElement('span');
+        if (token.status === 'added') span.className = 'fb-added';
+        else if (token.status === 'moved') span.className = 'fb-moved';
+        else if (token.status === 'removed') span.className = 'fb-removed';
+        span.textContent = token.text;
+        container.appendChild(span);
+      });
+    }
+
+    function renderResult(data) {
+      lastCheck = data;
+      saveStatusEl.textContent = '';
+      resultEl.classList.remove('d-none');
+      if (data.note) {
+        noteEl.textContent = data.note;
+        noteEl.classList.remove('d-none');
+      } else {
+        noteEl.classList.add('d-none');
+      }
+      changesEl.innerHTML = '';
+      if (data.checked && data.already_correct) {
+        correctLabel.textContent = '✓ Your sentence is correct! 你的句子是正確的！';
+        correctedEl.textContent = data.corrected;
+        attemptBlock.classList.add('d-none');
+      } else if (data.checked) {
+        correctLabel.textContent = 'Correct sentence 正確的句子';
+        tokenSpans(correctedEl, data.diff ? data.diff.corrected : []);
+        if (!correctedEl.textContent) correctedEl.textContent = data.corrected;
+        attemptBlock.classList.remove('d-none');
+        tokenSpans(attemptEl, data.diff ? data.diff.attempt : []);
+        if (!attemptEl.textContent) attemptEl.textContent = data.original;
+        (data.changes || []).forEach(function (change) {
+          const item = document.createElement('li');
+          item.textContent = change;
+          changesEl.appendChild(item);
+        });
+      } else {
+        correctLabel.textContent = 'Your sentence 你的句子';
+        correctedEl.textContent = data.corrected;
+        attemptBlock.classList.add('d-none');
+      }
+      correctedPinyinEl.textContent = data.corrected_pinyin || '';
+      correctedZhuyinEl.textContent = data.corrected_zhuyin || '';
+      if (typeof data.remaining === 'number') {
+        statusEl.textContent = data.checked
+          ? 'Checks left today: ' + data.remaining : statusEl.textContent;
+      }
+    }
+
+    document.getElementById('fb-move-left').addEventListener('click', function () {
+      if (selected > 0) {
+        const entry = built.splice(selected, 1)[0];
+        built.splice(selected - 1, 0, entry);
+        selected -= 1;
+        renderBuilt();
+      }
+    });
+    document.getElementById('fb-move-right').addEventListener('click', function () {
+      if (selected >= 0 && selected < built.length - 1) {
+        const entry = built.splice(selected, 1)[0];
+        built.splice(selected + 1, 0, entry);
+        selected += 1;
+        renderBuilt();
+      }
+    });
+    document.getElementById('fb-remove-word').addEventListener('click', function () {
+      if (selected >= 0) {
+        built.splice(selected, 1);
+        selected = Math.min(selected, built.length - 1);
+        renderBuilt();
+      }
+    });
+    document.getElementById('fb-clear').addEventListener('click', function () {
+      built = [];
+      selected = -1;
+      lastCheck = null;
+      resultEl.classList.add('d-none');
+      renderBuilt();
+    });
+
+    document.getElementById('fb-check').addEventListener('click', function () {
+      if (!built.length) {
+        statusEl.textContent = 'Tap some words to build your sentence first.';
+        return;
+      }
+      statusEl.textContent = 'Checking…';
+      fetch(checkUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+        body: JSON.stringify({
+          words: built.map(function (entry) { return entry.word; }),
+          category_id: categoryId || null
+        })
+      }).then(function (response) {
+        return response.json().then(function (data) {
+          return { ok: response.ok, data: data };
+        });
+      }).then(function (outcome) {
+        if (!outcome.ok) {
+          statusEl.textContent = outcome.data.error || 'Checking failed — please try again.';
+          return;
+        }
+        statusEl.textContent = '';
+        renderResult(outcome.data);
+      }).catch(function () {
+        // Even with no connection, the student's sentence is not lost.
+        statusEl.textContent = '';
+        renderResult({
+          checked: false,
+          original: built.map(function (entry) { return entry.word; }).join(''),
+          corrected: built.map(function (entry) { return entry.word; }).join(''),
+          corrected_pinyin: built.map(function (entry) { return entry.pinyin; }).join(' '),
+          corrected_zhuyin: built.map(function (entry) { return entry.zhuyin; }).join(' '),
+          already_correct: false,
+          changes: [],
+          note: 'Sentence checking is unavailable right now. Here is your sentence as you built it — you can still listen to it and save it.'
+        });
+      });
+    });
+
+    document.getElementById('fb-listen').addEventListener('click', function () {
+      if (lastCheck) speak(lastCheck.corrected);
+    });
+
+    document.getElementById('fb-save').addEventListener('click', function () {
+      if (!lastCheck) return;
+      fetch(saveUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+        body: JSON.stringify({
+          original_text: lastCheck.original,
+          corrected_text: lastCheck.corrected,
+          corrected_pinyin: lastCheck.corrected_pinyin || '',
+          changes: lastCheck.changes || [],
+          category_id: categoryId || null,
+          words: built.map(function (entry) { return entry.word; })
+        })
+      }).then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (data) {
+          saveStatusEl.textContent = data && data.ok
+            ? 'Saved to My Sentences ✓' : 'Save failed — please try again.';
+        })
+        .catch(function () { saveStatusEl.textContent = 'Save failed — please try again.'; });
+    });
+
+    if (select) {
+      select.addEventListener('change', function () {
+        categoryId = select.value || '';
+        built = [];
+        selected = -1;
+        lastCheck = null;
+        resultEl.classList.add('d-none');
+        renderBuilt();
+        if (categoryId) {
+          builder.classList.remove('d-none');
+          loadWords();
+        } else {
+          builder.classList.add('d-none');
+        }
+      });
+    }
+
+    renderBuilt();
+    if (categoryId) loadWords();
+  })();
+</script>

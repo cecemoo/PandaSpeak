@@ -92,6 +92,7 @@
       </p>
       <div class="row">
         <div class="col-lg-7 mb-4 order-lg-2" id="situation-patterns">
+          {% include "student/_sentence_freebuild.html" with freebuild_category=category %}
           <h3 class="mb-3">Learn by Patterns 句型</h3>
           {% for card in pattern_cards %}
           {% include "student/_sentence_pattern_card.html" %}
@@ -393,4 +394,5 @@
   });
 </script>
 {% include "student/_sentence_pattern_js.html" %}
+{% include "student/_sentence_freebuild_js.html" %}
 {% endblock %}

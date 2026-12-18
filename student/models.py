@@ -108,9 +108,9 @@ class DialogueFreePlay(models.Model):
 
 
 class AIConversationUsage(models.Model):
-    KIND_CHOICES = [('reply', 'AI Reply'), ('speech', 'AI Speech')]
+    KIND_CHOICES = [('reply', 'AI Reply'), ('speech', 'AI Speech'), ('sentence_check', 'Sentence Check')]
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='ai_conversation_usage')
-    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
     model_name = models.CharField(max_length=100, blank=True)
     input_units = models.PositiveIntegerField(default=0)
     output_units = models.PositiveIntegerField(default=0)
@@ -237,15 +237,28 @@ class StudentSentence(models.Model):
     slot, in order; ``filler_text`` keeps them joined for display.
     When the composition started from an example sentence,
     ``source_sentence`` points at it.
+
+    Free-built sentences (composed word by word inside a situation)
+    instead fill ``original_text`` with the student's attempt and
+    ``corrected_text``/``correction_notes`` with the corrected
+    sentence the checker showed; ``composed_text`` then holds the
+    corrected sentence and ``category`` the situation it was built in.
     """
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='student_sentences')
     pattern = models.ForeignKey('teacher.SentencePattern', on_delete=models.SET_NULL, null=True, blank=True, related_name='student_sentences')
     source_sentence = models.ForeignKey('teacher.Sentence', on_delete=models.SET_NULL, null=True, blank=True, related_name='student_versions')
+    category = models.ForeignKey('teacher.SentenceCategory', on_delete=models.SET_NULL, null=True, blank=True, related_name='student_sentences')
     frame_text = models.CharField(max_length=255)
     filler_text = models.CharField(max_length=100)
     fillers = models.JSONField(default=list, blank=True)
     composed_text = models.CharField(max_length=500)
     composed_pinyin = models.CharField(max_length=500, blank=True)
+    # Free-build flow (Dec 18, 2026): the student's own attempt and
+    # the corrected sentence the system showed for it, so My
+    # Sentences teaches from the difference. Blank for composer saves.
+    original_text = models.CharField(max_length=500, blank=True, default='')
+    corrected_text = models.CharField(max_length=500, blank=True, default='')
+    correction_notes = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

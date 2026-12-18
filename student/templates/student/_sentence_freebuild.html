@@ -1,0 +1,73 @@
+<style>
+  .fb-added { color: #198754; font-weight: 700; text-decoration: underline; }
+  .fb-moved { color: #b45309; font-weight: 700; background: #fef3c7; border-radius: 4px; padding: 0 2px; }
+  .fb-removed { color: #dc3545; text-decoration: line-through; }
+  .fb-built-word .btn.selected { outline: 3px solid #ffc107; }
+</style>
+
+<div id="sentence-freebuild" class="card mb-4 border-primary"
+  data-category-id="{% if freebuild_category %}{{ freebuild_category.id }}{% endif %}">
+  <div class="card-body">
+    <h3 class="mb-2">Build Your Own Sentence 自由造句</h3>
+    <p>Now build a sentence of your own for this situation. Tap words in
+      any order — composing a sentence is composing words — then tap
+      “Check my sentence” and the correct sentence will be shown for
+      yours, so you can learn from the difference.</p>
+
+    {% if not freebuild_category %}
+    <div class="mb-3">
+      <label for="fb-situation-select" class="form-label fw-semibold">Choose a situation 情境</label>
+      <select id="fb-situation-select" class="form-select">
+        <option value="">— Choose a situation —</option>
+        {% for situation in situations %}
+        <option value="{{ situation.id }}">{{ situation.category_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+
+    <div id="fb-builder" class="{% if not freebuild_category %}d-none{% endif %}">
+      <span class="form-label fw-semibold d-block">Your sentence 你的句子</span>
+      <div id="fb-built" class="fb-built-words d-flex flex-wrap gap-2 align-items-center border rounded p-2 mb-2 bg-light" style="min-height: 3rem;">
+        <span class="text-muted" id="fb-built-empty">Tap words below to start building…</span>
+      </div>
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="fb-move-left">◀ Move left</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="fb-move-right">Move right ▶</button>
+        <button type="button" class="btn btn-outline-danger btn-sm" id="fb-remove-word">✕ Remove word</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="fb-clear">Clear all</button>
+      </div>
+
+      <span class="form-label fw-semibold d-block">Words for this situation 本情境的詞</span>
+      <div id="fb-situation-chips" class="d-flex flex-wrap gap-2 mb-3">
+        <span class="text-muted">Loading words…</span>
+      </div>
+
+      <span class="form-label fw-semibold d-block">My learned words 我的詞彙</span>
+      <div id="fb-learned-chips" class="d-flex flex-wrap gap-2 mb-3">
+        <span class="text-muted">Loading words…</span>
+      </div>
+
+      <button type="button" class="btn btn-primary" id="fb-check">✓ Check my sentence</button>
+      <span id="fb-status" class="text-muted ms-2"></span>
+
+      <div id="fb-result" class="d-none mt-3 border-top pt-3">
+        <div id="fb-note" class="alert alert-warning d-none"></div>
+        <span class="form-label fw-semibold d-block" id="fb-correct-label">Correct sentence 正確的句子</span>
+        <div id="fb-corrected" class="fs-3 mb-1"></div>
+        <div id="fb-corrected-zhuyin" class="text-muted"></div>
+        <div id="fb-corrected-pinyin" class="text-muted mb-2"></div>
+        <div id="fb-attempt-block" class="mb-2">
+          <span class="form-label fw-semibold d-block">Your sentence 你的句子</span>
+          <div id="fb-attempt" class="fs-5"></div>
+        </div>
+        <ul id="fb-changes" class="mb-2"></ul>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+          <button type="button" class="btn btn-secondary btn-sm" id="fb-listen">▶ Listen</button>
+          <button type="button" class="btn btn-success btn-sm" id="fb-save">Save to My Sentences</button>
+          <span id="fb-save-status" class="text-success"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

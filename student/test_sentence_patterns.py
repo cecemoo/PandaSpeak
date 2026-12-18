@@ -1,13 +1,19 @@
 """Tests for the redesigned Sentence section: patterns, situations,
 substitution drills, and the make-your-own-sentence builder."""
 import json
+import os
 from decimal import Decimal
+from unittest import mock
 
+import requests
 from django.test import TestCase
 from django.urls import reverse
 
 from account.models import CustomUser
-from student.models import LearnedItem, StudentSentence
+from student.models import AIConversationUsage, LearnedItem, StudentSentence
+from student.sentence_correction import (
+    SENTENCE_CHECK_DAILY_LIMIT, validate_words,
+)
 from subscription.models import Subscription
 from teacher.models import (
     Sentence, SentenceCategory, SentencePattern, Vocabulary,
@@ -421,6 +427,297 @@ class ExamplesSidebarTests(MultiSegmentComposerSetup):
         self.assertIn(
             reverse('toggle_favorite', args=['sentence', self.s1.id]),
             content)
+
+
+def _fake_openai_response(payload):
+    """A Responses-API reply whose output_text is the given JSON."""
+    response = mock.Mock()
+    response.raise_for_status = mock.Mock()
+    response.json.return_value = {
+        'output_text': json.dumps(payload),
+        'usage': {'input_tokens': 12, 'output_tokens': 24},
+    }
+    return response
+
+
+class FreeBuildSetup(TestCase):
+    """A Food and Dining situation: 我喜歡咖啡 / 我喜歡茶 are its saved
+    sentences; 牛奶 is the student's own learned word."""
+
+    def setUp(self):
+        self.user = _user('builder@example.com')
+        self.client.force_login(self.user)
+        self.category = SentenceCategory.objects.create(
+            category_name='Food and Dining')
+        self.food = VocabularyCategory.objects.create(
+            category_name='Food and Dining')
+
+        def vocab(word, pinyin, translation=''):
+            return Vocabulary.objects.create(
+                word=word, pinyin=pinyin,
+                english_translation=translation,
+                meaning=translation or word,
+                level='level1', visibility='all', category=self.food)
+
+        vocab('我', 'wǒ', 'I')
+        vocab('喜歡', 'xǐhuān', 'to like')
+        self.coffee = vocab('咖啡', 'kāfēi', 'coffee')
+        vocab('茶', 'chá', 'tea')
+        self.milk = vocab('牛奶', 'niúnǎi', 'milk')
+        _sentence('我喜歡咖啡。', 'Wǒ xǐhuān kāfēi.', 'I like coffee.',
+                  self.category)
+        _sentence('我喜歡茶。', 'Wǒ xǐhuān chá.', 'I like tea.',
+                  self.category)
+        LearnedItem.objects.create(student=self.user, vocabulary=self.milk)
+
+    def _post_json(self, url_name, payload):
+        return self.client.post(
+            reverse(url_name), data=json.dumps(payload),
+            content_type='application/json')
+
+
+class FreeBuildWordsTests(FreeBuildSetup):
+    def test_words_endpoint_offers_situation_and_learned_words(self):
+        response = self.client.get(
+            reverse('sentence_free_build_words'),
+            {'category_id': self.category.id})
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        situation = {chip['word'] for chip in data['situation']}
+        self.assertTrue({'我', '喜歡', '咖啡', '茶'} <= situation)
+        learned = {chip['word'] for chip in data['learned']}
+        self.assertEqual(learned, {'牛奶'})
+        coffee = next(c for c in data['situation'] if c['word'] == '咖啡')
+        self.assertEqual(coffee['zhuyin'], 'ㄎㄚ ㄈㄟ')
+        self.assertEqual(coffee['pinyin'], 'kāfēi')
+
+    def test_learned_words_are_not_duplicated_as_situation_words(self):
+        LearnedItem.objects.create(student=self.user, vocabulary=self.coffee)
+        response = self.client.get(
+            reverse('sentence_free_build_words'),
+            {'category_id': self.category.id})
+        data = response.json()
+        self.assertNotIn(
+            '咖啡', {chip['word'] for chip in data['situation']})
+        self.assertIn(
+            '咖啡', {chip['word'] for chip in data['learned']})
+
+    def test_category_page_has_the_free_build_flow(self):
+        response = self.client.get(
+            reverse('sentence_category_page', args=[self.category.id]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="sentence-freebuild"')
+        self.assertContains(response, 'Build Your Own Sentence')
+        self.assertContains(response, 'Check my sentence')
+        self.assertContains(
+            response, f'data-category-id="{self.category.id}"')
+
+    def test_patterns_page_has_the_free_build_flow(self):
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="sentence-freebuild"')
+        self.assertContains(response, 'id="fb-situation-select"')
+        self.assertContains(response, 'Food and Dining')
+
+
+class FreeBuildCheckTests(FreeBuildSetup):
+    def test_check_returns_corrected_sentence_and_changes(self):
+        fake = _fake_openai_response({
+            'corrected': '我喜歡咖啡。',
+            'pinyin': 'Wǒ xǐhuān kāfēi.',
+            'already_correct': False,
+            'changes': ['Moved 「咖啡」 to after 「喜歡」'],
+        })
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-test'}), \
+                mock.patch(
+                    'student.sentence_correction.requests.post',
+                    return_value=fake) as post:
+            response = self._post_json('sentence_free_build_check', {
+                'words': ['咖啡', '喜歡', '我'],
+                'category_id': self.category.id,
+            })
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data['checked'])
+        self.assertEqual(data['original'], '咖啡喜歡我。')
+        self.assertEqual(data['corrected'], '我喜歡咖啡。')
+        self.assertEqual(data['corrected_pinyin'], 'Wǒ xǐhuān kāfēi.')
+        self.assertIn('ㄨㄛˇ', data['corrected_zhuyin'])
+        self.assertEqual(
+            data['changes'], ['Moved 「咖啡」 to after 「喜歡」'])
+        self.assertFalse(data['already_correct'])
+        corrected = {t['text']: t['status'] for t in data['diff']['corrected']}
+        self.assertEqual(corrected['咖啡'], 'moved')
+        self.assertEqual(corrected['喜歡'], 'same')
+        self.assertTrue(post.called)
+        usage = AIConversationUsage.objects.get(student=self.user)
+        self.assertEqual(usage.kind, 'sentence_check')
+        self.assertEqual(usage.input_units, 12)
+
+    def test_check_already_correct_passes_through(self):
+        fake = _fake_openai_response({
+            'corrected': '我喜歡咖啡。',
+            'pinyin': 'Wǒ xǐhuān kāfēi.',
+            'already_correct': True,
+            'changes': [],
+        })
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-test'}), \
+                mock.patch(
+                    'student.sentence_correction.requests.post',
+                    return_value=fake):
+            response = self._post_json('sentence_free_build_check', {
+                'words': ['我', '喜歡', '咖啡'],
+                'category_id': self.category.id,
+            })
+        data = response.json()
+        self.assertTrue(data['checked'])
+        self.assertTrue(data['already_correct'])
+        self.assertEqual(data['corrected'], '我喜歡咖啡。')
+        self.assertEqual(data['corrected'], data['original'])
+        self.assertEqual(data['changes'], [])
+
+    def test_check_ai_failure_keeps_the_students_sentence(self):
+        with mock.patch.dict(os.environ, {'OPENAI_API_KEY': 'sk-test'}), \
+                mock.patch(
+                    'student.sentence_correction.requests.post',
+                    side_effect=requests.ConnectionError('down')):
+            response = self._post_json('sentence_free_build_check', {
+                'words': ['咖啡', '喜歡', '我'],
+                'category_id': self.category.id,
+            })
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertFalse(data['checked'])
+        self.assertEqual(data['original'], '咖啡喜歡我。')
+        self.assertEqual(data['corrected'], '咖啡喜歡我。')
+        self.assertIn('unavailable', data['note'])
+        self.assertFalse(AIConversationUsage.objects.exists())
+
+    def test_check_daily_cap_skips_the_ai_call(self):
+        for _ in range(SENTENCE_CHECK_DAILY_LIMIT):
+            AIConversationUsage.objects.create(
+                student=self.user, kind='sentence_check')
+        with mock.patch(
+                'student.sentence_correction.requests.post') as post:
+            response = self._post_json('sentence_free_build_check', {
+                'words': ['我', '喜歡', '咖啡'],
+                'category_id': self.category.id,
+            })
+        data = response.json()
+        self.assertFalse(data['checked'])
+        self.assertEqual(data['corrected'], '我喜歡咖啡。')
+        self.assertIn("today's sentence checks", data['note'])
+        self.assertFalse(post.called)
+
+    def test_check_rejects_too_many_words(self):
+        response = self._post_json('sentence_free_build_check', {
+            'words': ['咖啡'] * 31,
+            'category_id': self.category.id,
+        })
+        self.assertEqual(response.status_code, 400)
+
+    def test_check_rejects_words_that_are_not_chips(self):
+        response = self._post_json('sentence_free_build_check', {
+            'words': ['我', '外星人'],
+            'category_id': self.category.id,
+        })
+        self.assertEqual(response.status_code, 400)
+
+    def test_check_rejects_overlong_sentence(self):
+        Vocabulary.objects.create(
+            word='四個字詞', pinyin='sì gè zì cí', english_translation='x',
+            meaning='x', level='level1', visibility='all')
+        response = self._post_json('sentence_free_build_check', {
+            'words': ['四個字詞'] * 26,
+            'category_id': self.category.id,
+        })
+        self.assertEqual(response.status_code, 400)
+
+    def test_validate_words_composes_the_sentence(self):
+        self.assertEqual(
+            validate_words(['我', '喜歡', '咖啡']), '我喜歡咖啡。')
+        self.assertIsNone(validate_words([]))
+        self.assertIsNone(validate_words('我喜歡咖啡'))
+
+
+class FreeBuildSaveTests(FreeBuildSetup):
+    def test_save_stores_attempt_and_correction(self):
+        response = self._post_json('sentence_free_build_save', {
+            'original_text': '咖啡喜歡我。',
+            'corrected_text': '我喜歡咖啡。',
+            'corrected_pinyin': 'Wǒ xǐhuān kāfēi.',
+            'changes': ['Moved 「咖啡」 to after 「喜歡」'],
+            'category_id': self.category.id,
+            'words': ['咖啡', '喜歡', '我'],
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()['ok'])
+        saved = StudentSentence.objects.get(student=self.user)
+        self.assertEqual(saved.composed_text, '我喜歡咖啡。')
+        self.assertEqual(saved.composed_pinyin, 'Wǒ xǐhuān kāfēi.')
+        self.assertEqual(saved.original_text, '咖啡喜歡我。')
+        self.assertEqual(saved.corrected_text, '我喜歡咖啡。')
+        self.assertEqual(
+            saved.correction_notes, ['Moved 「咖啡」 to after 「喜歡」'])
+        self.assertEqual(saved.category, self.category)
+        self.assertEqual(saved.fillers, ['咖啡', '喜歡', '我'])
+
+    def test_saved_pair_shows_attempt_and_correction_in_my_sentences(self):
+        self._post_json('sentence_free_build_save', {
+            'original_text': '咖啡喜歡我。',
+            'corrected_text': '我喜歡咖啡。',
+            'corrected_pinyin': 'Wǒ xǐhuān kāfēi.',
+            'changes': ['Moved 「咖啡」 to after 「喜歡」'],
+            'category_id': self.category.id,
+            'words': ['咖啡', '喜歡', '我'],
+        })
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertContains(response, '我喜歡咖啡。')
+        self.assertContains(response, 'You wrote:')
+        self.assertContains(response, '咖啡喜歡我。')
+        self.assertContains(response, 'Moved 「咖啡」 to after 「喜歡」')
+        self.assertContains(response, 'Situation: Food and Dining')
+
+    def test_save_requires_a_corrected_sentence(self):
+        response = self._post_json('sentence_free_build_save', {
+            'original_text': '咖啡喜歡我。',
+            'corrected_text': '',
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(StudentSentence.objects.exists())
+
+
+class FreeBuildGatingTests(FreeBuildSetup):
+    def test_anonymous_is_sent_to_login(self):
+        self.client.logout()
+        response = self.client.get(
+            reverse('sentence_free_build_words'),
+            {'category_id': self.category.id})
+        self.assertEqual(response.status_code, 302)
+        response = self._post_json('sentence_free_build_check', {
+            'words': ['我'], 'category_id': self.category.id})
+        self.assertEqual(response.status_code, 302)
+
+    def test_unsubscribed_is_sent_to_plans(self):
+        free = _user('builder-free@example.com', subscribed=False)
+        self.client.force_login(free)
+        response = self.client.get(
+            reverse('sentence_free_build_words'),
+            {'category_id': self.category.id})
+        self.assertRedirects(
+            response, reverse('subscription_plans'),
+            fetch_redirect_response=False)
+        response = self._post_json('sentence_free_build_check', {
+            'words': ['我'], 'category_id': self.category.id})
+        self.assertRedirects(
+            response, reverse('subscription_plans'),
+            fetch_redirect_response=False)
+        response = self._post_json('sentence_free_build_save', {
+            'original_text': '我。', 'corrected_text': '我。'})
+        self.assertRedirects(
+            response, reverse('subscription_plans'),
+            fetch_redirect_response=False)
+        self.assertFalse(StudentSentence.objects.exists())
 
 
 class SentencePatternGatingTests(TestCase):

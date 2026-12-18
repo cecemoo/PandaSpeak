@@ -48,6 +48,7 @@
         <div class="col-lg-8 order-lg-2" id="composer-main">
           {% include "student/_sentence_composer.html" %}
           {% if initial_composer %}{{ initial_composer|json_script:"initial-composer-data" }}{% endif %}
+          {% include "student/_sentence_freebuild.html" %}
 
           <h2 class="mb-3">Learn by Patterns 句型</h2>
           {% for card in pattern_cards %}
@@ -62,6 +63,19 @@
             <div class="card-body py-2">
               <div class="fs-5">{{ mine.composed_text }}</div>
               {% if mine.composed_pinyin %}<div class="text-muted">{{ mine.composed_pinyin }}</div>{% endif %}
+              {% if mine.corrected_text and mine.original_text %}
+              {% if mine.original_text != mine.corrected_text %}
+              <div class="small mt-1">You wrote: <span class="fb-removed">{{ mine.original_text }}</span></div>
+              {% if mine.correction_notes %}
+              <ul class="small text-muted mb-1 mt-1">
+                {% for note in mine.correction_notes %}<li>{{ note }}</li>{% endfor %}
+              </ul>
+              {% endif %}
+              {% else %}
+              <div class="small text-success mt-1">✓ You built this sentence correctly.</div>
+              {% endif %}
+              {% if mine.category %}<small class="text-muted d-block">Situation: {{ mine.category.category_name }}</small>{% endif %}
+              {% endif %}
               <div class="d-flex justify-content-between align-items-center">
                 <small class="text-muted">From: {{ mine.frame_text }}{% if mine.fillers %} · Words: {{ mine.fillers|join:", " }}{% endif %}</small>
                 <form method="post" action="{% url 'delete_student_sentence' mine.id %}" class="m-0">
@@ -122,4 +136,5 @@
 
 {% include "student/_sentence_pattern_js.html" %}
 {% include "student/_sentence_composer_js.html" %}
+{% include "student/_sentence_freebuild_js.html" %}
 {% endblock %}
