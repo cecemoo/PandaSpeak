@@ -87,6 +87,20 @@
           Level III
         </a>
       </div>
+      <p class="text-center mb-4">
+        <a href="{% url 'sentence_patterns' %}" class="btn btn-outline-primary">✦ Learn by Sentence Patterns 句型學習</a>
+      </p>
+      <div class="row">
+        <div class="col-lg-7 mb-4">
+          <h3 class="mb-3">Learn by Patterns 句型</h3>
+          {% for card in pattern_cards %}
+          {% include "student/_sentence_pattern_card.html" %}
+          {% empty %}
+          <p>No patterns for this situation yet — practise with the examples on the side.</p>
+          {% endfor %}
+        </div>
+        <aside class="col-lg-5">
+          <h3 class="mb-3">Examples 例句</h3>
       {% if category.category_name|lower == 'greetings' or category.category_name|lower == 'family' or category.category_name|lower == 'time and dates' or category.category_name|lower == 'weather' or category.category_name|lower == 'food and dining' or category.category_name|lower == 'shopping' or category.category_name|lower == 'making new friends' or category.category_name|lower == 'expressing feelings' or category.category_name|lower == 'daily conversation' or category.category_name|lower == 'health' %}
       <div class="accordion sentence-topic-accordion mb-4" id="sentenceTopicAccordion"></div>
       {% endif %}
@@ -177,6 +191,8 @@
         {% empty %}
         <p>No sentences added yet.</p>
         {% endfor %}
+      </div>
+        </aside>
       </div>
     </div>
 
@@ -369,4 +385,5 @@
     }
   });
 </script>
+{% include "student/_sentence_pattern_js.html" %}
 {% endblock %}

@@ -5,7 +5,7 @@ from .models import (
     BuddyMessage, BuddyPair, PairRankState,
     BuddyReport, CulturalInsight, CulturalInsightUnlock, LanguageTest,
     StudentSpeakingAnswer, StudentTestSubmission, StudentListeningAnswer,
-    StudyBuddyProfile, TreasureHuntProgress, WeeklyStudentPoints,
+    StudyBuddyProfile, StudentSentence, TreasureHuntProgress, WeeklyStudentPoints,
     WordChainRecord,
     WeeklyTeamPoints,
 )
@@ -172,3 +172,11 @@ class WordChainRecordAdmin(admin.ModelAdmin):
     list_filter = ()
     search_fields = ('student__email',)
     readonly_fields = ('created_at', 'updated_at')
+
+
+@admin.register(StudentSentence)
+class StudentSentenceAdmin(admin.ModelAdmin):
+    list_display = ('student', 'composed_text', 'pattern', 'created_at')
+    search_fields = ('student__email', 'composed_text')
+    readonly_fields = ('student', 'pattern', 'frame_text', 'filler_text',
+                       'composed_text', 'composed_pinyin', 'created_at')

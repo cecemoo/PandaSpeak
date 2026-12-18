@@ -1,0 +1,53 @@
+<script>
+  function pandaSpeakText(text) {
+    function csrfToken() {
+      const match = document.cookie.match(/(^|;)\s*csrftoken\s*=\s*([^;]+)/);
+      return match ? match.pop() : '';
+    }
+    fetch('{% url "ai_conversation_speech" %}', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+      body: JSON.stringify({ text: String(text), voice: 'female' })
+    }).then(function (response) {
+      if (!response.ok) throw new Error('speech unavailable');
+      return response.blob();
+    }).then(function (blob) {
+      const audio = new Audio(URL.createObjectURL(blob));
+      audio.play();
+    }).catch(function () { /* Text + pinyin remain available. */ });
+  }
+
+  document.querySelectorAll('[data-pattern-card]').forEach(function (card) {
+    const slot = card.querySelector('[data-drill-slot]');
+    if (!slot) return;
+    const pinyinEl = card.querySelector('[data-drill-pinyin]');
+    const audioEl = card.querySelector('[data-drill-audio]');
+    const current = { text: '', audio: '' };
+    function setCurrent(chip) {
+      current.text = chip.dataset.fullText || '';
+      current.audio = chip.dataset.audioUrl || '';
+      slot.textContent = chip.dataset.text || '…';
+      if (pinyinEl) pinyinEl.textContent = chip.dataset.fullPinyin || '';
+    }
+    card.querySelectorAll('.drill-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        card.querySelectorAll('.drill-chip').forEach(function (c) { c.classList.remove('active'); });
+        chip.classList.add('active');
+        setCurrent(chip);
+      });
+    });
+    const first = card.querySelector('.drill-chip');
+    if (first) setCurrent(first);
+    const listenBtn = card.querySelector('[data-drill-listen]');
+    if (listenBtn) {
+      listenBtn.addEventListener('click', function () {
+        if (current.audio) {
+          audioEl.src = current.audio;
+          audioEl.play();
+        } else if (current.text) {
+          pandaSpeakText(current.text);
+        }
+      });
+    }
+  });
+</script>

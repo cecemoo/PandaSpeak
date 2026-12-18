@@ -227,6 +227,27 @@ class LearnedItem(models.Model):
     vocabulary = models.ForeignKey(Vocabulary, on_delete=models.CASCADE, null=True, blank=True); sentence = models.ForeignKey(Sentence, on_delete=models.CASCADE, null=True, blank=True); idiom = models.ForeignKey(Idiom, on_delete=models.CASCADE, null=True, blank=True); learned_at = models.DateTimeField(auto_now_add=True)
     def __str__(self): return f"{self.student} - Learned Item"
 
+class StudentSentence(models.Model):
+    """A sentence a student built themselves with the sentence builder.
+
+    The student picks a SentencePattern and fills its slot with one of
+    the vocabulary words they have learned; the composed sentence is
+    stored here as their own sentence, listed in the Sentence section.
+    """
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='student_sentences')
+    pattern = models.ForeignKey('teacher.SentencePattern', on_delete=models.SET_NULL, null=True, blank=True, related_name='student_sentences')
+    frame_text = models.CharField(max_length=255)
+    filler_text = models.CharField(max_length=100)
+    composed_text = models.CharField(max_length=500)
+    composed_pinyin = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self): return f"{self.student} - {self.composed_text}"
+
+
 class TreasureHuntProgress(models.Model):
     """Treasure Hunt Adventure progress, one row per student and level.
 

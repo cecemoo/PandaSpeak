@@ -213,6 +213,9 @@
     </div><!-- End Section Title -->
 
     <div class="container category-container" data-aos="fade-up">
+      <a class="category-card" href="{% url 'sentence_patterns' %}">
+        ✦ Sentence Patterns 句型學習
+      </a>
       {% for category in sentence_categories %}
       <a class="category-card" href="{% url 'sentence_category_page' category.id %}">
         {{ category.category_name }}

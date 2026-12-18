@@ -1,0 +1,221 @@
+{% extends "account/base.html" %}
+
+{% load static %}
+
+{% block content %}
+
+<main class="main">
+
+  <!-- Page Title -->
+  <div class="page-title dark-background" style="background-image: url(assets/img/education/showcase-1.webp);">
+    <div class="container position-relative">
+      <h1>Sentence Patterns 句型學習</h1>
+      <p>Learn by pattern, practise by substitution, and make your own sentences.</p>
+      <nav class="breadcrumbs">
+        <ol>
+          <li><a href="{% url 'home' %}">Home</a></li>
+          <li class="current">Sentence Patterns</li>
+          <li><a href="{% url 'access_learning_materials' %}">Learning Materials</a></li>
+        </ol>
+      </nav>
+    </div>
+  </div><!-- End Page Title -->
+
+  <section id="sentence-patterns-section" class="section">
+    <div class="container" data-aos="fade-up">
+
+      {% if messages %}
+      {% for message in messages %}
+      <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+        {{ message }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+      </div>
+      {% endfor %}
+      {% endif %}
+
+      <div class="level-filter mb-4 text-center">
+        <a href="?level=all"
+          class="btn {% if not selected_level or selected_level == 'all' %}btn-success{% else %}btn-outline-success{% endif %} me-2">All</a>
+        <a href="?level=level1"
+          class="btn {% if selected_level == 'level1' %}btn-success{% else %}btn-outline-success{% endif %} me-2">Level I</a>
+        <a href="?level=level2"
+          class="btn {% if selected_level == 'level2' %}btn-success{% else %}btn-outline-success{% endif %} me-2">Level II</a>
+        <a href="?level=level3"
+          class="btn {% if selected_level == 'level3' %}btn-success{% else %}btn-outline-success{% endif %}">Level III</a>
+      </div>
+
+      <div class="row">
+        <div class="col-lg-8">
+          <h2 class="mb-3">Learn by Patterns 句型</h2>
+          {% for card in pattern_cards %}
+          {% include "student/_sentence_pattern_card.html" %}
+          {% empty %}
+          <p>No patterns at this level yet.</p>
+          {% endfor %}
+        </div>
+
+        <div class="col-lg-4">
+          <h2 class="mb-3">Everyday Situations 情境</h2>
+          <div class="list-group mb-4">
+            {% for situation in situations %}
+            <a href="{% url 'sentence_category_page' situation.id %}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center">
+              {{ situation.category_name }}
+              <span class="badge bg-success rounded-pill">{{ situation.sentence_count }}</span>
+            </a>
+            {% empty %}
+            <p>No situations yet.</p>
+            {% endfor %}
+          </div>
+
+          <h2 class="mb-3">My Sentences 我的句子</h2>
+          {% for mine in my_sentences %}
+          <div class="card mb-2">
+            <div class="card-body py-2">
+              <div class="fs-5">{{ mine.composed_text }}</div>
+              {% if mine.composed_pinyin %}<div class="text-muted">{{ mine.composed_pinyin }}</div>{% endif %}
+              <div class="d-flex justify-content-between align-items-center">
+                <small class="text-muted">Pattern: {{ mine.frame_text }}</small>
+                <form method="post" action="{% url 'delete_student_sentence' mine.id %}" class="m-0">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-outline-danger py-0">Delete</button>
+                </form>
+              </div>
+            </div>
+          </div>
+          {% empty %}
+          <p>Sentences you build below will appear here.</p>
+          {% endfor %}
+        </div>
+      </div>
+
+      <hr class="my-4">
+
+      <div id="sentence-builder">
+        <h2 class="mb-3">Make Your Own Sentence 造你自己的句子</h2>
+        <p>Pick a pattern, then fill the slot with a word you have learned.</p>
+
+        <div class="mb-3">
+          <label for="builder-pattern" class="form-label fw-semibold">1. Choose a pattern</label>
+          <select id="builder-pattern" class="form-select">
+            <option value="">— Select a pattern —</option>
+            {% for pattern in builder_patterns %}
+            <option value="{{ pattern.id }}" data-before="{{ pattern.before }}" data-after="{{ pattern.after }}"
+              data-pinyin="{{ pattern.pinyin }}" data-zhuyin="{{ pattern.zhuyin }}">{{ pattern.frame }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="mb-3">
+          <span class="form-label fw-semibold d-block">2. Choose one of your learned words</span>
+          {% if learned_vocab %}
+          <div class="d-flex flex-wrap gap-2" id="builder-chips">
+            {% for chip in learned_vocab %}
+            <button type="button" class="btn btn-outline-primary builder-chip" data-id="{{ chip.id }}"
+              data-word="{{ chip.word }}" data-pinyin="{{ chip.pinyin }}" data-zhuyin="{{ chip.zhuyin }}">
+              {{ chip.word }}
+              <small class="d-block">{{ chip.zhuyin }} {{ chip.pinyin }}{% if chip.translation %} · {{ chip.translation }}{% endif %}</small>
+            </button>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p>You have not marked any vocabulary as learned yet. Learn some words in the
+            <a href="{% url 'access_learning_materials' %}">Vocabulary section</a> first, then come back to build sentences with them.</p>
+          {% endif %}
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-body">
+            <div class="form-label fw-semibold">3. Your sentence</div>
+            <div id="builder-preview" class="fs-3">…</div>
+            <div id="builder-preview-pinyin" class="text-muted"></div>
+            <div id="builder-preview-zhuyin" class="text-muted"></div>
+          </div>
+        </div>
+
+        <form method="post" action="{% url 'save_student_sentence' %}">
+          {% csrf_token %}
+          <input type="hidden" name="pattern_id" id="builder-pattern-id">
+          <input type="hidden" name="vocabulary_id" id="builder-vocabulary-id">
+          <button type="submit" class="btn btn-success" id="builder-save" disabled>Save My Sentence</button>
+        </form>
+      </div>
+
+      <div class="text-center mt-4 mb-3">
+        <a href="{% url 'access_learning_materials' %}" class="btn btn-outline-success">&larr; Go Back</a>
+      </div>
+
+    </div>
+  </section>
+
+</main>
+
+{% include "student/_sentence_pattern_js.html" %}
+<script>
+  (function () {
+    const select = document.getElementById('builder-pattern');
+    if (!select) return;
+    const preview = document.getElementById('builder-preview');
+    const previewPinyin = document.getElementById('builder-preview-pinyin');
+    const previewZhuyin = document.getElementById('builder-preview-zhuyin');
+    const patternInput = document.getElementById('builder-pattern-id');
+    const vocabInput = document.getElementById('builder-vocabulary-id');
+    const saveBtn = document.getElementById('builder-save');
+    let pattern = null;
+    let chip = null;
+
+    function joinPinyin(framePron, fillerPron) {
+      if (!framePron) return fillerPron || '';
+      const parts = framePron.split('…');
+      const pieces = [(parts[0] || '').trim(), (fillerPron || '').trim(), (parts[1] || '').trim()];
+      return pieces.filter(Boolean).join(' ');
+    }
+
+    function refresh() {
+      if (pattern && chip) {
+        preview.textContent = pattern.before + chip.word + pattern.after;
+        previewPinyin.textContent = joinPinyin(pattern.pinyin, chip.pinyin);
+        previewZhuyin.textContent = joinPinyin(pattern.zhuyin, chip.zhuyin);
+      } else if (pattern) {
+        preview.textContent = pattern.before + '…' + pattern.after;
+        previewPinyin.textContent = pattern.pinyin || '';
+        previewZhuyin.textContent = pattern.zhuyin || '';
+      } else {
+        preview.textContent = '…';
+        previewPinyin.textContent = '';
+        previewZhuyin.textContent = '';
+      }
+      patternInput.value = pattern ? pattern.id : '';
+      vocabInput.value = chip ? chip.id : '';
+      saveBtn.disabled = !(pattern && chip);
+    }
+
+    select.addEventListener('change', function () {
+      const option = select.options[select.selectedIndex];
+      pattern = option && option.value ? {
+        id: option.value,
+        before: option.dataset.before || '',
+        after: option.dataset.after || '',
+        pinyin: option.dataset.pinyin || '',
+        zhuyin: option.dataset.zhuyin || ''
+      } : null;
+      refresh();
+    });
+
+    document.querySelectorAll('.builder-chip').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        document.querySelectorAll('.builder-chip').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        chip = {
+          id: btn.dataset.id,
+          word: btn.dataset.word,
+          pinyin: btn.dataset.pinyin || '',
+          zhuyin: btn.dataset.zhuyin || ''
+        };
+        refresh();
+      });
+    });
+
+    refresh();
+  })();
+</script>
+{% endblock %}

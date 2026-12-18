@@ -128,6 +128,97 @@ class Sentence(models.Model):
     
 
 
+class SentencePattern(models.Model):
+    """A sentence frame with one fill-in slot, marked with "…".
+
+    Students learn by pattern: they see the frame (e.g. "我喜歡…"),
+    practise swapping the slot with substitution options (e.g. the
+    time words 今天/昨天/明天/最近 for "…我很忙"), and finally build
+    their own sentences by filling the slot with vocabulary they have
+    learned. Patterns are seeded, derived from real saved sentences,
+    or created by a teacher in the admin.
+    """
+    SOURCE_CHOICES = [
+        ('seed', 'Seed'),
+        ('derived', 'Derived from sentences'),
+        ('manual', 'Created by teacher'),
+    ]
+    frame = models.CharField(
+        max_length=255,
+        help_text='Sentence frame with "…" marking the fill-in slot, e.g. 我喜歡…')
+    pinyin = models.CharField(
+        max_length=255, blank=True,
+        help_text='Pinyin of the frame, keeping "…" where the slot is.')
+    meaning = models.CharField(
+        max_length=255, blank=True,
+        help_text='English meaning of the frame, e.g. "I like …".')
+    level = models.CharField(
+        max_length=20,
+        choices=LEVEL_CHOICES,
+        default='unclassified')
+    category = models.ForeignKey(
+        SentenceCategory, on_delete=models.SET_NULL,
+        related_name='patterns', blank=True, null=True,
+        help_text='Everyday situation this pattern belongs to.')
+    examples = models.ManyToManyField(
+        Sentence, blank=True, related_name='patterns',
+        help_text='Saved sentences that demonstrate this pattern.')
+    source = models.CharField(
+        max_length=20, choices=SOURCE_CHOICES, default='manual')
+    created_at = models.DateTimeField(auto_now_add=True, blank=True, null=True)
+
+    class Meta:
+        ordering = ['frame']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['frame', 'level'],
+                name='unique_sentence_pattern_frame_level'),
+        ]
+
+    def __str__(self):
+        return self.frame
+
+    @property
+    def slot_before(self):
+        return self.frame.split('…')[0]
+
+    @property
+    def slot_after(self):
+        parts = self.frame.split('…')
+        return parts[1] if len(parts) > 1 else ''
+
+
+class PatternOption(models.Model):
+    """One word or phrase that can fill a SentencePattern's slot.
+
+    Options power the substitution drill: tapping an option rebuilds
+    the sentence. When the option is the differing part of a real saved
+    sentence, ``source_sentence`` points at it so the drill can reuse
+    that sentence's exact pinyin and recorded audio.
+    """
+    pattern = models.ForeignKey(
+        SentencePattern, on_delete=models.CASCADE, related_name='options')
+    text = models.CharField(max_length=100)
+    pinyin = models.CharField(max_length=100, blank=True)
+    translation = models.CharField(max_length=255, blank=True)
+    order = models.PositiveIntegerField(default=0)
+    source_sentence = models.ForeignKey(
+        Sentence, on_delete=models.SET_NULL,
+        related_name='pattern_options', blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True, blank=True, null=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['pattern', 'text'],
+                name='unique_pattern_option_text'),
+        ]
+
+    def __str__(self):
+        return f'{self.pattern.frame} + {self.text}'
+
+
 class IdiomCategory(models.Model):
     category_name = models.CharField(max_length=100)
     created_at = models.DateTimeField(auto_now_add=True, blank=True, null=True)

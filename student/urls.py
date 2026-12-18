@@ -14,6 +14,7 @@ from . import ai_teacher_views, meeting_views
 from . import dialogue_views
 from . import places_views
 from . import ai_conversation_views
+from . import sentence_pattern_views
 from . import culture_views
 from . import culture_completion_views
 from . import history_views
@@ -30,6 +31,9 @@ urlpatterns = [
     path('learning_material_search/', subscription_required(views.learning_material_search), name='learning_material_search'),
     path('vocabularies/category/<int:category_id>/', subscription_required(views.vocabulary_category_page), name='vocabulary_category_page'),
     path('sentences/category/<int:category_id>/', subscription_required(views.sentence_category_page), name='sentence_category_page'),
+    path('sentences/patterns/', sentence_pattern_views.sentence_patterns_home, name='sentence_patterns'),
+    path('sentences/my-sentences/save/', sentence_pattern_views.save_student_sentence, name='save_student_sentence'),
+    path('sentences/my-sentences/<int:pk>/delete/', sentence_pattern_views.delete_student_sentence, name='delete_student_sentence'),
     path('idioms/category/<int:category_id>/', subscription_required(views.idiom_category_page), name='idiom_category_page'),
     path('pronunciations/', subscription_required(views.pronunciation_page), name='pronunciation_page'),
     path('pronunciations/next-tone-base/', subscription_required(tone_views.next_tone_base), name='next_tone_base'),

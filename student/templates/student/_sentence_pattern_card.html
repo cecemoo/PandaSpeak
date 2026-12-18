@@ -1,0 +1,55 @@
+<div class="card pattern-card mb-4" data-pattern-card data-frame="{{ card.frame }}">
+  <div class="card-body">
+    <div class="pattern-frame fs-3 fw-bold">
+      <span>{{ card.before }}</span><span class="pattern-slot text-success">…</span><span>{{ card.after }}</span>
+      {% if card.level == 'level1' %}
+      <span class="badge rounded-pill bg-success ms-2 fs-6">Level I</span>
+      {% elif card.level == 'level2' %}
+      <span class="badge rounded-pill bg-primary ms-2 fs-6">Level II</span>
+      {% elif card.level == 'level3' %}
+      <span class="badge rounded-pill bg-warning text-dark ms-2 fs-6">Level III</span>
+      {% endif %}
+    </div>
+    {% if card.pinyin %}<p class="pattern-pinyin text-muted mb-1">{{ card.pinyin }}</p>{% endif %}
+    {% if card.meaning %}<p class="pattern-meaning mb-2">{{ card.meaning }}</p>{% endif %}
+
+    {% if card.options %}
+    <div class="pattern-drill mt-3">
+      <p class="fw-semibold mb-1">Try it — tap a word to change the sentence:</p>
+      <div class="drill-sentence fs-4">
+        <span>{{ card.before }}</span><span class="drill-slot text-primary fw-bold" data-drill-slot>…</span><span>{{ card.after }}</span>
+      </div>
+      <p class="drill-pinyin text-muted" data-drill-pinyin></p>
+      <div class="drill-chips d-flex flex-wrap gap-2">
+        {% for opt in card.options %}
+        <button type="button" class="btn btn-outline-primary btn-sm drill-chip{% if forloop.first %} active{% endif %}"
+          data-text="{{ opt.text }}" data-full-text="{{ opt.full_text }}"
+          data-full-pinyin="{{ opt.full_pinyin }}" data-audio-url="{{ opt.audio_url }}">{{ opt.text }}</button>
+        {% endfor %}
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm mt-2" data-drill-listen>▶ Listen</button>
+      <audio data-drill-audio class="d-none"></audio>
+    </div>
+    {% endif %}
+
+    {% if card.examples %}
+    <div class="pattern-examples mt-3">
+      <p class="fw-semibold mb-1">Examples:</p>
+      <ul class="list-unstyled mb-0">
+        {% for example in card.examples %}
+        <li class="mb-1">
+          {{ example.text }}
+          {% if example.pinyin %}<span class="text-muted">({{ example.pinyin }})</span>{% endif %}
+          {% if example.translation %}<span>— {{ example.translation }}</span>{% endif %}
+          {% if example.audio_url %}
+          <audio id="pattern-example-audio-{{ card.id }}-{{ example.id }}" src="{{ example.audio_url }}" class="d-none"></audio>
+          <button type="button" class="btn btn-sm btn-outline-secondary py-0"
+            onclick="document.getElementById('pattern-example-audio-{{ card.id }}-{{ example.id }}').play();">▶</button>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+</div>
