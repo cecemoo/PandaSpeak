@@ -1,6 +1,7 @@
 {% if show_identity_setup %}
 <style>
-.identity-setup-card{max-width:760px;margin:0 auto 28px;background:linear-gradient(145deg,rgba(4,49,78,.92),rgba(3,31,60,.94));border:1px solid rgba(125,190,235,.4);border-radius:18px;padding:24px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.12);text-align:left}
+.identity-setup-card{width:100%;max-width:none;min-width:0;box-sizing:border-box;margin:0 0 28px;background:linear-gradient(145deg,rgba(4,49,78,.92),rgba(3,31,60,.94));border:1px solid rgba(125,190,235,.4);border-radius:18px;padding:24px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.12);text-align:left}
+@media(max-width:768px){.identity-setup-card{padding:19px}}
 .identity-setup-card h4{color:#fff;margin-bottom:8px}
 .identity-setup-card p{color:#d8e3ec}
 .identity-setup-card .sb-medallion{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;width:var(--sbsize,40px);height:var(--sbsize,40px);font-size:calc(var(--sbsize,40px)*.58);line-height:1;flex:none;vertical-align:middle}
