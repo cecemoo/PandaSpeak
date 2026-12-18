@@ -163,7 +163,7 @@ def sentence_patterns_home(request):
     ensure_sentence_patterns()
     patterns, selected_level = level_filtered(
         request,
-        SentencePattern.objects.prefetch_related(
+        SentencePattern.objects.select_related('category').prefetch_related(
             'options', 'options__source_sentence', 'examples'))
     situations = (SentenceCategory.objects
                   .annotate(sentence_count=Count('sentences'))
@@ -173,10 +173,33 @@ def sentence_patterns_home(request):
         'url': reverse('sentence_patterns'),
     }
     learned = learned_vocabulary(request)
+    pattern_list = list(patterns)
     composer_patterns = sorted(
         ({'id': p.id, 'frame': p.frame, 'slot_count': p.slot_count}
-         for p in patterns),
+         for p in pattern_list),
         key=lambda item: (-item['slot_count'], item['frame']))
+    # The pattern cards are organised by situation (category) into
+    # collapsible groups, mirroring the Examples sidebar: named
+    # categories alphabetically, patterns without a situation last
+    # in an "Other Patterns" group.
+    example_levels = EXAMPLE_LEVELS.get(selected_level)
+    pattern_groups = []
+    groups_by_category = {}
+    for pattern in pattern_list:
+        group = groups_by_category.get(pattern.category_id)
+        if group is None:
+            group = {
+                'category_id': pattern.category_id,
+                'title': (pattern.category.category_name
+                          if pattern.category
+                          else 'Other Patterns 其他句型'),
+                'cards': [],
+            }
+            groups_by_category[pattern.category_id] = group
+            pattern_groups.append(group)
+        group['cards'].append(pattern_payload(pattern, example_levels))
+    pattern_groups.sort(
+        key=lambda group: (group['category_id'] is None, group['title']))
     initial_composer = None
     sentence_id = request.GET.get('sentence')
     pattern_id = request.GET.get('pattern')
@@ -192,8 +215,8 @@ def sentence_patterns_home(request):
                 composer_payload_for_pattern(pattern, learned))
     context = {
         'pattern_cards': [
-            pattern_payload(p, EXAMPLE_LEVELS.get(selected_level))
-            for p in patterns],
+            card for group in pattern_groups for card in group['cards']],
+        'pattern_groups': pattern_groups,
         'composer_patterns': composer_patterns,
         'initial_composer': initial_composer,
         'example_sentences': sidebar_sentences(request, selected_level),

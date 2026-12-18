@@ -11,16 +11,27 @@
      sections, so on-dark notes use this light color instead. Muted
      text inside the white cards keeps the default .text-muted. */
   .text-on-dark { color: rgba(255, 255, 255, 0.78) !important; }
-  /* Examples sidebar: collapsible category groups, styled like the
-     sentence-topic accordion on the category pages. */
-  .examples-accordion .accordion-item { border: 1px solid #aec8f5; border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
-  .examples-accordion .accordion-button { background: #e4edff; color: #28558d; font-weight: 700; box-shadow: none; }
+  /* Collapsible category groups and sections, styled like the
+     sentence-topic accordion on the category pages. Used by the
+     Examples sidebar (.examples-accordion) and by the main column's
+     sections and pattern groups (.main-accordion). */
+  .examples-accordion, .main-accordion { min-width: 0; }
+  .examples-accordion .accordion-item,
+  .main-accordion .accordion-item { border: 1px solid #aec8f5; border-radius: 12px; overflow: hidden; margin-bottom: 12px; }
+  .examples-accordion .accordion-button,
+  .main-accordion .accordion-button { background: #e4edff; color: #28558d; font-weight: 700; box-shadow: none; min-width: 0; }
   .examples-accordion .accordion-button:hover,
-  .examples-accordion .accordion-button:focus-visible { background: #cbdcfb; color: #1e416f; }
-  .examples-accordion .accordion-button:not(.collapsed) { background: #cbdcfb; color: #1e416f; box-shadow: none; }
-  .examples-accordion .accordion-button:focus-visible { outline: 2px solid #aec8f5; outline-offset: -2px; }
-  .examples-accordion .accordion-body { padding: 12px; }
-  .examples-accordion .accordion-body .card:last-child { margin-bottom: 0 !important; }
+  .examples-accordion .accordion-button:focus-visible,
+  .main-accordion .accordion-button:hover,
+  .main-accordion .accordion-button:focus-visible { background: #cbdcfb; color: #1e416f; }
+  .examples-accordion .accordion-button:not(.collapsed),
+  .main-accordion .accordion-button:not(.collapsed) { background: #cbdcfb; color: #1e416f; box-shadow: none; }
+  .examples-accordion .accordion-button:focus-visible,
+  .main-accordion .accordion-button:focus-visible { outline: 2px solid #aec8f5; outline-offset: -2px; }
+  .examples-accordion .accordion-body,
+  .main-accordion .accordion-body { padding: 12px; }
+  .examples-accordion .accordion-body .card:last-child,
+  .main-accordion .accordion-body .card:last-child { margin-bottom: 0 !important; }
 </style>
 
 <main class="main">
@@ -65,48 +76,126 @@
 
       <div class="row">
         <div class="col-lg-8 order-lg-2" id="composer-main">
-          {% include "student/_sentence_composer.html" %}
-          {% if initial_composer %}{{ initial_composer|json_script:"initial-composer-data" }}{% endif %}
-          {% include "student/_sentence_freebuild.html" %}
-
-          <h2 class="mb-3">Learn by Patterns 句型</h2>
-          {% for card in pattern_cards %}
-          {% include "student/_sentence_pattern_card.html" %}
-          {% empty %}
-          <p class="text-on-dark">No patterns at this level yet.</p>
-          {% endfor %}
-
-          <h2 class="mb-3 mt-4">My Sentences 我的句子</h2>
-          {% for mine in my_sentences %}
-          <div class="card mb-2">
-            <div class="card-body py-2">
-              <div class="fs-5">{{ mine.composed_text }}</div>
-              {% if mine.composed_pinyin %}<div class="text-muted">{{ mine.composed_pinyin }}</div>{% endif %}
-              {% if mine.corrected_text and mine.original_text %}
-              {% if mine.original_text != mine.corrected_text %}
-              <div class="small mt-1">You wrote: <span class="fb-removed">{{ mine.original_text }}</span></div>
-              {% if mine.correction_notes %}
-              <ul class="small text-muted mb-1 mt-1">
-                {% for note in mine.correction_notes %}<li>{{ note }}</li>{% endfor %}
-              </ul>
-              {% endif %}
-              {% else %}
-              <div class="small text-success mt-1">✓ You built this sentence correctly.</div>
-              {% endif %}
-              {% if mine.category %}<small class="text-muted d-block">Situation: {{ mine.category.category_name }}</small>{% endif %}
-              {% endif %}
-              <div class="d-flex justify-content-between align-items-center">
-                <small class="text-muted">From: {{ mine.frame_text }}{% if mine.fillers %} · Words: {{ mine.fillers|join:", " }}{% endif %}</small>
-                <form method="post" action="{% url 'delete_student_sentence' mine.id %}" class="m-0">
-                  {% csrf_token %}
-                  <button type="submit" class="btn btn-sm btn-outline-danger py-0">Delete</button>
-                </form>
+          {% comment %}The main column is organised into collapsible
+          sections, mirroring the Examples sidebar: the composer (the
+          page's main activity) starts open; the rest start
+          collapsed.{% endcomment %}
+          <div class="accordion main-accordion mb-4" id="composerAccordion">
+            <div class="accordion-item">
+              <h2 class="accordion-header">
+                <button class="accordion-button" type="button" data-bs-toggle="collapse"
+                  data-bs-target="#composer-section" aria-expanded="true"
+                  aria-controls="composer-section">
+                  Make Your Own Sentence 造你自己的句子
+                </button>
+              </h2>
+              <div id="composer-section" class="accordion-collapse collapse show">
+                <div class="accordion-body">
+                  {% include "student/_sentence_composer.html" %}
+                  {% if initial_composer %}{{ initial_composer|json_script:"initial-composer-data" }}{% endif %}
+                </div>
               </div>
             </div>
           </div>
-          {% empty %}
-          <p class="text-on-dark">Sentences you build above will appear here.</p>
-          {% endfor %}
+
+          <div class="accordion main-accordion mb-4" id="freebuildAccordion">
+            <div class="accordion-item">
+              <h2 class="accordion-header">
+                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
+                  data-bs-target="#freebuild-section" aria-expanded="false"
+                  aria-controls="freebuild-section">
+                  Build Your Own Sentence 自由造句
+                </button>
+              </h2>
+              <div id="freebuild-section" class="accordion-collapse collapse">
+                <div class="accordion-body">
+                  {% include "student/_sentence_freebuild.html" with freebuild_collapsible=True %}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <h2 class="mb-3">Learn by Patterns 句型</h2>
+          {% if pattern_groups %}
+          <div class="accordion main-accordion mb-4" id="patternGroupsAccordion">
+            {% for group in pattern_groups %}
+            <div class="accordion-item">
+              <h3 class="accordion-header">
+                <button class="accordion-button{% if not forloop.first %} collapsed{% endif %}" type="button"
+                  data-bs-toggle="collapse" data-bs-target="#pattern-group-{{ forloop.counter }}"
+                  aria-expanded="{% if forloop.first %}true{% else %}false{% endif %}"
+                  aria-controls="pattern-group-{{ forloop.counter }}">
+                  {{ group.title }}
+                  <span class="badge bg-success rounded-pill ms-2">{{ group.cards|length }}</span>
+                </button>
+              </h3>
+              <div id="pattern-group-{{ forloop.counter }}"
+                class="accordion-collapse collapse{% if forloop.first %} show{% endif %}">
+                <div class="accordion-body">
+                  {% if group.category_id %}
+                  <p class="mb-3">
+                    <a href="{% url 'sentence_category_page' group.category_id %}"
+                      class="btn btn-sm btn-outline-primary">📂 Open the “{{ group.title }}” situation page →</a>
+                  </p>
+                  {% endif %}
+                  {% for card in group.cards %}
+                  {% include "student/_sentence_pattern_card.html" %}
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="text-on-dark">No patterns at this level yet.</p>
+          {% endif %}
+
+          <div class="accordion main-accordion mb-4" id="mySentencesAccordion">
+            <div class="accordion-item">
+              <h2 class="accordion-header">
+                <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
+                  data-bs-target="#my-sentences-section" aria-expanded="false"
+                  aria-controls="my-sentences-section">
+                  My Sentences 我的句子
+                  <span class="badge bg-success rounded-pill ms-2">{{ my_sentences|length }}</span>
+                </button>
+              </h2>
+              <div id="my-sentences-section" class="accordion-collapse collapse">
+                <div class="accordion-body">
+                  {% for mine in my_sentences %}
+                  <div class="card mb-2">
+                    <div class="card-body py-2">
+                      <div class="fs-5">{{ mine.composed_text }}</div>
+                      {% if mine.composed_pinyin %}<div class="text-muted">{{ mine.composed_pinyin }}</div>{% endif %}
+                      {% if mine.corrected_text and mine.original_text %}
+                      {% if mine.original_text != mine.corrected_text %}
+                      <div class="small mt-1">You wrote: <span class="fb-removed">{{ mine.original_text }}</span></div>
+                      {% if mine.correction_notes %}
+                      <ul class="small text-muted mb-1 mt-1">
+                        {% for note in mine.correction_notes %}<li>{{ note }}</li>{% endfor %}
+                      </ul>
+                      {% endif %}
+                      {% else %}
+                      <div class="small text-success mt-1">✓ You built this sentence correctly.</div>
+                      {% endif %}
+                      {% if mine.category %}<small class="text-muted d-block">Situation: {{ mine.category.category_name }}</small>{% endif %}
+                      {% endif %}
+                      <div class="d-flex justify-content-between align-items-center">
+                        <small class="text-muted">From: {{ mine.frame_text }}{% if mine.fillers %} · Words: {{ mine.fillers|join:", " }}{% endif %}</small>
+                        <form method="post" action="{% url 'delete_student_sentence' mine.id %}" class="m-0">
+                          {% csrf_token %}
+                          <button type="submit" class="btn btn-sm btn-outline-danger py-0">Delete</button>
+                        </form>
+                      </div>
+                    </div>
+                  </div>
+                  {% empty %}
+                  <p class="text-muted mb-0">Sentences you build above will appear here.</p>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
         <aside class="col-lg-4 order-lg-1" id="examples-sidebar">
           <h2 class="mb-3">Examples 例句</h2>

@@ -8,7 +8,12 @@
 <div id="sentence-freebuild" class="card mb-4 border-primary"
   data-category-id="{% if freebuild_category %}{{ freebuild_category.id }}{% endif %}">
   <div class="card-body">
+    {% if not freebuild_collapsible %}
+    {% comment %}On the patterns page the card sits inside a
+    collapsible section whose header carries this title
+    instead.{% endcomment %}
     <h3 class="mb-2">Build Your Own Sentence 自由造句</h3>
+    {% endif %}
     <p>Now build a sentence of your own for this situation. Tap words in
       any order — composing a sentence is composing words — then tap
       “Check my sentence” and the correct sentence will be shown for

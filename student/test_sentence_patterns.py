@@ -458,9 +458,14 @@ class ExamplesSidebarTests(MultiSegmentComposerSetup):
         # One collapsible group per (category, subcategory), each
         # header naming the group and counting its sentences. The
         # uncategorized seed sentence forms a fifth, last group.
+        # (Collapse counts are scoped to the sidebar: the main column
+        # has collapsible sections and pattern groups of its own.)
         self.assertIn('id="examplesAccordion"', content)
         self.assertEqual(content.count('id="example-group-'), 5)
-        self.assertEqual(content.count('data-bs-toggle="collapse"'), 5)
+        sidebar_at = content.index('id="examples-sidebar"')
+        sidebar_block = content[
+            sidebar_at:content.index('</aside>', sidebar_at)]
+        self.assertEqual(sidebar_block.count('data-bs-toggle="collapse"'), 5)
         self.assertIn('Daily Conversation', content)
         self.assertIn('Daily Conversation · Routines', content)
         self.assertIn('Food and Dining · Drinks', content)
@@ -468,10 +473,12 @@ class ExamplesSidebarTests(MultiSegmentComposerSetup):
         self.assertLess(
             content.index('Daily Conversation'),
             content.index('Other Sentences 其他句子'))
-        # Only the first group starts open; the rest start collapsed.
+        # Only the first sidebar group starts open; the rest start
+        # collapsed.
         self.assertEqual(
-            content.count('accordion-collapse collapse show'), 1)
-        self.assertEqual(content.count('accordion-button collapsed'), 4)
+            sidebar_block.count('accordion-collapse collapse show'), 1)
+        self.assertEqual(
+            sidebar_block.count('accordion-button collapsed'), 4)
         # Examples still load into the composer from inside a group.
         sidebar_at = content.index('id="examples-sidebar"')
         sidebar = content[sidebar_at:]
@@ -491,6 +498,70 @@ class ExamplesSidebarTests(MultiSegmentComposerSetup):
         # page script groups its sentences by subcategory.
         self.assertIn('id="sentenceTopicAccordion"', content)
         self.assertIn('我想去旅行。', content)
+
+
+class MainColumnOrganizationTests(SentencePatternSetup):
+    """The main (right) column mirrors the Examples sidebar: its
+    sections are collapsible, and the pattern cards are organised
+    into collapsible groups by situation/category."""
+
+    def _main(self, content):
+        main_at = content.index('id="composer-main"')
+        return content[main_at:content.index('id="examples-sidebar"')]
+
+    def test_patterns_grouped_by_category_collapsible(self):
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertEqual(response.status_code, 200)
+        main = self._main(response.content.decode())
+        self.assertIn('id="patternGroupsAccordion"', main)
+        # One group per pattern category; the uncategorised seed
+        # pattern forms the last, "Other Patterns" group.
+        self.assertEqual(main.count('id="pattern-group-'), 2)
+        groups_at = main.index('id="patternGroupsAccordion"')
+        groups = main[groups_at:main.index('id="mySentencesAccordion"')]
+        self.assertLess(
+            groups.index('Daily Conversation'),
+            groups.index('Other Patterns 其他句型'))
+        # Only the first group starts open; the rest start collapsed.
+        self.assertEqual(
+            groups.count('accordion-collapse collapse show'), 1)
+        self.assertEqual(groups.count('accordion-button collapsed'), 1)
+        # The drill (card payload + substitution chips) still renders
+        # inside the groups.
+        self.assertIn('data-pattern-card', groups)
+        self.assertIn('pattern-data-', groups)
+        self.assertIn('drill-chip', groups)
+        # A categorised group keeps the navigation to its situation
+        # page (the Everyday Situations links).
+        self.assertIn(
+            reverse('sentence_category_page', args=[self.category.id]),
+            groups)
+
+    def test_main_sections_collapsible_with_composer_open(self):
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertEqual(response.status_code, 200)
+        main = self._main(response.content.decode())
+        # The composer is the page's main activity: its section
+        # starts open and holds the composer card unchanged.
+        self.assertIn(
+            'id="composer-section" class="accordion-collapse collapse show"',
+            main)
+        composer_at = main.index('id="composer-section"')
+        composer = main[composer_at:main.index('id="freebuildAccordion"')]
+        self.assertIn('id="sentence-composer"', composer)
+        self.assertIn('id="composer-pattern-select"', composer)
+        # Free-build and My Sentences start collapsed, with their
+        # controls still rendered inside.
+        self.assertIn(
+            'id="freebuild-section" class="accordion-collapse collapse"',
+            main)
+        self.assertIn(
+            'id="my-sentences-section" class="accordion-collapse collapse"',
+            main)
+        freebuild_at = main.index('id="freebuild-section"')
+        freebuild = main[freebuild_at:main.index('Learn by Patterns')]
+        self.assertIn('id="sentence-freebuild"', freebuild)
+        self.assertIn('id="fb-situation-select"', freebuild)
 
 
 def _fake_openai_response(payload):
