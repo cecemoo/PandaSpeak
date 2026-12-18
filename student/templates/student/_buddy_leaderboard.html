@@ -1,0 +1,49 @@
+<style>
+.buddy-leaderboard-card{margin-bottom:28px;background:linear-gradient(145deg,rgba(21,101,52,.92),rgba(20,83,45,.95));border-color:rgba(134,239,172,.55)}
+.buddy-leaderboard-card h4{color:#fff}
+.buddy-leaderboard-card p{color:#d8e3ec}
+.buddy-leaderboard-list{list-style:none;margin:14px 0 0;padding:0}
+.buddy-leaderboard-row{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:12px;background:rgba(0,0,0,.16);margin-bottom:8px}
+.buddy-leaderboard-row.mine{background:rgba(134,239,172,.22);box-shadow:inset 0 0 0 1px rgba(134,239,172,.65)}
+.buddy-leaderboard-rank{font-size:1.15rem;min-width:2.2rem;text-align:center}
+.buddy-leaderboard-names{flex:1;font-weight:700;color:#fff;min-width:0}
+.buddy-leaderboard-names .sb-medallion,.buddy-leaderboard-names .sb-avatar-img{--sbsize:30px;width:30px;height:30px;border-radius:50%;font-size:1rem;display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;margin-right:4px;object-fit:cover}
+.buddy-leaderboard-points{white-space:nowrap;font-weight:800;color:#bbf7d0}
+.buddy-high-five-box{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.2)}
+.buddy-high-five-box p{margin:0}
+</style>
+<div class="dashboard-card buddy-leaderboard-card">
+  <h4>🏆 Study Buddy Progress Leaderboard</h4>
+  <p>Everyone's total Treasure Hunt progress, updated every day. Study buddies count as one team — solo points and team points combined.</p>
+  {% if buddy_leaderboard %}
+  <ol class="buddy-leaderboard-list">
+    {% for entry in buddy_leaderboard %}
+    <li class="buddy-leaderboard-row{% if entry.is_mine %} mine{% endif %}">
+      <span class="buddy-leaderboard-rank">{% if entry.rank == 1 %}🥇{% elif entry.rank == 2 %}🥈{% elif entry.rank == 3 %}🥉{% else %}{{ entry.rank }}{% endif %}</span>
+      <span class="buddy-leaderboard-names">{% for member in entry.members %}{% include "student/_sb_identity_image.html" with img=member.image size=30 %}{% endfor %}{{ entry.names }}{% if entry.is_mine %} (you){% endif %}</span>
+      <span class="buddy-leaderboard-points">{{ entry.points }} pts</span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p>No progress yet — be the first on the board by playing the Treasure Hunt!</p>
+  {% endif %}
+  {% if buddy_high_five %}
+  <div class="buddy-high-five-box">
+    {% if buddy_high_five.received_today %}
+    <p>🙌 <strong>{{ buddy_high_five.buddy_name }}</strong> high-fived you today!</p>
+    {% endif %}
+    {% if buddy_high_five.can_send %}
+    <form method="post" action="{% url 'study_buddy_high_five' %}" style="margin:0">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-light rounded-pill">High-five {{ buddy_high_five.buddy_name }} 🙌</button>
+    </form>
+    <p>🎉 Your team moved up to #{{ buddy_high_five.last_event_rank }} on the leaderboard — celebrate with your buddy!</p>
+    {% elif buddy_high_five.last_event_rank %}
+    <p>🙌 High-five sent for reaching #{{ buddy_high_five.last_event_rank }} — move up again to earn another!</p>
+    {% else %}
+    <p>Move up the leaderboard with {{ buddy_high_five.buddy_name }} to earn a high-five — you're #{{ buddy_high_five.rank }} right now.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>

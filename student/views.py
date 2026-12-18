@@ -24,6 +24,11 @@ from datetime import timedelta
 from django.db import transaction
 from .models import TimedTestAttempt
 from .timed_tests import finalize_attempt, notify_managers_speaking_submission
+from .study_buddy import (
+    current_pair, high_five_status, identity_image, identity_is_set,
+    identity_picker_choices, name_for, public_name,
+    total_progress_leaderboard,
+)
 
 
 
@@ -159,8 +164,42 @@ def student_dashboard(request):
         'idiom'
     ).order_by('-learned_at')[:5]
 
+    buddy_leaderboard = total_progress_leaderboard(request.user)
+    for entry in buddy_leaderboard:
+        entry['is_mine'] = request.user.pk in entry['user_ids']
+
+    buddy_chat = None
+    pair = current_pair(request.user)
+    if pair:
+        buddy = pair.other(request.user)
+        recent = list(pair.messages.select_related('sender')
+                      .order_by('-created_at')[:50])[::-1]
+        buddy_chat = {
+            'buddy_name': public_name(buddy),
+            'messages': [{
+                'sender_name': name_for(request.user, msg.sender),
+                'body': msg.body,
+                'is_mine': msg.sender_id == request.user.pk,
+                'created_at': msg.created_at,
+            } for msg in recent],
+        }
+
+    identity_profile = getattr(request.user, 'study_buddy_profile', None)
+    identity_context = {
+        'show_identity_setup': sub is not None,
+        'identity_profile': identity_profile,
+        'identity_set': identity_is_set(identity_profile),
+        'identity_image': identity_image(identity_profile),
+        'identity_public_name': public_name(request.user),
+    }
+    identity_context.update(identity_picker_choices(identity_profile))
+
     context = {
         'has_subscription': sub is not None,
+        'buddy_leaderboard': buddy_leaderboard,
+        'buddy_high_five': high_five_status(request.user),
+        'buddy_chat': buddy_chat,
+        **identity_context,
         'dialogue_plus_active': is_plus(request.user),
         'SubPlan': sub.subscription_plan if sub else 'No Active Subscription',
         'available_surveys': available_surveys,

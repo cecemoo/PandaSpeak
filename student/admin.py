@@ -1,7 +1,8 @@
 from django.contrib import admin
 
 from .models import (
-    AssessmentRequest, BuddyBlock, BuddyInvitation, BuddyMessage, BuddyPair,
+    AssessmentRequest, BuddyBlock, BuddyHighFive, BuddyInvitation,
+    BuddyMessage, BuddyPair, PairRankState,
     BuddyReport, CulturalInsight, CulturalInsightUnlock, LanguageTest,
     StudentSpeakingAnswer, StudentTestSubmission, StudentListeningAnswer,
     StudyBuddyProfile, TreasureHuntProgress, WeeklyStudentPoints,
@@ -65,6 +66,25 @@ class BuddyMessageAdmin(admin.ModelAdmin):
     list_display = ('sender', 'pair', 'created_at')
     search_fields = ('sender__email', 'body')
     readonly_fields = ('pair', 'sender', 'body', 'created_at')
+
+
+@admin.register(BuddyHighFive)
+class BuddyHighFiveAdmin(admin.ModelAdmin):
+    list_display = ('sender', 'receiver', 'pair', 'date', 'created_at')
+    list_filter = ('date',)
+    search_fields = ('sender__email', 'receiver__email')
+    readonly_fields = ('pair', 'sender', 'receiver', 'date', 'created_at')
+
+
+@admin.register(PairRankState)
+class PairRankStateAdmin(admin.ModelAdmin):
+    list_display = ('pair', 'last_rank', 'last_event_rank',
+                    'high_five_available_a', 'high_five_available_b',
+                    'updated_at')
+    search_fields = ('pair__user_a__email', 'pair__user_b__email')
+    readonly_fields = ('pair', 'last_rank', 'last_event_rank',
+                       'high_five_available_a', 'high_five_available_b',
+                       'updated_at')
 
 
 @admin.register(BuddyBlock)

@@ -4,12 +4,13 @@ and the weekly Treasure Hunt point aggregates.
 Kept view-free (models only) so both the Study Buddy views and the
 Treasure Hunt views can use them without import cycles.
 """
-from django.db.models import F, Q
+from django.contrib.auth import get_user_model
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from .models import (
-    BuddyBlock, BuddyPair, StudyBuddyProfile, WeeklyStudentPoints,
-    WeeklyTeamPoints,
+    BuddyBlock, BuddyHighFive, BuddyPair, PairRankState, StudyBuddyProfile,
+    WeeklyStudentPoints, WeeklyTeamPoints,
 )
 
 WEEKLY_GOAL_POINTS = 1000
@@ -64,6 +65,36 @@ def identity_image_for(user):
     if user is None:
         return identity_image(None)
     return identity_image(getattr(user, 'study_buddy_profile', None))
+
+
+def identity_picker_choices(profile):
+    """Preset picture options for the identity forms: every avatar
+    and animal choice, flagged when it is the profile's current
+    selection. Shared by the Study Buddy identity form and the
+    post-subscription identity setup."""
+    def build(choices, type_name):
+        return [{'key': key, 'emoji': emoji, 'gradient': gradient,
+                 'selected': profile is not None
+                 and profile.image_type == type_name
+                 and profile.image_key == key}
+                for key, (emoji, gradient) in choices.items()]
+    return {'avatar_choices': build(AVATAR_CHOICES, 'avatar'),
+            'animal_choices': build(ANIMAL_CHOICES, 'animal')}
+
+
+def identity_is_set(profile):
+    """True when the student has set up their shared identity: a
+    nickname AND a picture (an upload, or a preset other than the
+    untouched default panda). This one identity is what meeting
+    rooms, the progress leaderboard and buddy chat all display."""
+    if profile is None:
+        return False
+    if not (profile.nickname or '').strip():
+        return False
+    if profile.image_upload:
+        return True
+    return (profile.image_type != DEFAULT_IMAGE_TYPE
+            or profile.image_key != DEFAULT_IMAGE_KEY)
 
 
 def display_name(user):
@@ -170,3 +201,150 @@ def weekly_team_rankings(limit=10):
             .filter(iso_year=year, iso_week=week, points__gt=0)
             .select_related('pair__user_a', 'pair__user_b')
             .order_by('-points', 'pair__created_at')[:limit])
+
+
+def total_student_points(user):
+    """All-time Treasure Hunt points a student earned in solo hunts."""
+    return (WeeklyStudentPoints.objects.filter(student=user)
+            .aggregate(total=Sum('points'))['total'] or 0)
+
+
+def total_team_points(pair):
+    """All-time Treasure Hunt points a pair earned in team hunts."""
+    if pair is None:
+        return 0
+    return (WeeklyTeamPoints.objects.filter(pair=pair)
+            .aggregate(total=Sum('points'))['total'] or 0)
+
+
+def total_progress_leaderboard(viewer=None):
+    """Every student's all-time total progress, ranked highest first.
+
+    A buddy pair is ONE entry: its total is the pair's team-hunt
+    points plus both members' solo-hunt points — the same combined
+    figure the buddy page's weekly goal uses. Points are never double
+    counted: each hunt award lands in exactly one of the two point
+    tables (team hunts in WeeklyTeamPoints, solo hunts in
+    WeeklyStudentPoints). An unpaired student is one entry with their
+    own solo total. Every current pair is listed; an unpaired student
+    is listed once they have earned any points.
+
+    Each entry is a dict: rank, names ("A & B" for a pair, viewer-
+    relative via name_for), members (name/image dicts), points, pair
+    (BuddyPair or None) and user_ids.
+    """
+    student_totals = {
+        row['student_id']: row['total']
+        for row in WeeklyStudentPoints.objects.values('student_id')
+        .annotate(total=Sum('points'))
+    }
+    team_totals = {
+        row['pair_id']: row['total']
+        for row in WeeklyTeamPoints.objects.values('pair_id')
+        .annotate(total=Sum('points'))
+    }
+
+    entries = []
+    paired_ids = set()
+    pairs = (BuddyPair.objects
+             .select_related('user_a', 'user_b',
+                             'user_a__study_buddy_profile',
+                             'user_b__study_buddy_profile')
+             .order_by('created_at'))
+    for pair in pairs:
+        paired_ids.update((pair.user_a_id, pair.user_b_id))
+        points = (team_totals.get(pair.pk, 0)
+                  + student_totals.get(pair.user_a_id, 0)
+                  + student_totals.get(pair.user_b_id, 0))
+        entries.append({'pair': pair,
+                        'users': [pair.user_a, pair.user_b],
+                        'points': points})
+
+    solo_ids = [sid for sid in student_totals if sid not in paired_ids]
+    if solo_ids:
+        students = (get_user_model().objects.filter(pk__in=solo_ids)
+                    .select_related('study_buddy_profile'))
+        for student in students:
+            entries.append({'pair': None, 'users': [student],
+                            'points': student_totals[student.pk]})
+
+    for entry in entries:
+        users = entry['users']
+        entry['names'] = ' & '.join(name_for(viewer, u) for u in users)
+        entry['members'] = [{'name': name_for(viewer, u),
+                             'image': identity_image_for(u)} for u in users]
+        entry['user_ids'] = [u.pk for u in users]
+    entries.sort(key=lambda e: (-e['points'], e['names'].lower()))
+    for rank, entry in enumerate(entries, start=1):
+        entry['rank'] = rank
+    _refresh_pair_rank_states(entries)
+    return entries
+
+
+def _refresh_pair_rank_states(entries):
+    """Sync each pair's PairRankState with its current rank.
+
+    A pair whose rank improved since the last computation has moved
+    up: record the event and make a high-five available to both
+    members. The first sight of a pair only sets its baseline.
+    """
+    pair_entries = [e for e in entries if e['pair'] is not None]
+    if not pair_entries:
+        return
+    states = {state.pair_id: state for state in PairRankState.objects.filter(
+        pair_id__in=[e['pair'].pk for e in pair_entries])}
+    for entry in pair_entries:
+        pair, rank = entry['pair'], entry['rank']
+        state = states.get(pair.pk)
+        if state is None:
+            PairRankState.objects.create(pair=pair, last_rank=rank)
+            continue
+        updates = []
+        if state.last_rank is not None and rank < state.last_rank:
+            state.high_five_available_a = True
+            state.high_five_available_b = True
+            state.last_event_rank = rank
+            updates += ['high_five_available_a', 'high_five_available_b',
+                        'last_event_rank']
+        if state.last_rank != rank:
+            state.last_rank = rank
+            updates.append('last_rank')
+        if updates:
+            state.save(update_fields=updates)
+
+
+def leaderboard_rank_of_pair(pair):
+    """A pair's 1-based rank on the total-progress leaderboard."""
+    if pair is None:
+        return None
+    for entry in total_progress_leaderboard():
+        if entry['pair'] is not None and entry['pair'].pk == pair.pk:
+            return entry['rank']
+    return None
+
+
+def high_five_status(user):
+    """High-five state for ``user``'s dashboard, or None when the
+    user has no study buddy. ``can_send`` is True while the user
+    still has an unused high-five from their pair's latest move-up
+    event on the total-progress leaderboard."""
+    pair = current_pair(user)
+    if pair is None:
+        return None
+    buddy = pair.other(user)
+    # Computing the leaderboard also refreshes the pair rank states.
+    entries = total_progress_leaderboard()
+    rank = next((e['rank'] for e in entries
+                 if e['pair'] is not None and e['pair'].pk == pair.pk), None)
+    state = PairRankState.objects.filter(pair=pair).first()
+    received_today = BuddyHighFive.objects.filter(
+        pair=pair, receiver=user, date=timezone.localdate()).count()
+    return {
+        'pair': pair,
+        'buddy': buddy,
+        'buddy_name': public_name(buddy),
+        'rank': rank,
+        'last_event_rank': state.last_event_rank if state else None,
+        'received_today': received_today,
+        'can_send': bool(state and state.available_for(user)),
+    }

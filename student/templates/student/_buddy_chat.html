@@ -1,0 +1,33 @@
+{% if buddy_chat %}
+<style>
+.buddy-chat-card{margin-bottom:28px;background:linear-gradient(145deg,rgba(21,101,52,.92),rgba(20,83,45,.95));border-color:rgba(134,239,172,.55)}
+.buddy-chat-card h4{color:#fff}
+.buddy-chat-card p{color:#d8e3ec}
+.buddy-chat-list{display:flex;flex-direction:column;gap:8px;margin:12px 0;max-height:420px;overflow-y:auto}
+.buddy-chat-msg{align-self:flex-start;max-width:85%;padding:8px 12px;border-radius:12px;background:rgba(0,0,0,.22);color:#fff}
+.buddy-chat-msg.mine{align-self:flex-end;background:rgba(134,239,172,.25)}
+.buddy-chat-meta{font-size:.72rem;color:#bbf7d0;margin-bottom:2px}
+.buddy-chat-form{display:flex;gap:8px;margin-top:10px}
+.buddy-chat-form input[type="text"]{flex:1;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;padding:9px 16px}
+.buddy-chat-form input[type="text"]::placeholder{color:#cbd5e1}
+</style>
+<div class="dashboard-card buddy-chat-card">
+  <h4>💬 Chat with {{ buddy_chat.buddy_name }}</h4>
+  <div class="buddy-chat-list">
+    {% for msg in buddy_chat.messages %}
+    <div class="buddy-chat-msg{% if msg.is_mine %} mine{% endif %}">
+      <div class="buddy-chat-meta">{{ msg.sender_name }} · {{ msg.created_at|date:"M j, g:i a" }}</div>
+      <div>{{ msg.body|linebreaksbr }}</div>
+    </div>
+    {% empty %}
+    <p>No messages yet — say hello to your buddy!</p>
+    {% endfor %}
+  </div>
+  <form method="post" action="{% url 'study_buddy_message' %}" class="buddy-chat-form">
+    {% csrf_token %}
+    <input type="hidden" name="from" value="dashboard">
+    <input type="text" name="body" maxlength="1000" placeholder="Message your buddy..." required>
+    <button type="submit" class="btn btn-light rounded-pill">Send</button>
+  </form>
+</div>
+{% endif %}

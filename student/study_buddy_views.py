@@ -22,14 +22,14 @@ from django.views.decorators.http import require_POST
 from subscription.decorators import subscription_required
 
 from .models import (
-    BuddyBlock, BuddyInvitation, BuddyMessage, BuddyPair, BuddyReport,
-    StudyBuddyProfile, TreasureHuntProgress,
+    BuddyBlock, BuddyHighFive, BuddyInvitation, BuddyMessage, BuddyPair,
+    BuddyReport, StudyBuddyProfile, TreasureHuntProgress,
 )
 from .study_buddy import (
     ANIMAL_CHOICES, AVATAR_CHOICES, WEEKLY_GOAL_POINTS, blocked_between,
-    current_pair, display_name, get_or_create_profile, identity_image,
-    identity_image_for, is_opted_in, make_pair, name_for, pair_between,
-    public_name, student_points_this_week,
+    current_pair, display_name, get_or_create_profile, high_five_status,
+    identity_image, identity_image_for, is_opted_in, make_pair, name_for,
+    pair_between, public_name, student_points_this_week,
     team_points_this_week, weekly_team_rankings,
 )
 from .treasure_hunt_views import LEVELS
@@ -283,6 +283,70 @@ def _invite_error(request, text):
 @login_required
 @subscription_required
 @require_POST
+def identity_setup(request):
+    """Post-subscription identity setup, offered on the subscription
+    success page and the student dashboard. Writes the same shared
+    StudyBuddyProfile identity the Study Buddy form edits — the
+    nickname and picture meeting rooms, the progress leaderboard and
+    buddy chat all display — but here the nickname is required, since
+    this is the student's one identity, set once. Always lands back
+    on the dashboard (the success page cannot be re-rendered without
+    its payment parameters)."""
+    profile = get_or_create_profile(request.user)
+    nickname = (request.POST.get('nickname') or '').strip()
+    if not nickname:
+        messages.error(request, 'Please choose a nickname — it is how '
+                                'classmates will see you.')
+        return redirect('student_dashboard')
+    if len(nickname) > 30:
+        messages.error(request, 'Please keep your nickname to 30 characters or fewer.')
+        return redirect('student_dashboard')
+
+    processed_upload = None
+    uploaded = request.FILES.get('image_file')
+    if uploaded:
+        processed_upload, error = _process_identity_upload(uploaded)
+        if error:
+            messages.error(request, error)
+            return redirect('student_dashboard')
+    choice = (request.POST.get('image_choice') or '').strip()
+    choice_type = choice_key = None
+    if not processed_upload and choice:
+        if choice == 'default':
+            choice_type, choice_key = 'animal', 'panda'
+        elif choice.startswith('avatar:') or choice.startswith('animal:'):
+            choice_type, _, choice_key = choice.partition(':')
+            choices = AVATAR_CHOICES if choice_type == 'avatar' else ANIMAL_CHOICES
+            if choice_key not in choices:
+                messages.error(request, 'That picture choice is not available.')
+                return redirect('student_dashboard')
+        else:
+            messages.error(request, 'That picture choice is not available.')
+            return redirect('student_dashboard')
+
+    profile.nickname = nickname
+    profile.nickname_only = request.POST.get('nickname_only') == '1'
+    if processed_upload is not None:
+        if profile.image_upload:
+            profile.image_upload.delete(save=False)
+        profile.image_upload = processed_upload
+        profile.image_type = 'upload'
+    elif choice_type is not None:
+        if choice == 'default' and profile.image_upload:
+            profile.image_upload.delete(save=False)
+            profile.image_upload = None
+        profile.image_type = choice_type
+        profile.image_key = choice_key
+    profile.save()
+    messages.success(request, 'Identity saved! You now appear as '
+                              f'“{profile.public_name(display_name(request.user))}” '
+                              'in meeting rooms, on the leaderboard and in Study Buddy.')
+    return redirect('student_dashboard')
+
+
+@login_required
+@subscription_required
+@require_POST
 def study_buddy_invite(request, user_id):
     user = request.user
     target = get_object_or_404(User, pk=user_id)
@@ -382,6 +446,29 @@ def study_buddy_end(request):
 @login_required
 @subscription_required
 @require_POST
+def study_buddy_high_five(request):
+    pair = current_pair(request.user)
+    if not pair:
+        messages.error(request, 'You need a study buddy before you can '
+                                'send a high-five.')
+        return redirect('student_dashboard')
+    status = high_five_status(request.user)
+    buddy_name = public_name(pair.other(request.user))
+    if not status['can_send']:
+        messages.error(request, 'High-fives unlock when you and your buddy '
+                                'move up the progress leaderboard — keep '
+                                'going!')
+        return redirect('student_dashboard')
+    BuddyHighFive.objects.create(
+        pair=pair, sender=request.user, receiver=pair.other(request.user))
+    pair.rank_state.consume_for(request.user)
+    messages.success(request, f'🙌 High-five sent to {buddy_name}!')
+    return redirect('student_dashboard')
+
+
+@login_required
+@subscription_required
+@require_POST
 def study_buddy_message(request):
     pair = current_pair(request.user)
     if not pair:
@@ -392,6 +479,8 @@ def study_buddy_message(request):
     if len(body) > MAX_MESSAGE_CHARS:
         return _invite_error(request, f'Please keep messages under {MAX_MESSAGE_CHARS} characters.')
     BuddyMessage.objects.create(pair=pair, sender=request.user, body=body)
+    if request.POST.get('from') == 'dashboard':
+        return redirect('student_dashboard')
     return redirect('study_buddy')
 
 

@@ -1,4 +1,6 @@
 from django.db import models
+from django.utils import timezone
+
 from account.models import CustomUser
 from course.models import StudentGroup
 from django.conf import settings
@@ -441,6 +443,63 @@ class WeeklyTeamPoints(models.Model):
 
     def __str__(self):
         return f'{self.pair} - {self.iso_year}-W{self.iso_week}: {self.points} pts'
+
+
+class BuddyHighFive(models.Model):
+    """A congratulatory high-five from one study buddy to the other.
+
+    A move-up event on the total-progress leaderboard (see
+    PairRankState) makes one high-five available to each member;
+    sending consumes that member's availability until the pair moves
+    up again. The receiver is always the sender's buddy — the pair's
+    other member.
+    """
+    pair = models.ForeignKey(BuddyPair, on_delete=models.CASCADE, related_name='high_fives')
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_high_fives_sent')
+    receiver = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='buddy_high_fives_received')
+    date = models.DateField(default=timezone.localdate)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.sender} high-fived {self.receiver} on {self.date}'
+
+
+class PairRankState(models.Model):
+    """A buddy pair's last seen total-progress leaderboard rank.
+
+    Refreshed every time the leaderboard is computed (see
+    study_buddy.total_progress_leaderboard). When a pair's current
+    rank is better than ``last_rank``, that move-up event makes one
+    high-five available to EACH member (the ``high_five_available_*``
+    flags); sending a high-five consumes that member's flag until
+    the next move-up. The first time a pair is seen, the baseline is
+    recorded without triggering an event.
+    """
+    pair = models.OneToOneField(BuddyPair, on_delete=models.CASCADE, related_name='rank_state')
+    last_rank = models.PositiveIntegerField(null=True, blank=True)
+    last_event_rank = models.PositiveIntegerField(null=True, blank=True)
+    high_five_available_a = models.BooleanField(default=False)
+    high_five_available_b = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'{self.pair} - last rank {self.last_rank}'
+
+    def available_for(self, user):
+        if user.pk == self.pair.user_a_id:
+            return self.high_five_available_a
+        return self.high_five_available_b
+
+    def consume_for(self, user):
+        if user.pk == self.pair.user_a_id:
+            self.high_five_available_a = False
+            self.save(update_fields=['high_five_available_a', 'updated_at'])
+        else:
+            self.high_five_available_b = False
+            self.save(update_fields=['high_five_available_b', 'updated_at'])
 
 
 class PersonalFlashcard(models.Model):
