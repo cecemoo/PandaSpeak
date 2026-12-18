@@ -32,6 +32,7 @@ urlpatterns = [
     path('vocabularies/category/<int:category_id>/', subscription_required(views.vocabulary_category_page), name='vocabulary_category_page'),
     path('sentences/category/<int:category_id>/', subscription_required(views.sentence_category_page), name='sentence_category_page'),
     path('sentences/patterns/', sentence_pattern_views.sentence_patterns_home, name='sentence_patterns'),
+    path('sentences/composer-data/', sentence_pattern_views.composer_data, name='sentence_composer_data'),
     path('sentences/my-sentences/save/', sentence_pattern_views.save_student_sentence, name='save_student_sentence'),
     path('sentences/my-sentences/<int:pk>/delete/', sentence_pattern_views.delete_student_sentence, name='delete_student_sentence'),
     path('idioms/category/<int:category_id>/', subscription_required(views.idiom_category_page), name='idiom_category_page'),

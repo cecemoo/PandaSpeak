@@ -178,5 +178,6 @@ class WordChainRecordAdmin(admin.ModelAdmin):
 class StudentSentenceAdmin(admin.ModelAdmin):
     list_display = ('student', 'composed_text', 'pattern', 'created_at')
     search_fields = ('student__email', 'composed_text')
-    readonly_fields = ('student', 'pattern', 'frame_text', 'filler_text',
-                       'composed_text', 'composed_pinyin', 'created_at')
+    readonly_fields = ('student', 'pattern', 'source_sentence', 'frame_text',
+                       'filler_text', 'fillers', 'composed_text',
+                       'composed_pinyin', 'created_at')

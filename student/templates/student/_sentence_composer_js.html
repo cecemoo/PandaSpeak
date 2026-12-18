@@ -1,0 +1,176 @@
+<script>
+  (function () {
+    const root = document.getElementById('sentence-composer');
+    if (!root) return;
+    const select = document.getElementById('composer-pattern-select');
+    const workspace = document.getElementById('composer-workspace');
+    const emptyNote = document.getElementById('composer-empty');
+    const sentenceEl = document.getElementById('composer-sentence');
+    const pinyinEl = document.getElementById('composer-pinyin');
+    const zhuyinEl = document.getElementById('composer-zhuyin');
+    const chipsEl = document.getElementById('composer-chips');
+    const listenBtn = document.getElementById('composer-listen');
+    const patternInput = document.getElementById('composer-pattern-id');
+    const sourceInput = document.getElementById('composer-source-sentence-id');
+    const selectionsInput = document.getElementById('composer-selections');
+    const saveBtn = document.getElementById('composer-save');
+    const dataUrl = '{% url "sentence_composer_data" %}';
+    let payload = null;
+    let selections = [];
+    let active = 0;
+
+    function tidy(text) {
+      return text.replace(/ ([.?!。，、])/g, '$1');
+    }
+
+    function joinPron(parts, key) {
+      const pieces = [];
+      (parts || []).forEach(function (part, index) {
+        pieces.push((part || '').trim());
+        if (index < selections.length) {
+          pieces.push((selections[index][key] || '').trim());
+        }
+      });
+      return tidy(pieces.filter(Boolean).join(' '));
+    }
+
+    function composedText() {
+      if (!payload) return '';
+      let out = payload.parts[0] || '';
+      selections.forEach(function (selection, index) {
+        out += selection.text + (payload.parts[index + 1] || '');
+      });
+      return out;
+    }
+
+    function render() {
+      if (!payload) return;
+      workspace.classList.remove('d-none');
+      if (emptyNote) emptyNote.classList.add('d-none');
+      sentenceEl.innerHTML = '';
+      payload.parts.forEach(function (part, index) {
+        if (part) sentenceEl.appendChild(document.createTextNode(part));
+        if (index < selections.length) {
+          const slot = document.createElement('button');
+          slot.type = 'button';
+          slot.className = 'btn btn-sm mx-1 composer-slot ' +
+            (index === active ? 'btn-primary' : 'btn-outline-primary');
+          slot.textContent = selections[index].text;
+          slot.addEventListener('click', function () {
+            active = index;
+            render();
+          });
+          sentenceEl.appendChild(slot);
+        }
+      });
+      pinyinEl.textContent = joinPron(payload.pinyin_parts, 'pinyin');
+      zhuyinEl.textContent = joinPron(payload.zhuyin_parts, 'zhuyin');
+
+      chipsEl.innerHTML = '';
+      const segment = payload.segments[active];
+      if (segment) {
+        segment.options.forEach(function (option) {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'btn btn-sm ' +
+            (selections[active].text === option.text ? 'btn-primary' : 'btn-outline-primary');
+          chip.textContent = option.text;
+          if (option.learned) chip.textContent += ' ★';
+          const small = document.createElement('small');
+          small.className = 'd-block';
+          small.textContent = ((option.zhuyin || '') + ' ' + (option.pinyin || '') +
+            (option.translation ? ' · ' + option.translation : '')).trim();
+          if (small.textContent) chip.appendChild(small);
+          chip.addEventListener('click', function () {
+            selections[active] = {
+              text: option.text,
+              pinyin: option.pinyin || '',
+              zhuyin: option.zhuyin || '',
+              vocab_id: option.vocab_id || null
+            };
+            render();
+          });
+          chipsEl.appendChild(chip);
+        });
+      }
+
+      patternInput.value = payload.pattern_id || '';
+      sourceInput.value = payload.source_sentence_id || '';
+      selectionsInput.value = JSON.stringify(selections.map(function (selection, index) {
+        return {
+          segment: index,
+          text: selection.text,
+          vocabulary_id: selection.vocab_id || null
+        };
+      }));
+      saveBtn.disabled = !payload.segments.length;
+    }
+
+    function loadData(data) {
+      if (!data || !data.segments) return;
+      payload = data;
+      active = 0;
+      selections = data.segments.map(function (segment) {
+        const original = segment.options.find(function (o) { return o.text === segment.original; })
+          || segment.options[0]
+          || { text: segment.original, pinyin: segment.original_pinyin || '', zhuyin: '' };
+        return {
+          text: original.text,
+          pinyin: original.pinyin || '',
+          zhuyin: original.zhuyin || '',
+          vocab_id: original.vocab_id || null
+        };
+      });
+      render();
+    }
+
+    function fetchPayload(query) {
+      fetch(dataUrl + '?' + query, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (data) { if (data) loadData(data); })
+        .catch(function () { /* The link fallback still works. */ });
+    }
+
+    if (select) {
+      select.addEventListener('change', function () {
+        if (select.value) fetchPayload('pattern_id=' + encodeURIComponent(select.value));
+      });
+    }
+
+    document.querySelectorAll('[data-compose-sentence]').forEach(function (button) {
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        fetchPayload('sentence_id=' + encodeURIComponent(button.dataset.composeSentence));
+        root.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+
+    root.querySelectorAll('.tray-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        if (!payload || !selections.length) return;
+        selections[active] = {
+          text: chip.dataset.word,
+          pinyin: chip.dataset.pinyin || '',
+          zhuyin: chip.dataset.zhuyin || '',
+          vocab_id: chip.dataset.id || null
+        };
+        render();
+      });
+    });
+
+    if (listenBtn) {
+      listenBtn.addEventListener('click', function () {
+        if (payload) pandaSpeakText(composedText());
+      });
+    }
+
+    const initialEl = document.getElementById('initial-composer-data');
+    if (initialEl) {
+      try {
+        const initial = JSON.parse(initialEl.textContent);
+        loadData(initial);
+        if (initial.pattern_id && select) select.value = String(initial.pattern_id);
+      } catch (e) { /* Leave the composer empty. */ }
+    }
+  })();
+</script>

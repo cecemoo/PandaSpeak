@@ -228,16 +228,22 @@ class LearnedItem(models.Model):
     def __str__(self): return f"{self.student} - Learned Item"
 
 class StudentSentence(models.Model):
-    """A sentence a student built themselves with the sentence builder.
+    """A sentence a student built themselves with the sentence composer.
 
-    The student picks a SentencePattern and fills its slot with one of
-    the vocabulary words they have learned; the composed sentence is
-    stored here as their own sentence, listed in the Sentence section.
+    The student starts from a SentencePattern or from one of the saved
+    example sentences and replaces one or more of its words — with
+    pattern options or with vocabulary they have learned — to make a
+    sentence of their own. ``fillers`` holds the chosen word for each
+    slot, in order; ``filler_text`` keeps them joined for display.
+    When the composition started from an example sentence,
+    ``source_sentence`` points at it.
     """
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='student_sentences')
     pattern = models.ForeignKey('teacher.SentencePattern', on_delete=models.SET_NULL, null=True, blank=True, related_name='student_sentences')
+    source_sentence = models.ForeignKey('teacher.Sentence', on_delete=models.SET_NULL, null=True, blank=True, related_name='student_versions')
     frame_text = models.CharField(max_length=255)
     filler_text = models.CharField(max_length=100)
+    fillers = models.JSONField(default=list, blank=True)
     composed_text = models.CharField(max_length=500)
     composed_pinyin = models.CharField(max_length=500, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

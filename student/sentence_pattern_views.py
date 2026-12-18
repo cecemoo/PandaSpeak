@@ -1,22 +1,33 @@
-"""Sentence-pattern learning: patterns, situations, builder.
+"""Sentence learning: patterns, situations, and the sentence composer.
 
-Redesign of the Sentence section (Cece, Dec 18, 2026): students learn
-by sentence patterns (我喜歡…), browse by everyday situation (the
-existing SentenceCategory list), practise with the substitution
-method (今天我很忙 → 今天/昨天/明天/最近), and build their own
-sentences from vocabulary they have learned.
+Redesign of the Sentence section (Cece, Dec 18, 2026; revised the
+same day after her review): the heart of the section is word
+replacement. Students take a sentence — a pattern frame or one of
+the saved example sentences — and replace several of its words to
+make the sentence they want for a different situation. Replacement
+options include the words from the student's own learned vocabulary
+that fit each slot, plus a "my words" tray with everything they have
+learned, because composing a sentence is about composing words:
+after building up vocabulary, students make sentences from the words
+they learned. The saved sentences sit in a left sidebar as examples
+and can be loaded into the composer as a starting point.
 """
+import json
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Count
+from django.db.models import Count, Q
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from subscription.decorators import subscription_required
-from teacher.models import SentenceCategory, SentencePattern
+from teacher.models import Sentence, SentenceCategory, SentencePattern
 from teacher.sentence_patterns import (
-    EXAMPLE_LEVELS, compose, compose_pinyin, ensure_sentence_patterns,
+    EXAMPLE_LEVELS, compose, compose_pinyin, compose_multi,
+    compose_pinyin_multi, composer_payload_for_pattern,
+    composer_payload_for_sentence, ensure_sentence_patterns,
     pattern_payload,
 )
 
@@ -37,10 +48,10 @@ def level_filtered(request, queryset):
 
 
 def learned_vocabulary(request):
-    """The student's learned vocabulary, as builder chips."""
+    """The student's learned vocabulary, as composer/builder chips."""
     items = (LearnedItem.objects
              .filter(student=request.user, vocabulary__isnull=False)
-             .select_related('vocabulary')
+             .select_related('vocabulary', 'vocabulary__category')
              .order_by('vocabulary__word'))
     chips = []
     seen = set()
@@ -55,8 +66,60 @@ def learned_vocabulary(request):
             'pinyin': vocab.pinyin,
             'zhuyin': pinyin_to_zhuyin(vocab.pinyin),
             'translation': vocab.english_translation,
+            'category_id': vocab.category_id,
         })
     return chips
+
+
+def _add_zhuyin(payload):
+    """Add BoPoMoFo renderings to a composer payload (in place)."""
+    payload['zhuyin_parts'] = [
+        pinyin_to_zhuyin(part) for part in payload['pinyin_parts']]
+    for segment in payload['segments']:
+        for option in segment['options']:
+            option['zhuyin'] = pinyin_to_zhuyin(option.get('pinyin', ''))
+    return payload
+
+
+def visible_sentence(request, sentence_id):
+    """A saved sentence this student may see, or None."""
+    sentence = (Sentence.objects
+                .filter(id=sentence_id)
+                .filter(
+                    Q(visibility='all')
+                    | Q(visibility='groups',
+                        allowed_groups__students=request.user))
+                .distinct()
+                .first())
+    if sentence is None:
+        return None
+    allowed = EXAMPLE_LEVELS.get(
+        request.user.learning_level, ['level1', 'level2', 'level3'])
+    if sentence.level != 'unclassified' and sentence.level not in allowed:
+        return None
+    return sentence
+
+
+def sidebar_sentences(request, selected_level):
+    """The saved sentences shown as examples in the left sidebar."""
+    sentences = (Sentence.objects
+                 .filter(
+                     Q(visibility='all')
+                     | Q(visibility='groups',
+                         allowed_groups__students=request.user))
+                 .select_related('category')
+                 .distinct())
+    if selected_level == 'level1':
+        sentences = sentences.filter(level='level1')
+    elif selected_level == 'level2':
+        sentences = sentences.filter(level__in=['level1', 'level2'])
+    elif selected_level == 'level3':
+        sentences = sentences.filter(level__in=['level1', 'level2', 'level3'])
+    learned_ids = LearnedItem.objects.filter(
+        student=request.user, sentence__isnull=False
+    ).values_list('sentence_id', flat=True)
+    sentences = sentences.exclude(id__in=learned_ids)
+    return sentences.order_by('category__category_name', 'text')[:80]
 
 
 @login_required(login_url='my_login')
@@ -74,22 +137,34 @@ def sentence_patterns_home(request):
         'title': 'Sentences: Patterns',
         'url': reverse('sentence_patterns'),
     }
-    builder_patterns = [{
-        'id': p.id,
-        'frame': p.frame,
-        'before': p.slot_before,
-        'after': p.slot_after,
-        'pinyin': p.pinyin,
-        'zhuyin': pinyin_to_zhuyin(p.pinyin),
-    } for p in patterns]
+    learned = learned_vocabulary(request)
+    composer_patterns = sorted(
+        ({'id': p.id, 'frame': p.frame, 'slot_count': p.slot_count}
+         for p in patterns),
+        key=lambda item: (-item['slot_count'], item['frame']))
+    initial_composer = None
+    sentence_id = request.GET.get('sentence')
+    pattern_id = request.GET.get('pattern')
+    if sentence_id:
+        sentence = visible_sentence(request, sentence_id)
+        if sentence is not None:
+            initial_composer = _add_zhuyin(
+                composer_payload_for_sentence(sentence, learned))
+    elif pattern_id:
+        pattern = patterns.filter(id=pattern_id).first()
+        if pattern is not None:
+            initial_composer = _add_zhuyin(
+                composer_payload_for_pattern(pattern, learned))
     context = {
         'pattern_cards': [
             pattern_payload(p, EXAMPLE_LEVELS.get(selected_level))
             for p in patterns],
-        'builder_patterns': builder_patterns,
+        'composer_patterns': composer_patterns,
+        'initial_composer': initial_composer,
+        'example_sentences': sidebar_sentences(request, selected_level),
         'situations': situations,
         'selected_level': selected_level,
-        'learned_vocab': learned_vocabulary(request),
+        'learned_vocab': learned,
         'my_sentences': StudentSentence.objects.filter(
             student=request.user)[:50],
     }
@@ -98,28 +173,149 @@ def sentence_patterns_home(request):
 
 @login_required(login_url='my_login')
 @subscription_required
+def composer_data(request):
+    """JSON for the sentence composer: a pattern's or a sentence's
+    replaceable segments and the words that can fill each one."""
+    learned = learned_vocabulary(request)
+    pattern_id = request.GET.get('pattern_id')
+    sentence_id = request.GET.get('sentence_id')
+    if pattern_id:
+        pattern = get_object_or_404(
+            SentencePattern.objects.prefetch_related('options'),
+            id=pattern_id)
+        return JsonResponse(_add_zhuyin(
+            composer_payload_for_pattern(pattern, learned)))
+    if sentence_id:
+        sentence = visible_sentence(request, sentence_id)
+        if sentence is None:
+            return JsonResponse({'error': 'Sentence not available.'},
+                                status=404)
+        return JsonResponse(_add_zhuyin(
+            composer_payload_for_sentence(sentence, learned)))
+    return JsonResponse({'error': 'Nothing to load.'}, status=400)
+
+
+def _compose_from_selections(request, payload, learned):
+    """Validate composer selections and compose the sentence.
+
+    Every chosen word must be one of the segment's offered options,
+    the segment's original word, or one of the student's own learned
+    words (the "my words" tray — composition freedom). Returns
+    (fillers, composed_text, composed_pinyin) or None when a
+    selection is not allowed.
+    """
+    try:
+        selections = json.loads(request.POST.get('selections') or '[]')
+    except (TypeError, ValueError):
+        return None
+    chosen = {}
+    for entry in selections:
+        if isinstance(entry, dict) and 'segment' in entry:
+            try:
+                chosen[int(entry['segment'])] = entry
+            except (TypeError, ValueError):
+                return None
+    learned_by_word = {chip['word']: chip for chip in learned}
+    fillers = []
+    filler_pinyins = []
+    for segment in payload['segments']:
+        entry = chosen.get(segment['index'], {})
+        text = (entry.get('text') or segment['original'] or '').strip()
+        option = next(
+            (o for o in segment['options'] if o['text'] == text), None)
+        if option is not None:
+            fillers.append(text)
+            filler_pinyins.append(option.get('pinyin', ''))
+        elif text in learned_by_word:
+            fillers.append(text)
+            filler_pinyins.append(learned_by_word[text]['pinyin'])
+        elif text == segment['original']:
+            fillers.append(text)
+            filler_pinyins.append(segment.get('original_pinyin', ''))
+        else:
+            return None
+    frame_pinyin = '…'.join(payload['pinyin_parts'])
+    if not any(part.strip() for part in payload['pinyin_parts']):
+        frame_pinyin = ''
+    return (
+        fillers,
+        compose_multi(payload['frame'], fillers),
+        compose_pinyin_multi(frame_pinyin, filler_pinyins),
+    )
+
+
+@login_required(login_url='my_login')
+@subscription_required
 @require_POST
 def save_student_sentence(request):
-    pattern = get_object_or_404(
-        SentencePattern, id=request.POST.get('pattern_id'))
-    vocabulary_id = request.POST.get('vocabulary_id')
-    learned = (LearnedItem.objects
-               .filter(student=request.user, vocabulary_id=vocabulary_id)
-               .select_related('vocabulary')
-               .first())
-    if learned is None:
+    learned = learned_vocabulary(request)
+    pattern_id = request.POST.get('pattern_id')
+    source_sentence_id = request.POST.get('source_sentence_id')
+
+    # Legacy single-filler form (kept for compatibility).
+    if 'selections' not in request.POST and request.POST.get('vocabulary_id'):
+        pattern = get_object_or_404(SentencePattern, id=pattern_id)
+        learned_item = (LearnedItem.objects
+                        .filter(student=request.user,
+                                vocabulary_id=request.POST['vocabulary_id'])
+                        .select_related('vocabulary')
+                        .first())
+        if learned_item is None:
+            messages.error(
+                request,
+                'You can only build sentences with vocabulary you have learned.')
+            return redirect('sentence_patterns')
+        vocab = learned_item.vocabulary
+        StudentSentence.objects.create(
+            student=request.user,
+            pattern=pattern,
+            frame_text=pattern.frame,
+            filler_text=vocab.word,
+            fillers=[vocab.word],
+            composed_text=compose(pattern.frame, vocab.word),
+            composed_pinyin=compose_pinyin(pattern.pinyin, vocab.pinyin),
+        )
+        messages.success(request, 'Your sentence was saved to My Sentences.')
+        return redirect('sentence_patterns')
+
+    pattern = None
+    source_sentence = None
+    if source_sentence_id:
+        source_sentence = visible_sentence(request, source_sentence_id)
+        if source_sentence is None:
+            messages.error(request, 'That example sentence is not available.')
+            return redirect('sentence_patterns')
+        payload = composer_payload_for_sentence(source_sentence, learned)
+    elif pattern_id:
+        pattern = get_object_or_404(
+            SentencePattern.objects.prefetch_related('options'),
+            id=pattern_id)
+        payload = composer_payload_for_pattern(pattern, learned)
+    else:
+        messages.error(request, 'Choose a pattern or an example first.')
+        return redirect('sentence_patterns')
+
+    if not payload['segments']:
+        messages.error(
+            request, 'This sentence has no words you can replace yet.')
+        return redirect('sentence_patterns')
+    result = _compose_from_selections(request, payload, learned)
+    if result is None:
         messages.error(
             request,
-            'You can only build sentences with vocabulary you have learned.')
+            'You can only build sentences with the offered words or '
+            'vocabulary you have learned.')
         return redirect('sentence_patterns')
-    vocab = learned.vocabulary
+    fillers, composed_text, composed_pinyin = result
     StudentSentence.objects.create(
         student=request.user,
         pattern=pattern,
-        frame_text=pattern.frame,
-        filler_text=vocab.word,
-        composed_text=compose(pattern.frame, vocab.word),
-        composed_pinyin=compose_pinyin(pattern.pinyin, vocab.pinyin),
+        source_sentence=source_sentence,
+        frame_text=payload['frame'],
+        filler_text=' + '.join(fillers)[:100],
+        fillers=fillers,
+        composed_text=composed_text,
+        composed_pinyin=composed_pinyin,
     )
     messages.success(request, 'Your sentence was saved to My Sentences.')
     return redirect('sentence_patterns')

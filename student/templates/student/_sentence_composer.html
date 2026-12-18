@@ -1,0 +1,59 @@
+<div id="sentence-composer" class="card mb-4 border-success">
+  <div class="card-body">
+    <h2 class="mb-2">Make Your Own Sentence 造你自己的句子</h2>
+    <p>Composing a sentence is about composing words. Start from a pattern
+      or from an example sentence on the left, then replace its words —
+      with the words you have learned — to make the sentence you want
+      for a different situation.</p>
+
+    <div class="mb-3">
+      <label for="composer-pattern-select" class="form-label fw-semibold">Start from a pattern</label>
+      <select id="composer-pattern-select" class="form-select">
+        <option value="">— Choose a pattern —</option>
+        {% for pattern in composer_patterns %}
+        <option value="{{ pattern.id }}">{{ pattern.frame }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div id="composer-workspace" class="d-none">
+      <span class="form-label fw-semibold d-block">Your sentence — tap a highlighted word, then pick its replacement</span>
+      <div id="composer-sentence" class="fs-3 mb-1"></div>
+      <div id="composer-pinyin" class="text-muted"></div>
+      <div id="composer-zhuyin" class="text-muted mb-2"></div>
+      <div id="composer-chips" class="d-flex flex-wrap gap-2 mb-2"></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="composer-listen">▶ Listen</button>
+    </div>
+    <p id="composer-empty" class="text-muted mb-0">Choose a pattern above, or tap
+      “✎ Make my own version” on an example sentence on the left.</p>
+
+    <hr>
+
+    <div class="mb-3">
+      <span class="form-label fw-semibold d-block">My learned words 我的詞彙</span>
+      <p class="small text-muted mb-2">Tap one of your words, and it replaces the highlighted word in your sentence.</p>
+      {% if learned_vocab %}
+      <div class="d-flex flex-wrap gap-2" id="composer-tray">
+        {% for chip in learned_vocab %}
+        <button type="button" class="btn btn-outline-primary btn-sm tray-chip" data-id="{{ chip.id }}"
+          data-word="{{ chip.word }}" data-pinyin="{{ chip.pinyin }}" data-zhuyin="{{ chip.zhuyin }}">
+          {{ chip.word }}
+          <small class="d-block">{{ chip.zhuyin }} {{ chip.pinyin }}{% if chip.translation %} · {{ chip.translation }}{% endif %}</small>
+        </button>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="mb-0">You have not marked any vocabulary as learned yet. Learn some words in the
+        <a href="{% url 'access_learning_materials' %}">Vocabulary section</a> first, then come back to build sentences with them.</p>
+      {% endif %}
+    </div>
+
+    <form method="post" action="{% url 'save_student_sentence' %}" id="composer-save-form">
+      {% csrf_token %}
+      <input type="hidden" name="pattern_id" id="composer-pattern-id">
+      <input type="hidden" name="source_sentence_id" id="composer-source-sentence-id">
+      <input type="hidden" name="selections" id="composer-selections">
+      <button type="submit" class="btn btn-success" id="composer-save" disabled>Save My Sentence</button>
+    </form>
+  </div>
+</div>

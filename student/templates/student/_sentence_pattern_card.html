@@ -1,7 +1,8 @@
-<div class="card pattern-card mb-4" data-pattern-card data-frame="{{ card.frame }}">
+<div class="card pattern-card mb-4" data-pattern-card="{{ card.id }}" data-frame="{{ card.frame }}">
+  {{ card|json_script:card.element_id }}
   <div class="card-body">
     <div class="pattern-frame fs-3 fw-bold">
-      <span>{{ card.before }}</span><span class="pattern-slot text-success">…</span><span>{{ card.after }}</span>
+      {% for part in card.parts %}{{ part }}{% if not forloop.last %}<span class="pattern-slot text-success">…</span>{% endif %}{% endfor %}
       {% if card.level == 'level1' %}
       <span class="badge rounded-pill bg-success ms-2 fs-6">Level I</span>
       {% elif card.level == 'level2' %}
@@ -13,20 +14,25 @@
     {% if card.pinyin %}<p class="pattern-pinyin text-muted mb-1">{{ card.pinyin }}</p>{% endif %}
     {% if card.meaning %}<p class="pattern-meaning mb-2">{{ card.meaning }}</p>{% endif %}
 
-    {% if card.options %}
+    {% if card.has_options %}
     <div class="pattern-drill mt-3">
-      <p class="fw-semibold mb-1">Try it — tap a word to change the sentence:</p>
+      <p class="fw-semibold mb-1">Try it — tap words to change the sentence:</p>
       <div class="drill-sentence fs-4">
-        <span>{{ card.before }}</span><span class="drill-slot text-primary fw-bold" data-drill-slot>…</span><span>{{ card.after }}</span>
+        {% for part in card.parts %}{{ part }}{% if not forloop.last %}<span class="drill-slot text-primary fw-bold" data-drill-slot="{{ forloop.counter0 }}">…</span>{% endif %}{% endfor %}
       </div>
       <p class="drill-pinyin text-muted" data-drill-pinyin></p>
-      <div class="drill-chips d-flex flex-wrap gap-2">
-        {% for opt in card.options %}
-        <button type="button" class="btn btn-outline-primary btn-sm drill-chip{% if forloop.first %} active{% endif %}"
-          data-text="{{ opt.text }}" data-full-text="{{ opt.full_text }}"
-          data-full-pinyin="{{ opt.full_pinyin }}" data-audio-url="{{ opt.audio_url }}">{{ opt.text }}</button>
-        {% endfor %}
+      {% for segment in card.segments %}
+      {% if segment.options %}
+      <div class="drill-segment mb-2" data-drill-segment="{{ segment.index }}">
+        {% if card.slot_count > 1 %}<span class="small fw-semibold d-block mb-1">Word {{ forloop.counter }} — tap to replace:</span>{% endif %}
+        <div class="d-flex flex-wrap gap-2">
+          {% for opt in segment.options %}
+          <button type="button" class="btn btn-outline-primary btn-sm drill-chip{% if forloop.first %} active{% endif %}">{{ opt.text }}</button>
+          {% endfor %}
+        </div>
       </div>
+      {% endif %}
+      {% endfor %}
       <button type="button" class="btn btn-secondary btn-sm mt-2" data-drill-listen>▶ Listen</button>
       <audio data-drill-audio class="d-none"></audio>
     </div>
@@ -46,6 +52,7 @@
           <button type="button" class="btn btn-sm btn-outline-secondary py-0"
             onclick="document.getElementById('pattern-example-audio-{{ card.id }}-{{ example.id }}').play();">▶</button>
           {% endif %}
+          <a href="{% url 'sentence_patterns' %}?sentence={{ example.id }}" class="btn btn-sm btn-outline-success py-0 ms-1">✎ Make my own version</a>
         </li>
         {% endfor %}
       </ul>

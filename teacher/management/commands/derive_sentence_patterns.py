@@ -3,8 +3,9 @@
 Usage: python manage.py derive_sentence_patterns [--force]
 
 Seeds are always applied (idempotent). Derivation groups real saved
-sentences that share a frame and is re-run only with --force once
-derived patterns exist.
+sentences that share a frame — including multi-slot frames whose
+sentences differ in two or three words at once — and is re-run only
+with --force once derived patterns exist.
 """
 from django.core.management.base import BaseCommand
 

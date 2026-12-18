@@ -129,14 +129,15 @@ class Sentence(models.Model):
 
 
 class SentencePattern(models.Model):
-    """A sentence frame with one fill-in slot, marked with "…".
+    """A sentence frame with one or more fill-in slots, marked "…".
 
     Students learn by pattern: they see the frame (e.g. "我喜歡…"),
-    practise swapping the slot with substitution options (e.g. the
-    time words 今天/昨天/明天/最近 for "…我很忙"), and finally build
-    their own sentences by filling the slot with vocabulary they have
-    learned. Patterns are seeded, derived from real saved sentences,
-    or created by a teacher in the admin.
+    practise swapping each slot with substitution options (e.g. the
+    time words 今天/昨天/明天/最近 for "…我很忙", or both the time
+    word and the object in "…我喜歡…"), and finally build their own
+    sentences by filling the slots with vocabulary they have learned.
+    Patterns are seeded, derived from real saved sentences, or
+    created by a teacher in the admin.
     """
     SOURCE_CHOICES = [
         ('seed', 'Seed'),
@@ -187,17 +188,32 @@ class SentencePattern(models.Model):
         parts = self.frame.split('…')
         return parts[1] if len(parts) > 1 else ''
 
+    @property
+    def frame_parts(self):
+        """The fixed text pieces around the slots, in order."""
+        return self.frame.split('…')
+
+    @property
+    def slot_count(self):
+        return self.frame.count('…')
+
 
 class PatternOption(models.Model):
-    """One word or phrase that can fill a SentencePattern's slot.
+    """One word or phrase that can fill one of a pattern's slots.
 
     Options power the substitution drill: tapping an option rebuilds
-    the sentence. When the option is the differing part of a real saved
-    sentence, ``source_sentence`` points at it so the drill can reuse
-    that sentence's exact pinyin and recorded audio.
+    the sentence. ``segment`` says which slot (0-based, left to right)
+    the option belongs to, so a frame like "…我喜歡…" can offer time
+    words for its first slot and foods for its second. When the option
+    is the differing part of a real saved sentence, ``source_sentence``
+    points at it so the drill can reuse that sentence's exact pinyin
+    and recorded audio.
     """
     pattern = models.ForeignKey(
         SentencePattern, on_delete=models.CASCADE, related_name='options')
+    segment = models.PositiveIntegerField(
+        default=0,
+        help_text='Which slot of the frame this option fills (0 = first "…").')
     text = models.CharField(max_length=100)
     pinyin = models.CharField(max_length=100, blank=True)
     translation = models.CharField(max_length=255, blank=True)
@@ -208,11 +224,11 @@ class PatternOption(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, blank=True, null=True)
 
     class Meta:
-        ordering = ['order', 'id']
+        ordering = ['segment', 'order', 'id']
         constraints = [
             models.UniqueConstraint(
-                fields=['pattern', 'text'],
-                name='unique_pattern_option_text'),
+                fields=['pattern', 'segment', 'text'],
+                name='unique_pattern_option_segment_text'),
         ]
 
     def __str__(self):
