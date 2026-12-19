@@ -23,7 +23,8 @@ from teacher.sentence_patterns import (
     compose, compose_pinyin, compose_multi, compose_pinyin_multi,
     composer_payload_for_pattern, composer_payload_for_sentence,
     derive_multi_segment_patterns,
-    derive_patterns, ensure_sentence_patterns, pattern_payload,
+    derive_patterns, ensure_sentence_patterns, frame_is_valid,
+    pattern_payload,
 )
 
 
@@ -1136,3 +1137,201 @@ class SentencePatternGatingTests(TestCase):
         self.assertRedirects(
             response, reverse('subscription_plans'), fetch_redirect_response=False)
         self.assertFalse(StudentSentence.objects.exists())
+
+
+def _card_html(response, pattern_id):
+    """The rendered HTML of one pattern card on the patterns page:
+    from the card's opening tag to the next card (or to the My
+    Sentences section that follows the pattern groups)."""
+    content = response.content.decode()
+    marker = f'data-pattern-card="{pattern_id}"'
+    start = content.index(marker)
+    ends = [pos for pos in (
+        content.find('data-pattern-card="', start + len(marker)),
+        content.find('mySentencesAccordion', start),
+    ) if pos != -1]
+    return content[start:min(ends) if ends else len(content)]
+
+
+class PatternListingValidityTests(TestCase):
+    """Cece, Dec 19, 2026: the composer's 'Start from a pattern'
+    dropdown led with '…………' — a frame of nothing but slots —
+    followed by other bare fragments with no meaning or example.
+    A pattern is listed only when its frame anchors on real words
+    AND a real sentence attests it; entries are labelled with a
+    meaning or an example, curated patterns first."""
+
+    def setUp(self):
+        self.user = _user('listing@example.com')
+        self.client.force_login(self.user)
+        self.category = SentenceCategory.objects.create(
+            category_name='Wishes')
+        self.example = _sentence(
+            '祝你今天愉快。', 'Zhù nǐ jīntiān yúkuài.', 'Have a nice day.',
+            self.category)
+
+    def _listed_ids(self, response):
+        return [p['id'] for p in response.context['composer_patterns']]
+
+    def test_degenerate_frame_excluded_from_composer_pattern_list(self):
+        junk = SentencePattern.objects.create(
+            frame='…………', level='level1', source='derived')
+        junk.examples.add(self.example)
+        good = SentencePattern.objects.create(
+            frame='祝你…愉快', level='level1', source='derived',
+            pinyin='Zhù nǐ … yúkuài!')
+        good.examples.add(self.example)
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertEqual(response.status_code, 200)
+        ids = self._listed_ids(response)
+        self.assertIn(good.id, ids)
+        self.assertNotIn(junk.id, ids)
+        # The junk frame appears nowhere on the page — no card
+        # for it either (the row itself is hidden, not deleted).
+        self.assertNotContains(response, '…………')
+        self.assertTrue(SentencePattern.objects.filter(id=junk.id).exists())
+
+    def test_pattern_without_examples_is_not_listed(self):
+        orphan = SentencePattern.objects.create(
+            frame='我想…', level='level1', source='manual',
+            meaning='I want …')
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertNotIn(orphan.id, self._listed_ids(response))
+
+    def test_dropdown_labels_carry_meaning_or_example(self):
+        curated = SentencePattern.objects.create(
+            frame='我喜歡…', level='level1', source='seed',
+            meaning='I like …')
+        curated.examples.add(self.example)
+        derived = SentencePattern.objects.create(
+            frame='祝你…愉快', level='level1', source='derived')
+        derived.examples.add(self.example)
+        response = self.client.get(reverse('sentence_patterns'))
+        labels = {p['id']: p['label']
+                  for p in response.context['composer_patterns']}
+        self.assertEqual(labels[curated.id], '我喜歡… — I like …')
+        self.assertEqual(
+            labels[derived.id], '祝你…愉快 — Have a nice day.')
+        self.assertContains(response, '祝你…愉快 — Have a nice day.')
+
+    def test_curated_patterns_come_first_in_dropdown(self):
+        # 他 (U+4ED6) sorts before 祝 (U+795D), so plain frame
+        # order would put the derived pattern first; the curated
+        # seed still leads the dropdown.
+        derived = SentencePattern.objects.create(
+            frame='他喜歡…', level='level1', source='derived')
+        derived.examples.add(self.example)
+        seed = SentencePattern.objects.create(
+            frame='祝你…愉快', level='level1', source='seed')
+        seed.examples.add(self.example)
+        response = self.client.get(reverse('sentence_patterns'))
+        ids = self._listed_ids(response)
+        self.assertLess(ids.index(seed.id), ids.index(derived.id))
+
+
+class DegenerateDerivationTests(TestCase):
+    """Derivation must not create the junk frames in the first
+    place: a sentence that is only a time word, and sentence
+    alignments that differ in (nearly) every content position."""
+
+    def setUp(self):
+        self.category = SentenceCategory.objects.create(
+            category_name='Daily Conversation')
+
+    def test_time_word_only_sentence_makes_no_pattern(self):
+        _sentence('今天。', 'Jīntiān.', 'Today.', self.category)
+        derive_patterns()
+        self.assertFalse(
+            SentencePattern.objects.filter(frame='…').exists())
+
+    def test_sentences_differing_everywhere_make_no_all_slot_frame(self):
+        def vocab(word, pinyin):
+            return Vocabulary.objects.create(
+                word=word, pinyin=pinyin, english_translation=word,
+                meaning=word, level='level1', visibility='all')
+
+        for word, pinyin in [('我', 'wǒ'), ('他', 'tā'),
+                             ('喜歡', 'xǐhuān'), ('討厭', 'tǎoyàn'),
+                             ('咖啡', 'kāfēi'), ('音樂', 'yīnyuè'),
+                             ('嗎', 'ma')]:
+            vocab(word, pinyin)
+        _sentence('我喜歡咖啡。', 'Wǒ xǐhuān kāfēi.', 'I like coffee.',
+                  self.category)
+        _sentence('他討厭音樂。', 'Tā tǎoyàn yīnyuè.',
+                  'He dislikes music.', self.category)
+        _sentence('我喜歡咖啡嗎。', 'Wǒ xǐhuān kāfēi ma?',
+                  'Do I like coffee?', self.category)
+        _sentence('他討厭音樂嗎。', 'Tā tǎoyàn yīnyuè ma?',
+                  'Does he dislike music?', self.category)
+        derive_multi_segment_patterns()
+        frames = set(
+            SentencePattern.objects.values_list('frame', flat=True))
+        # The all-slot frame and the slots-plus-particle frame the
+        # alignment would otherwise have produced.
+        self.assertNotIn('………', frames)
+        self.assertNotIn('………嗎', frames)
+        for frame in frames:
+            self.assertTrue(frame_is_valid(frame), frame)
+
+
+class SingleOptionSlotTests(TestCase):
+    """Cece, Dec 19, 2026: on the 祝你…愉快 card, attestation left
+    今天 as the time slot's only option, yet the card still
+    presented 今天 as a tappable word with a single 今天 chip
+    under it — 'there is no other words to tap and replace 今天'.
+    A one-option slot is fixed text, in the drill card and in the
+    substitution-table composer alike."""
+
+    def setUp(self):
+        self.user = _user('fixed@example.com')
+        self.client.force_login(self.user)
+        self.category = SentenceCategory.objects.create(
+            category_name='Wishes')
+        self.today = _sentence(
+            '祝你今天愉快。', 'Zhù nǐ jīntiān yúkuài.', 'Have a nice day.',
+            self.category)
+        self.pattern = SentencePattern.objects.create(
+            frame='祝你…愉快', level='level1', source='derived',
+            pinyin='Zhù nǐ … yúkuài!')
+        PatternOption.objects.create(
+            pattern=self.pattern, text='今天', pinyin='jīntiān',
+            source_sentence=self.today)
+        self.pattern.examples.add(self.today)
+
+    def test_drill_payload_marks_single_option_segment_fixed(self):
+        payload = pattern_payload(self.pattern)
+        segment = payload['segments'][0]
+        self.assertTrue(segment['fixed'])
+        self.assertEqual(segment['fixed_text'], '今天')
+        self.assertFalse(payload['has_interactive'])
+
+    def test_card_renders_fixed_word_without_chips_but_keeps_listen(self):
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertEqual(response.status_code, 200)
+        card = _card_html(response, self.pattern.id)
+        # 今天 is ordinary sentence text now — not highlighted,
+        # not tappable, and no single chip beneath it.
+        self.assertIn('<span class="drill-fixed">今天</span>', card)
+        self.assertNotIn('drill-chip', card)
+        self.assertNotIn('data-drill-slot', card)
+        self.assertNotIn('Try it', card)
+        # The card is a static example, but it still speaks.
+        self.assertIn('data-drill-listen', card)
+
+    def test_composer_payload_marks_single_option_segment_fixed(self):
+        payload = composer_payload_for_pattern(self.pattern, [])
+        self.assertTrue(payload['segments'][0]['fixed'])
+
+    def test_multi_option_slot_stays_interactive(self):
+        ensure_sentence_patterns()
+        busy = SentencePattern.objects.get(frame='…我很忙')
+        payload = pattern_payload(busy)
+        self.assertFalse(payload['segments'][0]['fixed'])
+        self.assertTrue(payload['has_interactive'])
+        composer = composer_payload_for_pattern(busy, [])
+        self.assertFalse(composer['segments'][0]['fixed'])
+        response = self.client.get(reverse('sentence_patterns'))
+        card = _card_html(response, busy.id)
+        self.assertIn('drill-chip', card)
+        self.assertIn('data-drill-slot="0"', card)
+        self.assertIn('Try it', card)

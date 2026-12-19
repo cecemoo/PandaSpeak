@@ -90,6 +90,15 @@
         }
         if (index < selections.length) {
           const segmentIndex = index;
+          if (payload.segments[segmentIndex].fixed) {
+            // A segment with a single option has nothing to swap
+            // to: the word is ordinary sentence text, no column.
+            const fixedEl = document.createElement('div');
+            fixedEl.className = 'composer-part';
+            fixedEl.textContent = selections[segmentIndex].text;
+            tableEl.appendChild(fixedEl);
+            return;
+          }
           const col = document.createElement('div');
           col.className = 'composer-col' +
             (segmentIndex === focus ? ' is-focused' : '');
@@ -130,6 +139,9 @@
           if (small.textContent) chip.appendChild(small);
           chip.addEventListener('click', function () {
             if (!selections.length) return;
+            // A fixed segment (single option) is not a tray
+            // target either — its word is part of the sentence.
+            if (payload.segments[focus] && payload.segments[focus].fixed) return;
             selections[focus] = {
               text: word.text,
               pinyin: word.pinyin || '',
@@ -160,7 +172,9 @@
     function loadData(data) {
       if (!data || !data.segments) return;
       payload = data;
-      focus = 0;
+      // The tray writes into the first swappable column, never a
+      // fixed single-option word.
+      focus = Math.max(0, data.segments.findIndex(function (s) { return !s.fixed; }));
       selections = data.segments.map(function (segment) {
         const original = segment.options.find(function (o) { return o.text === segment.original; })
           || segment.options[0]

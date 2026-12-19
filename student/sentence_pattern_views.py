@@ -28,7 +28,7 @@ from teacher.sentence_patterns import (
     EXAMPLE_LEVELS, compose, compose_pinyin, compose_multi,
     compose_pinyin_multi, composer_payload_for_pattern,
     composer_payload_for_sentence, ensure_sentence_patterns,
-    pattern_payload,
+    pattern_dropdown_label, pattern_is_listed, pattern_payload,
 )
 
 from .ai_conversation_views import _student_level
@@ -180,11 +180,23 @@ def sentence_patterns_home(request):
     fallback_level = (
         selected_level if selected_level in ('level1', 'level2', 'level3')
         else request.user.learning_level)
-    pattern_list = list(patterns)
+    # Only patterns a student can make sense of are listed: the
+    # frame must anchor on real words and a real sentence must
+    # attest it (pattern_is_listed). Junk rows derived before that
+    # rule existed — frames of nothing but slots — are hidden
+    # here, not deleted.
+    pattern_list = [p for p in patterns if pattern_is_listed(p)]
+    # Dropdown entries carry a meaning or an example so they read
+    # as sentences, not bare fragments; curated patterns (Cece's
+    # seeds and teacher-made ones) come first, then the derived
+    # ones alphabetically.
     composer_patterns = sorted(
-        ({'id': p.id, 'frame': p.frame, 'slot_count': p.slot_count}
+        ({'id': p.id, 'frame': p.frame,
+          'label': pattern_dropdown_label(p),
+          'slot_count': p.slot_count,
+          'curated': p.source in ('seed', 'manual')}
          for p in pattern_list),
-        key=lambda item: (-item['slot_count'], item['frame']))
+        key=lambda item: (not item['curated'], item['frame']))
     # The pattern cards are organised by situation (category) into
     # collapsible groups, mirroring the Examples sidebar: named
     # categories alphabetically, patterns without a situation last

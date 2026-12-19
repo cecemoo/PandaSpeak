@@ -91,10 +91,17 @@
 
   document.querySelectorAll('[data-pattern-card]').forEach(function (cardEl) {
     const dataEl = cardEl.querySelector('script[type="application/json"]');
-    const slots = cardEl.querySelectorAll('[data-drill-slot]');
-    if (!dataEl || !slots.length) return;
+    if (!dataEl) return;
     let data;
     try { data = JSON.parse(dataEl.textContent); } catch (e) { return; }
+    // Only slots with alternatives render as tappable drill
+    // slots; a single-option slot is plain fixed text in the
+    // sentence and has no element here. Slots are addressed by
+    // segment index, so fixed slots in between shift nothing.
+    const slotByIndex = {};
+    cardEl.querySelectorAll('[data-drill-slot]').forEach(function (slot) {
+      slotByIndex[slot.dataset.drillSlot] = slot;
+    });
     const pinyinEl = cardEl.querySelector('[data-drill-pinyin]');
     const selections = data.segments.map(function (segment) {
       return segment.options.length ? segment.options[0] : null;
@@ -123,8 +130,9 @@
     }
 
     function refresh() {
-      slots.forEach(function (slot, index) {
-        slot.textContent = selections[index] ? selections[index].text : '…';
+      selections.forEach(function (option, index) {
+        const slot = slotByIndex[index];
+        if (slot) slot.textContent = option ? option.text : '…';
       });
       if (pinyinEl) pinyinEl.textContent = composedPinyin();
     }

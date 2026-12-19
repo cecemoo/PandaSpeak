@@ -32,7 +32,7 @@
       <select id="composer-pattern-select" class="form-select">
         <option value="">— Choose a pattern —</option>
         {% for pattern in composer_patterns %}
-        <option value="{{ pattern.id }}">{{ pattern.frame }}</option>
+        <option value="{{ pattern.id }}">{{ pattern.label }}</option>
         {% endfor %}
       </select>
     </div>

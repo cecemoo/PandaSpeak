@@ -39,6 +39,15 @@ the global time-word set — 祝你昨天愉快 is wrong), and a student's
 learned word is fitted into a slot only when it genuinely matches
 the slot's anchor word in vocabulary category AND subcategory
 (the word's role) — otherwise the slot keeps its curated options.
+
+Listing rule (Cece, Dec 19, 2026): a pattern is listed for
+students only when its frame anchors on real words — at least two
+characters of content outside the slots, so a frame of nothing
+but slots ('…………') or slots plus a lone particle is not a
+pattern — AND at least one real sentence attests it as an
+example. And a slot that ends up with exactly one option is
+presented as fixed text, never as a tappable word whose only
+"replacement" is itself.
 """
 from collections import Counter, defaultdict
 
@@ -142,6 +151,61 @@ def _strip_end(text):
     return (text or '').strip().rstrip(_SENTENCE_ENDINGS)
 
 
+# Characters that carry no anchor content in a frame: punctuation,
+# brackets, quotes and the like. What is left of a frame once the
+# slots and these are removed is its anchor text — the real words
+# a student can hold on to.
+_FRAME_FILLER_CHARS = set(
+    '，。！？、；：,.!?;:·—–-「」『』“”‘’（）()《》〈〉【】')
+
+
+def frame_anchor_text(frame):
+    """A frame's anchor text: its fixed words, slots removed."""
+    return ''.join(
+        char for char in (frame or '').replace(SLOT, '')
+        if char not in _FRAME_FILLER_CHARS and not char.isspace())
+
+
+def frame_is_valid(frame):
+    """Whether a frame can anchor a real pattern (Cece, Dec 19, 2026).
+
+    Derivation can align sentences that differ in every content
+    position and produce a frame of nothing but slots ('…………'),
+    or slots plus a lone particle ('………嗎'). Such a frame gives a
+    student nothing to hold on to, so it is not a pattern: a real
+    frame keeps at least two characters of actual words outside
+    its slots.
+    """
+    return len(frame_anchor_text(frame)) >= 2
+
+
+def pattern_is_listed(pattern):
+    """Whether a pattern may be listed for students.
+
+    A listed pattern has a valid frame (frame_is_valid) AND at
+    least one attested example sentence. Enforced at derivation
+    time (junk frames are never created) and defensively at
+    listing time, so rows derived before the rule existed are
+    hidden from students — never deleted.
+    """
+    return frame_is_valid(pattern.frame) and len(pattern.examples.all()) > 0
+
+
+def pattern_dropdown_label(pattern):
+    """A 'Start from a pattern' entry a student can understand:
+    the frame plus its English meaning — or, for derived patterns
+    (which launch without one), an attested example's translation
+    or text. E.g. '祝你…愉快 — Have a nice day!'."""
+    detail = (pattern.meaning or '').strip()
+    if not detail:
+        examples = list(pattern.examples.all())
+        if examples:
+            example = examples[0]
+            detail = (example.translation or '').strip() or _strip_end(
+                example.text)
+    return f'{pattern.frame} — {detail}' if detail else pattern.frame
+
+
 def _mode_level(sentences):
     levels = [s.level for s in sentences if s.level != 'unclassified']
     if not levels:
@@ -230,6 +294,10 @@ def _derive_time_patterns(sentences):
                 break
     created = 0
     for frame, members in groups.items():
+        if not frame_is_valid(frame):
+            # A sentence that is only a time word leaves a frame
+            # of nothing but a slot — not a pattern.
+            continue
         first_sentence, first_word = members[0]
         pattern = _get_or_create_pattern(
             frame, _mode_level([m[0] for m in members]), {
@@ -282,6 +350,8 @@ def _derive_prefix_patterns(sentences):
         for prefix, members in groups.items():
             remainders = {remainder for _s, remainder in members}
             if len(members) < 3 or len(remainders) < 3:
+                continue
+            if not frame_is_valid(prefix + SLOT):
                 continue
             pattern = _get_or_create_pattern(
                 prefix + SLOT, _mode_level([m[0] for m in members]), {
@@ -490,6 +560,11 @@ def _derive_multi_segment_patterns(sentences):
         if any(len(values) < 2 for values in slot_values.values()):
             continue
         frame = ''.join(signature)
+        if not frame_is_valid(frame):
+            # Sentences that differ in (nearly) every position
+            # align into a frame of nothing but slots, or slots
+            # plus a lone particle — no anchor, not a pattern.
+            continue
         first_sentence, first_tokens = members[0]
         frame_pinyin = _frame_pinyin(
             first_sentence.pinyin,
@@ -609,9 +684,33 @@ def pattern_payload(pattern, example_levels=None):
             pattern, list(pattern.options.all())):
         options_by_segment[option.segment].append(
             _option_payload(pattern, option))
-    segments = [
-        {'index': index, 'options': options_by_segment.get(index, [])}
-        for index in range(max(pattern.slot_count, 1))]
+    segments = []
+    for index in range(max(pattern.slot_count, 1)):
+        options = options_by_segment.get(index, [])
+        segments.append({
+            'index': index,
+            'options': options,
+            # A slot with exactly one option has nothing to swap
+            # to: it renders as ordinary fixed text, not as a
+            # tappable word with a single chip under it (Cece,
+            # Dec 19, 2026 — the 祝你…愉快 card showed a tappable
+            # 今天 whose only "replacement" was 今天 itself).
+            'fixed': len(options) == 1,
+            'fixed_text': options[0]['text'] if len(options) == 1 else '',
+        })
+    # The drill sentence as alternating fixed-text / slot pieces,
+    # so the template can render fixed slots as plain text inline.
+    drill_pieces = []
+    for index, part in enumerate(pattern.frame_parts):
+        drill_pieces.append({'kind': 'text', 'text': part})
+        if index < pattern.slot_count:
+            segment = segments[index]
+            drill_pieces.append({
+                'kind': 'slot',
+                'index': index,
+                'fixed': segment['fixed'],
+                'fixed_text': segment['fixed_text'],
+            })
     pinyin_parts = (
         pattern.pinyin.split(SLOT)
         if pattern.pinyin and pattern.pinyin.count(SLOT) == pattern.slot_count
@@ -630,6 +729,9 @@ def pattern_payload(pattern, example_levels=None):
         'id': pattern.id,
         'element_id': f'pattern-data-{pattern.id}',
         'has_options': any(segment['options'] for segment in segments),
+        'has_interactive': any(
+            len(segment['options']) >= 2 for segment in segments),
+        'drill_pieces': drill_pieces,
         'frame': pattern.frame,
         'before': pattern.slot_before,
         'after': pattern.slot_after,
@@ -809,6 +911,9 @@ def composer_payload_for_pattern(pattern, learned_chips=(), level=None):
                 pattern_options[0].pinyin if pattern_options else ''),
             'kind': kind,
             'options': options,
+            # One option = nothing to swap to: the composer renders
+            # the word as fixed sentence text, not as a column.
+            'fixed': len(options) == 1,
         })
     payload = {
         'kind': 'pattern',
@@ -968,6 +1073,7 @@ def composer_payload_for_sentence(sentence, learned_chips=(), level=None):
             'original_pinyin': segment['original_pinyin'],
             'kind': segment['kind'],
             'options': options,
+            'fixed': len(options) == 1,
         })
     pinyin_parts = (
         analysis['frame_pinyin'].split(SLOT)

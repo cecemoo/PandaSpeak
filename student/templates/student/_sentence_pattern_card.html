@@ -16,13 +16,13 @@
 
     {% if card.has_options %}
     <div class="pattern-drill mt-3">
-      <p class="fw-semibold mb-1">Try it — tap words to change the sentence:</p>
+      {% if card.has_interactive %}<p class="fw-semibold mb-1">Try it — tap words to change the sentence:</p>{% endif %}
       <div class="drill-sentence fs-4">
-        {% for part in card.parts %}{{ part }}{% if not forloop.last %}<span class="drill-slot text-primary fw-bold" data-drill-slot="{{ forloop.counter0 }}">…</span>{% endif %}{% endfor %}
+        {% for piece in card.drill_pieces %}{% if piece.kind == 'slot' %}{% if piece.fixed %}<span class="drill-fixed">{{ piece.fixed_text }}</span>{% else %}<span class="drill-slot text-primary fw-bold" data-drill-slot="{{ piece.index }}">…</span>{% endif %}{% else %}{{ piece.text }}{% endif %}{% endfor %}
       </div>
       <p class="drill-pinyin text-muted" data-drill-pinyin></p>
       {% for segment in card.segments %}
-      {% if segment.options %}
+      {% if segment.options|length > 1 %}
       <div class="drill-segment mb-2" data-drill-segment="{{ segment.index }}">
         {% if card.slot_count > 1 %}<span class="small fw-semibold d-block mb-1">Word {{ forloop.counter }} — tap to replace:</span>{% endif %}
         <div class="d-flex flex-wrap gap-2">

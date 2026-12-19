@@ -7,7 +7,7 @@ from subscription.decorators import subscription_required
 from subscription.plan_access import is_plus
 from teacher.models import Vocabulary, Sentence, Pronunciation, Idiom, Tone, VocabularyCategory, SentenceCategory, IdiomCategory, LearningSurvey, SurveyResponse, LearningSubcategory
 from teacher.models import SentencePattern
-from teacher.sentence_patterns import EXAMPLE_LEVELS, ensure_sentence_patterns, pattern_payload
+from teacher.sentence_patterns import EXAMPLE_LEVELS, ensure_sentence_patterns, pattern_is_listed, pattern_payload
 from datetime import date
 from django.http import JsonResponse
 from django.core.mail import EmailMessage
@@ -564,6 +564,7 @@ def sentence_category_page(request, category_id):
     pattern_cards = [
         pattern_payload(pattern, EXAMPLE_LEVELS.get(selected_level))
         for pattern in patterns
+        if pattern_is_listed(pattern)
     ]
     return render(request, 'student/sentence_page.html', {'category': category, 'sentences': sentences, 'selected_level': selected_level, 'favorite_sentence_ids': favorite_sentence_ids, 'learned_sentence_ids': learned_sentence_ids, 'pattern_cards': pattern_cards})
 
