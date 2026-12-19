@@ -1,9 +1,10 @@
 {% if show_identity_setup %}
 <style>
-.identity-setup-card{width:100%;max-width:none;min-width:0;box-sizing:border-box;margin:0 0 28px;background:linear-gradient(145deg,rgba(4,49,78,.92),rgba(3,31,60,.94));border:1px solid rgba(125,190,235,.4);border-radius:18px;padding:24px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.12);text-align:left}
-@media(max-width:768px){.identity-setup-card{padding:19px}}
-.identity-setup-card h4{color:#fff;margin-bottom:8px}
+.identity-setup-card{width:100%;max-width:none;min-width:0;box-sizing:border-box;margin:0 0 28px;background:linear-gradient(145deg,rgba(4,49,78,.92),rgba(3,31,60,.94));border:1px solid rgba(125,190,235,.4);border-radius:18px;padding:20px 24px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.12);text-align:left}
+@media(max-width:768px){.identity-setup-card{padding:16px 19px}}
+.identity-setup-card h4{color:#fff;margin-bottom:6px}
 .identity-setup-card p{color:#d8e3ec}
+.identity-setup-card>p{margin-bottom:12px}
 .identity-setup-card .sb-medallion{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;width:var(--sbsize,40px);height:var(--sbsize,40px);font-size:calc(var(--sbsize,40px)*.58);line-height:1;flex:none;vertical-align:middle}
 .identity-setup-card .sb-avatar-img{width:var(--sbsize,40px);height:var(--sbsize,40px);border-radius:50%;object-fit:cover;flex:none;vertical-align:middle}
 .identity-setup-card .sb-pick-grid{display:flex;flex-wrap:wrap;gap:8px}
@@ -19,8 +20,9 @@
 .identity-setup-grid{display:grid;grid-template-columns:1fr;column-gap:44px}
 .identity-setup-grid>*{min-width:0}
 @media(min-width:992px){.identity-setup-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:991.98px){.identity-setup-grid{display:flex;flex-direction:column}.identity-setup-col{display:contents}.identity-setup-actions{order:99}.identity-setup-card .identity-setup-label{margin-top:10px}}
 .identity-setup-col>.identity-setup-label:first-child{margin-top:0}
-.identity-setup-actions{margin-top:16px}
+.identity-setup-actions{margin-top:14px}
 </style>
 <div class="identity-setup-card">
   {% if identity_set %}
@@ -45,6 +47,9 @@
           <input type="checkbox" name="nickname_only" value="1" class="form-check-input" id="identity-nickname-only" {% if identity_profile.nickname_only %}checked{% endif %}>
           <label class="form-check-label" for="identity-nickname-only">Show only my nickname to other students</label>
         </div>
+        <div class="identity-setup-actions">
+          <button type="submit" class="btn btn-success rounded-pill">{% if identity_set %}Save changes{% else %}Save my identity{% endif %}</button>
+        </div>
       </div>
       <div class="identity-setup-col">
         <p class="identity-setup-label">Upload a picture (JPG or PNG, under 5 MB — it is cropped square)</p>
@@ -66,9 +71,6 @@
           <label class="form-check-label" for="identity-image-default">Use the default panda 🐼 (removes an uploaded picture)</label>
         </div>
       </div>
-    </div>
-    <div class="identity-setup-actions">
-      <button type="submit" class="btn btn-success rounded-pill">{% if identity_set %}Save changes{% else %}Save my identity{% endif %}</button>
     </div>
   </form>
 </div>
