@@ -34,7 +34,6 @@
       {% endif %}
       {% endfor %}
       <button type="button" class="btn btn-secondary btn-sm mt-2" data-drill-listen>▶ Listen</button>
-      <audio data-drill-audio class="d-none"></audio>
     </div>
     {% endif %}
 
@@ -48,9 +47,8 @@
           {% if example.pinyin %}<span class="text-muted">({{ example.pinyin }})</span>{% endif %}
           {% if example.translation %}<span>— {{ example.translation }}</span>{% endif %}
           {% if example.audio_url %}
-          <audio id="pattern-example-audio-{{ card.id }}-{{ example.id }}" src="{{ example.audio_url }}" class="d-none"></audio>
           <button type="button" class="btn btn-sm btn-outline-secondary py-0"
-            onclick="document.getElementById('pattern-example-audio-{{ card.id }}-{{ example.id }}').play();">▶</button>
+            data-example-play data-audio-url="{{ example.audio_url }}">▶</button>
           {% endif %}
           <a href="{% url 'sentence_patterns' %}?sentence={{ example.id }}" class="btn btn-sm btn-outline-success py-0 ms-1">✎ Make my own version</a>
         </li>

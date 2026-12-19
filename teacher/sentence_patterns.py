@@ -31,6 +31,14 @@ This module provides:
   command. Seeds always run (a handful of get_or_create calls);
   derivation runs only until the first derived pattern exists, or
   when ``force=True``.
+
+Attestation principle (Cece, Dec 19, 2026): an option exists only
+where a real, correct sentence supports it. Derived patterns offer
+a time word only when a real sentence in that frame uses it (never
+the global time-word set — 祝你昨天愉快 is wrong), and a student's
+learned word is fitted into a slot only when it genuinely matches
+the slot's anchor word in vocabulary category AND subcategory
+(the word's role) — otherwise the slot keeps its curated options.
 """
 from collections import Counter, defaultdict
 
@@ -235,7 +243,13 @@ def _derive_time_patterns(sentences):
         found = {}
         for member_sentence, word in members:
             found.setdefault(word, member_sentence)
-        ordered = [w for w in TIME_WORDS if w in found or w in CECE_TIME_SET]
+        # Attested words only: a time word is offered for a derived
+        # frame only when a real sentence in that frame uses it.
+        # (The old code added Cece's whole seed set to every derived
+        # frame, which produced nonsense like 祝你昨天愉快 — a wish
+        # cannot point at yesterday. The seeded …我很忙 pattern is
+        # curated and keeps its full set; see seed_sentence_patterns.)
+        ordered = [w for w in TIME_WORDS if w in found]
         for order, word in enumerate(ordered):
             PatternOption.objects.get_or_create(
                 pattern=pattern, text=word,
@@ -542,7 +556,15 @@ def _option_payload(pattern, option):
     audio_url = ''
     if source is not None:
         full_pinyin = source.pinyin
-        if source.audio_file:
+        # The source sentence's recording may be played for this
+        # option ONLY when the composed sentence is exactly that
+        # recorded sentence. The moment the composed sentence
+        # differs, the drill synthesises the current text instead —
+        # playing the original recording after a swap speaks the
+        # wrong sentence (Cece, Dec 19, 2026).
+        if (source.audio_file and pattern.slot_count == 1
+                and _strip_end(source.text)
+                == compose(pattern.frame, option.text)):
             audio_url = source.audio_file.url
     elif option.pinyin and pattern.pinyin and pattern.slot_count == 1:
         full_pinyin = compose_pinyin(pattern.pinyin, option.pinyin)
@@ -557,6 +579,23 @@ def _option_payload(pattern, option):
     }
 
 
+def _attested_pattern_options(pattern, options):
+    """The options of a pattern that may be offered to students.
+
+    Seed and teacher-made (manual) patterns are curated — their
+    options stand as defined. For DERIVED patterns an option is
+    offered only when a real sentence attests it: every derivation
+    path records the attesting sentence on the options it creates
+    from one, so an option without a source sentence was injected
+    from a global set (the old time-word behaviour that produced
+    祝你昨天愉快) and is filtered out here as well as at derivation
+    time, which also cleans up rows created before the fix.
+    """
+    if pattern.source in ('seed', 'manual'):
+        return list(options)
+    return [o for o in options if o.source_sentence_id is not None]
+
+
 def pattern_payload(pattern, example_levels=None):
     """Template/JS-ready data for one pattern's substitution drill.
 
@@ -566,7 +605,8 @@ def pattern_payload(pattern, example_levels=None):
     cumulative rule as the sentence category page).
     """
     options_by_segment = defaultdict(list)
-    for option in pattern.options.all():
+    for option in _attested_pattern_options(
+            pattern, list(pattern.options.all())):
         options_by_segment[option.segment].append(
             _option_payload(pattern, option))
     segments = [
@@ -606,15 +646,46 @@ def pattern_payload(pattern, example_levels=None):
     }
 
 
+def _vocab_role(vocab):
+    """A vocabulary word's role: its category plus its subcategory.
+
+    The subcategory is the word-class grouping on the Vocabulary
+    table (e.g. verbs vs idioms inside one broad category); two
+    words share a role only when both parts match.
+    """
+    return (vocab.category_id, (vocab.subcategory or '').strip())
+
+
+def _chip_fits_roles(chip, roles):
+    """True when a learned-word chip shares a role with an anchor.
+
+    Same vocabulary category, and — when the anchor carries a
+    subcategory — the same subcategory. An anchor without a
+    subcategory matches on category alone (e.g. 咖啡/茶/牛奶 in
+    Food and Dining). This strictness is what keeps a slot like
+    長 (a verb) from being offered idioms like 令人咋舌 that merely
+    share its broad category (Cece, Dec 19, 2026).
+    """
+    for category_id, subcategory in roles:
+        if chip.get('category_id') != category_id:
+            continue
+        if subcategory and (chip.get('subcategory') or '').strip() != subcategory:
+            continue
+        return True
+    return False
+
+
 def fit_learned_words(anchor_texts, kind, learned_chips, exclude_texts=()):
-    """A student's learned words that fit a segment.
+    """A student's learned words that genuinely fit a segment.
 
     Fit signals, best first: a time-word segment takes the student's
-    learned time words; any other segment takes learned words from
-    the same vocabulary category as the words already known to fit
-    (the segment's anchor words). Composition freedom is preserved
-    separately by the composer's "my words" tray, which offers every
-    learned word for every segment.
+    learned time words (callers restrict these further by frame
+    attestation where that applies); any other segment takes learned
+    words that share the anchor words' role — same vocabulary
+    category AND same subcategory (see _chip_fits_roles). A learned
+    word that does not genuinely fit is never offered for a segment;
+    free composition lives in the Level 3 tray and in the free-build
+    card, not in a segment's fitted options.
     """
     if not learned_chips:
         return []
@@ -623,13 +694,14 @@ def fit_learned_words(anchor_texts, kind, learned_chips, exclude_texts=()):
         fitted = [chip for chip in learned_chips if chip['word'] in TIME_WORDS]
     else:
         word_map = _vocab_word_map()
-        categories = {
-            word_map[text].category_id
+        roles = {
+            _vocab_role(word_map[text])
             for text in anchors
-            if text in word_map and word_map[text].category_id is not None}
+            if text in word_map
+            and word_map[text].category_id is not None}
         fitted = [
             chip for chip in learned_chips
-            if chip.get('category_id') in categories]
+            if _chip_fits_roles(chip, roles)]
     excluded = set(exclude_texts)
     return [chip for chip in fitted if chip['word'] not in excluded]
 
@@ -654,19 +726,59 @@ def _plain_option(text, pinyin='', translation='', vocab_id=None):
     }
 
 
-def composer_payload_for_pattern(pattern, learned_chips=()):
+COMPOSER_LEVELS = ('level1', 'level2', 'level3')
+
+
+def _effective_level(level, fallback=None):
+    """The level a composer payload is differentiated by.
+
+    The pattern's (or sentence's) own level wins; an unclassified
+    source falls back to the caller's context (the student's level),
+    then to Level 2.
+    """
+    if level in COMPOSER_LEVELS:
+        return level
+    if fallback in COMPOSER_LEVELS:
+        return fallback
+    return 'level2'
+
+
+def _tray_words(learned_chips):
+    """Every learned word, for the Level 3 composer's tray.
+
+    The tray is the student's deliberate free choice, kept separate
+    from the fitted per-segment options: at Level 3 any learned word
+    may be placed into the column the student has selected.
+    """
+    return [{
+        'text': chip['word'],
+        'pinyin': chip['pinyin'],
+        'zhuyin': chip.get('zhuyin', ''),
+        'translation': chip['translation'],
+        'vocab_id': chip['id'],
+        'learned': True,
+    } for chip in learned_chips]
+
+
+def composer_payload_for_pattern(pattern, learned_chips=(), level=None):
     """Composer data for a pattern: one segment per slot.
 
-    Each segment's options are the pattern's curated options plus the
-    student's own learned words that fit the slot.
+    Each segment's options are the pattern's own options — for a
+    derived pattern, only the ones a real sentence attests — plus,
+    from Level 2 up, the student's learned words that genuinely fit
+    the slot (see fit_learned_words). Level 1 shows the pattern's
+    options only; Level 3 additionally carries the full learned-word
+    tray for free composition.
     """
+    effective_level = _effective_level(pattern.level, level)
     parts = pattern.frame_parts
     pinyin_parts = (
         pattern.pinyin.split(SLOT)
         if pattern.pinyin and pattern.pinyin.count(SLOT) == pattern.slot_count
         else [''] * (len(parts)))
     options_by_segment = defaultdict(list)
-    for option in pattern.options.all():
+    for option in _attested_pattern_options(
+            pattern, list(pattern.options.all())):
         options_by_segment[option.segment].append(option)
     segments = []
     for index in range(pattern.slot_count):
@@ -678,10 +790,18 @@ def composer_payload_for_pattern(pattern, learned_chips=()):
         kind = (
             'time' if anchors and all(t in TIME_WORDS for t in anchors)
             else 'vocab')
-        for chip in fit_learned_words(
+        if effective_level in ('level2', 'level3'):
+            fitted = fit_learned_words(
                 anchors, kind, learned_chips,
-                exclude_texts={o.text for o in pattern_options}):
-            options.append(_learned_option(chip))
+                exclude_texts={o.text for o in pattern_options})
+            if kind == 'time' and pattern.source == 'derived':
+                # Fitted learned time words follow the same
+                # attestation rule as the pattern's own options.
+                attested = {o.text for o in pattern_options}
+                fitted = [
+                    chip for chip in fitted if chip['word'] in attested]
+            for chip in fitted:
+                options.append(_learned_option(chip))
         segments.append({
             'index': index,
             'original': pattern_options[0].text if pattern_options else '',
@@ -690,7 +810,7 @@ def composer_payload_for_pattern(pattern, learned_chips=()):
             'kind': kind,
             'options': options,
         })
-    return {
+    payload = {
         'kind': 'pattern',
         'pattern_id': pattern.id,
         'source_sentence_id': None,
@@ -698,21 +818,51 @@ def composer_payload_for_pattern(pattern, learned_chips=()):
         'parts': parts,
         'pinyin_parts': pinyin_parts,
         'segments': segments,
+        'level': effective_level,
     }
+    if effective_level == 'level3':
+        payload['tray_words'] = _tray_words(learned_chips)
+    return payload
 
 
-def composer_payload_for_sentence(sentence, learned_chips=()):
+def _attested_time_words_by_frame(word_map, category_sizes):
+    """Time words attested per frame slot by real saved sentences.
+
+    Returns ``{frame: {segment_index: {time word, ...}}}``: a time
+    word is attested for a frame's slot when a real sentence analyses
+    to that frame with that word in that slot. This replaces the old
+    global fallback that offered the whole time-word family for
+    every time slot — 祝你…愉快 attests 今天 (and 明天, if such a
+    sentence exists), never 昨天 or 最近.
+    """
+    attested = defaultdict(lambda: defaultdict(set))
+    for other in Sentence.objects.filter(visibility='all'):
+        analysis = sentence_segments(other, word_map, category_sizes)
+        for index, segment in enumerate(analysis['segments']):
+            if segment['kind'] == 'time':
+                attested[analysis['frame']][index].add(
+                    segment['original'])
+    return attested
+
+
+def composer_payload_for_sentence(sentence, learned_chips=(), level=None):
     """Composer data for one saved example sentence.
 
     The sentence's time words and categorised vocabulary words become
-    swappable segments. Options come from the same vocabulary
-    category, from patterns built on this sentence, from the
-    canonical time-word set — and always include the student's own
-    learned words that fit.
+    swappable segments. Options come from patterns built on this
+    sentence, from vocabulary that genuinely shares the slot's role
+    (same category and subcategory), from the time words attested
+    for this frame — and, from Level 2 up, the student's own learned
+    words that fit. Level 1 shows the system's options only; Level 3
+    additionally carries the full learned-word tray.
     """
     from .models import Vocabulary
     word_map = _vocab_word_map()
-    analysis = sentence_segments(sentence, word_map)
+    category_sizes = _category_sizes()
+    analysis = sentence_segments(sentence, word_map, category_sizes)
+    effective_level = _effective_level(sentence.level, level)
+    attested_by_frame = _attested_time_words_by_frame(
+        word_map, category_sizes)
     learned_words = {chip['word'] for chip in learned_chips}
 
     # Options contributed by single-slot patterns built on this
@@ -747,26 +897,68 @@ def composer_payload_for_sentence(sentence, learned_chips=()):
             vocab_id=segment['vocab_id']))
         options[0]['original'] = True
         if segment['kind'] == 'time':
+            # Attested time words only — never the global set.
+            attested = set(attested_by_frame.get(
+                analysis['frame'], {}).get(len(segments), set()))
+            attested.add(segment['original'])
             for word in TIME_WORDS:
+                if word not in attested:
+                    continue
                 vocab = word_map.get(word)
                 add(_plain_option(
                     word, TIME_PINYIN[word],
                     vocab_id=vocab.id if vocab else None))
+            for option in pattern_options.get(id(segment), []):
+                if option.text in attested:
+                    add(_plain_option(
+                        option.text, option.pinyin, option.translation))
+            if effective_level in ('level2', 'level3'):
+                for chip in fit_learned_words(
+                        [segment['original']], 'time', learned_chips,
+                        exclude_texts=seen):
+                    if chip['word'] in attested:
+                        add(_learned_option(chip))
         elif segment['category_id'] is not None:
+            anchor = word_map.get(segment['original'])
+            anchor_role = _vocab_role(anchor) if anchor is not None else None
             siblings = (Vocabulary.objects
                         .filter(category_id=segment['category_id'])
                         .exclude(word=segment['original'])
-                        .order_by('word')[:12])
+                        .order_by('word'))
+            kept = 0
             for vocab in siblings:
+                # Only words that genuinely share the slot's role:
+                # same category AND (where the anchor has one) the
+                # same subcategory. A broad category alone dumped
+                # unrelated words into slots (長 was offered idioms).
+                if anchor_role is not None and not _chip_fits_roles(
+                        {'category_id': vocab.category_id,
+                         'subcategory': vocab.subcategory},
+                        {anchor_role}):
+                    continue
                 add(_plain_option(
                     vocab.word, vocab.pinyin, vocab.english_translation,
                     vocab_id=vocab.id))
-        for option in pattern_options.get(id(segment), []):
-            add(_plain_option(option.text, option.pinyin, option.translation))
-        for chip in fit_learned_words(
-                [segment['original']], segment['kind'], learned_chips,
-                exclude_texts=seen):
-            add(_learned_option(chip))
+                kept += 1
+                if kept >= 12:
+                    break
+            for option in pattern_options.get(id(segment), []):
+                add(_plain_option(
+                    option.text, option.pinyin, option.translation))
+            if effective_level in ('level2', 'level3'):
+                for chip in fit_learned_words(
+                        [segment['original']], segment['kind'],
+                        learned_chips, exclude_texts=seen):
+                    add(_learned_option(chip))
+        else:
+            for option in pattern_options.get(id(segment), []):
+                add(_plain_option(
+                    option.text, option.pinyin, option.translation))
+            if effective_level in ('level2', 'level3'):
+                for chip in fit_learned_words(
+                        [segment['original']], segment['kind'],
+                        learned_chips, exclude_texts=seen):
+                    add(_learned_option(chip))
         for option in options:
             option['learned'] = option['learned'] or (
                 option['text'] in learned_words)
@@ -781,7 +973,7 @@ def composer_payload_for_sentence(sentence, learned_chips=()):
         analysis['frame_pinyin'].split(SLOT)
         if analysis['frame_pinyin']
         else [''] * (len(analysis['parts'])))
-    return {
+    payload = {
         'kind': 'sentence',
         'pattern_id': None,
         'source_sentence_id': sentence.id,
@@ -789,4 +981,8 @@ def composer_payload_for_sentence(sentence, learned_chips=()):
         'parts': analysis['parts'],
         'pinyin_parts': pinyin_parts,
         'segments': segments,
+        'level': effective_level,
     }
+    if effective_level == 'level3':
+        payload['tray_words'] = _tray_words(learned_chips)
+    return payload

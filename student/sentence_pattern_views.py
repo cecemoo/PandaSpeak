@@ -72,6 +72,7 @@ def learned_vocabulary(request):
             'zhuyin': pinyin_to_zhuyin(vocab.pinyin),
             'translation': vocab.english_translation,
             'category_id': vocab.category_id,
+            'subcategory': vocab.subcategory or '',
         })
     return chips
 
@@ -173,6 +174,12 @@ def sentence_patterns_home(request):
         'url': reverse('sentence_patterns'),
     }
     learned = learned_vocabulary(request)
+    # Fallback level for composer payloads whose source (pattern or
+    # sentence) is unclassified: the page's level context, else the
+    # student's own level.
+    fallback_level = (
+        selected_level if selected_level in ('level1', 'level2', 'level3')
+        else request.user.learning_level)
     pattern_list = list(patterns)
     composer_patterns = sorted(
         ({'id': p.id, 'frame': p.frame, 'slot_count': p.slot_count}
@@ -207,12 +214,14 @@ def sentence_patterns_home(request):
         sentence = visible_sentence(request, sentence_id)
         if sentence is not None:
             initial_composer = _add_zhuyin(
-                composer_payload_for_sentence(sentence, learned))
+                composer_payload_for_sentence(
+                    sentence, learned, level=fallback_level))
     elif pattern_id:
         pattern = patterns.filter(id=pattern_id).first()
         if pattern is not None:
             initial_composer = _add_zhuyin(
-                composer_payload_for_pattern(pattern, learned))
+                composer_payload_for_pattern(
+                    pattern, learned, level=fallback_level))
     context = {
         'pattern_cards': [
             card for group in pattern_groups for card in group['cards']],
@@ -239,19 +248,22 @@ def composer_data(request):
     learned = learned_vocabulary(request)
     pattern_id = request.GET.get('pattern_id')
     sentence_id = request.GET.get('sentence_id')
+    fallback_level = request.user.learning_level
     if pattern_id:
         pattern = get_object_or_404(
             SentencePattern.objects.prefetch_related('options'),
             id=pattern_id)
         return JsonResponse(_add_zhuyin(
-            composer_payload_for_pattern(pattern, learned)))
+            composer_payload_for_pattern(
+                pattern, learned, level=fallback_level)))
     if sentence_id:
         sentence = visible_sentence(request, sentence_id)
         if sentence is None:
             return JsonResponse({'error': 'Sentence not available.'},
                                 status=404)
         return JsonResponse(_add_zhuyin(
-            composer_payload_for_sentence(sentence, learned)))
+            composer_payload_for_sentence(
+                sentence, learned, level=fallback_level)))
     return JsonResponse({'error': 'Nothing to load.'}, status=400)
 
 

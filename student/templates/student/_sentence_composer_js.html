@@ -5,11 +5,12 @@
     const select = document.getElementById('composer-pattern-select');
     const workspace = document.getElementById('composer-workspace');
     const emptyNote = document.getElementById('composer-empty');
-    const sentenceEl = document.getElementById('composer-sentence');
+    const tableEl = document.getElementById('composer-table');
     const pinyinEl = document.getElementById('composer-pinyin');
     const zhuyinEl = document.getElementById('composer-zhuyin');
-    const chipsEl = document.getElementById('composer-chips');
     const listenBtn = document.getElementById('composer-listen');
+    const trayWrap = document.getElementById('composer-tray-wrap');
+    const trayEl = document.getElementById('composer-tray');
     const patternInput = document.getElementById('composer-pattern-id');
     const sourceInput = document.getElementById('composer-source-sentence-id');
     const selectionsInput = document.getElementById('composer-selections');
@@ -17,7 +18,9 @@
     const dataUrl = '{% url "sentence_composer_data" %}';
     let payload = null;
     let selections = [];
-    let active = 0;
+    // The column the Level III tray writes into: the last column
+    // whose head the student tapped (the first column by default).
+    let focus = 0;
 
     function tidy(text) {
       return text.replace(/ ([.?!。，、])/g, '$1');
@@ -43,55 +46,103 @@
       return out;
     }
 
+    function optionButton(option, segmentIndex) {
+      const chosen = selections[segmentIndex].text === option.text;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm composer-option ' +
+        (chosen ? 'btn-primary' : 'btn-outline-primary');
+      btn.setAttribute('aria-pressed', chosen ? 'true' : 'false');
+      btn.textContent = option.text;
+      if (option.learned) btn.textContent += ' ★';
+      const small = document.createElement('small');
+      small.textContent = ((option.zhuyin || '') + ' ' + (option.pinyin || '') +
+        (option.translation ? ' · ' + option.translation : '')).trim();
+      if (small.textContent) btn.appendChild(small);
+      btn.addEventListener('click', function () {
+        selections[segmentIndex] = {
+          text: option.text,
+          pinyin: option.pinyin || '',
+          zhuyin: option.zhuyin || '',
+          vocab_id: option.vocab_id || null
+        };
+        focus = segmentIndex;
+        render();
+      });
+      return btn;
+    }
+
     function render() {
       if (!payload) return;
       workspace.classList.remove('d-none');
       if (emptyNote) emptyNote.classList.add('d-none');
-      sentenceEl.innerHTML = '';
+
+      // Substitution table: one column per replaceable segment,
+      // its options listed directly underneath the word they
+      // replace — always visible, no tap-the-word-first step.
+      tableEl.innerHTML = '';
       payload.parts.forEach(function (part, index) {
-        if (part) sentenceEl.appendChild(document.createTextNode(part));
+        if (part) {
+          const partEl = document.createElement('div');
+          partEl.className = 'composer-part';
+          partEl.textContent = part;
+          tableEl.appendChild(partEl);
+        }
         if (index < selections.length) {
-          const slot = document.createElement('button');
-          slot.type = 'button';
-          slot.className = 'btn btn-sm mx-1 composer-slot ' +
-            (index === active ? 'btn-primary' : 'btn-outline-primary');
-          slot.textContent = selections[index].text;
-          slot.addEventListener('click', function () {
-            active = index;
+          const segmentIndex = index;
+          const col = document.createElement('div');
+          col.className = 'composer-col' +
+            (segmentIndex === focus ? ' is-focused' : '');
+          col.dataset.segment = segmentIndex;
+          const head = document.createElement('div');
+          head.className = 'composer-col-head';
+          head.textContent = selections[segmentIndex].text;
+          head.title = 'Word ' + (segmentIndex + 1) + ' — pick a replacement below';
+          head.addEventListener('click', function () {
+            focus = segmentIndex;
             render();
           });
-          sentenceEl.appendChild(slot);
+          col.appendChild(head);
+          payload.segments[segmentIndex].options.forEach(function (option) {
+            col.appendChild(optionButton(option, segmentIndex));
+          });
+          tableEl.appendChild(col);
         }
       });
       pinyinEl.textContent = joinPron(payload.pinyin_parts, 'pinyin');
       zhuyinEl.textContent = joinPron(payload.zhuyin_parts, 'zhuyin');
 
-      chipsEl.innerHTML = '';
-      const segment = payload.segments[active];
-      if (segment) {
-        segment.options.forEach(function (option) {
+      // The full learned-word tray is a Level III feature and a
+      // deliberate free choice, kept separate from the columns.
+      const trayWords = payload.tray_words || [];
+      if (payload.level === 'level3' && trayWords.length) {
+        trayWrap.classList.remove('d-none');
+        trayEl.innerHTML = '';
+        trayWords.forEach(function (word) {
           const chip = document.createElement('button');
           chip.type = 'button';
-          chip.className = 'btn btn-sm ' +
-            (selections[active].text === option.text ? 'btn-primary' : 'btn-outline-primary');
-          chip.textContent = option.text;
-          if (option.learned) chip.textContent += ' ★';
+          chip.className = 'btn btn-outline-primary btn-sm';
+          chip.textContent = word.text;
           const small = document.createElement('small');
           small.className = 'd-block';
-          small.textContent = ((option.zhuyin || '') + ' ' + (option.pinyin || '') +
-            (option.translation ? ' · ' + option.translation : '')).trim();
+          small.textContent = ((word.zhuyin || '') + ' ' + (word.pinyin || '') +
+            (word.translation ? ' · ' + word.translation : '')).trim();
           if (small.textContent) chip.appendChild(small);
           chip.addEventListener('click', function () {
-            selections[active] = {
-              text: option.text,
-              pinyin: option.pinyin || '',
-              zhuyin: option.zhuyin || '',
-              vocab_id: option.vocab_id || null
+            if (!selections.length) return;
+            selections[focus] = {
+              text: word.text,
+              pinyin: word.pinyin || '',
+              zhuyin: word.zhuyin || '',
+              vocab_id: word.vocab_id || null
             };
             render();
           });
-          chipsEl.appendChild(chip);
+          trayEl.appendChild(chip);
         });
+      } else {
+        trayWrap.classList.add('d-none');
+        trayEl.innerHTML = '';
       }
 
       patternInput.value = payload.pattern_id || '';
@@ -109,7 +160,7 @@
     function loadData(data) {
       if (!data || !data.segments) return;
       payload = data;
-      active = 0;
+      focus = 0;
       selections = data.segments.map(function (segment) {
         const original = segment.options.find(function (o) { return o.text === segment.original; })
           || segment.options[0]
@@ -145,22 +196,11 @@
       });
     });
 
-    root.querySelectorAll('.tray-chip').forEach(function (chip) {
-      chip.addEventListener('click', function () {
-        if (!payload || !selections.length) return;
-        selections[active] = {
-          text: chip.dataset.word,
-          pinyin: chip.dataset.pinyin || '',
-          zhuyin: chip.dataset.zhuyin || '',
-          vocab_id: chip.dataset.id || null
-        };
-        render();
-      });
-    });
-
     if (listenBtn) {
       listenBtn.addEventListener('click', function () {
-        if (payload) pandaSpeakText(composedText());
+        // Always the CURRENT composed text, synthesised — the
+        // composer never plays a source sentence's recording.
+        if (payload) PandaSpeech.speakText(composedText(), listenBtn);
       });
     }
 

@@ -16,12 +16,13 @@ from student.sentence_correction import (
 )
 from subscription.models import Subscription
 from teacher.models import (
-    Sentence, SentenceCategory, SentencePattern, Vocabulary,
-    VocabularyCategory,
+    PatternOption, Sentence, SentenceCategory, SentencePattern,
+    Vocabulary, VocabularyCategory,
 )
 from teacher.sentence_patterns import (
     compose, compose_pinyin, compose_multi, compose_pinyin_multi,
-    composer_payload_for_sentence, derive_multi_segment_patterns,
+    composer_payload_for_pattern, composer_payload_for_sentence,
+    derive_multi_segment_patterns,
     derive_patterns, ensure_sentence_patterns, pattern_payload,
 )
 
@@ -172,10 +173,17 @@ class SentenceBuilderTests(SentencePatternSetup):
         self.assertContains(response, 'My Sentences')
 
     def test_learned_vocabulary_chips_show_bopomofo_and_pinyin(self):
+        # Word chips render client-side from JSON payloads; the
+        # learned-vocabulary chips served for them must carry each
+        # word's BoPoMoFo and Pinyin.
         LearnedItem.objects.create(student=self.user, vocabulary=self.coffee)
-        response = self.client.get(reverse('sentence_patterns'))
-        self.assertContains(response, 'ㄎㄚ ㄈㄟ')
-        self.assertContains(response, 'kāfēi')
+        response = self.client.get(
+            reverse('sentence_free_build_words'),
+            {'category_id': self.category.id})
+        chip = response.json()['learned'][0]
+        self.assertEqual(chip['word'], '咖啡')
+        self.assertEqual(chip['zhuyin'], 'ㄎㄚ ㄈㄟ')
+        self.assertEqual(chip['pinyin'], 'kāfēi')
 
     def test_delete_own_sentence(self):
         saved = StudentSentence.objects.create(
@@ -250,12 +258,17 @@ class MultiSegmentDerivationTests(MultiSegmentComposerSetup):
 
 
 class ComposerDataTests(MultiSegmentComposerSetup):
-    def test_sentence_payload_offers_time_set_and_category_words(self):
+    def test_sentence_payload_offers_attested_time_words_and_category_words(self):
         payload = composer_payload_for_sentence(self.s1, [])
         by_original = {s['original']: s for s in payload['segments']}
         self.assertEqual(payload['frame'], '…我喜歡…')
         time_options = {o['text'] for o in by_original['今天']['options']}
-        self.assertTrue({'今天', '昨天', '明天', '最近'} <= time_options)
+        # Only time words attested for this frame by a real
+        # sentence: 今天 (this sentence) and 明天 (明天我喜歡茶
+        # analyses to the same frame …我喜歡…). The old global
+        # fallback also offered 昨天/最近, which no sentence in
+        # this frame uses — they are gone.
+        self.assertEqual(time_options, {'今天', '明天'})
         food_options = {o['text'] for o in by_original['咖啡']['options']}
         self.assertTrue({'咖啡', '茶', '牛奶'} <= food_options)
 
@@ -274,10 +287,16 @@ class ComposerDataTests(MultiSegmentComposerSetup):
     def test_pattern_payload_fits_learned_words_into_segments(self):
         derive_multi_segment_patterns()
         pattern = SentencePattern.objects.get(frame='…我喜歡…')
+        # Fitted learned words join a pattern's options from Level 2
+        # up; the derived fixture pattern is Level 1 (its sentences
+        # are), so promote it to exercise the Level 2 set.
+        pattern.level = 'level2'
+        pattern.save()
         LearnedItem.objects.create(student=self.user, vocabulary=self.milk)
         response = self.client.get(
             reverse('sentence_composer_data'), {'pattern_id': pattern.id})
         payload = response.json()
+        self.assertEqual(payload['level'], 'level2')
         second = payload['segments'][1]
         milk = next(o for o in second['options'] if o['text'] == '牛奶')
         self.assertTrue(milk['learned'])
@@ -372,15 +391,17 @@ class ComposerSaveTests(MultiSegmentComposerSetup):
         self.assertFalse(StudentSentence.objects.exists())
 
     def test_save_from_example_sentence_records_source(self):
+        # 明天 is attested for this frame (明天我喜歡茶); 昨天 is not
+        # offered for it any more, so the attested swap is used here.
         self._save(
             source_sentence_id=self.s1.id,
             selections=json.dumps([
-                {'segment': 0, 'text': '昨天'},
+                {'segment': 0, 'text': '明天'},
                 {'segment': 1, 'text': '牛奶'},
             ]))
         saved = StudentSentence.objects.get(student=self.user)
-        self.assertEqual(saved.composed_text, '昨天我喜歡牛奶')
-        self.assertEqual(saved.fillers, ['昨天', '牛奶'])
+        self.assertEqual(saved.composed_text, '明天我喜歡牛奶')
+        self.assertEqual(saved.fillers, ['明天', '牛奶'])
         self.assertEqual(saved.source_sentence, self.s1)
         self.assertIn('niúnǎi', saved.composed_pinyin)
 
@@ -396,6 +417,245 @@ class ComposerSaveTests(MultiSegmentComposerSetup):
         saved = StudentSentence.objects.get(student=self.user)
         self.client.post(reverse('delete_student_sentence', args=[saved.id]))
         self.assertFalse(StudentSentence.objects.exists())
+
+
+class StrictFitComposerTests(TestCase):
+    """Cece's case (Dec 19, 2026): loaded from 他長得很高, the 長
+    slot was offered random learned words （令人咋舌, 一地雞毛, …)
+    and produced 他令人咋舌得很高. A word may be offered for a slot
+    only when it shares the anchor word's role — same vocabulary
+    category AND same subcategory (the word class)."""
+
+    def setUp(self):
+        self.user = _user('strict@example.com', level='level2')
+        self.client.force_login(self.user)
+        self.category = SentenceCategory.objects.create(
+            category_name='Daily Life')
+        self.desc = VocabularyCategory.objects.create(
+            category_name='Descriptions')
+
+        def vocab(word, pinyin, subcategory=None, category=None,
+                  translation=''):
+            return Vocabulary.objects.create(
+                word=word, pinyin=pinyin,
+                english_translation=translation,
+                meaning=translation or word, level='level2',
+                visibility='all', category=category,
+                subcategory=subcategory or '')
+
+        vocab('他', 'tā', translation='he')
+        self.grow = vocab('長', 'zhǎng', 'Verbs', self.desc, 'to grow')
+        self.tall = vocab('高', 'gāo', 'Adjectives', self.desc, 'tall')
+        self.laugh = vocab('笑', 'xiào', 'Verbs', self.desc, 'to laugh')
+        self.mess = vocab('一地雞毛', 'yí dì jī máo', 'Idioms', self.desc,
+                          'a complete mess')
+        self.speechless = vocab(
+            '令人咋舌', 'lìng rén zé shé', 'Idioms', self.desc,
+            'tongue-tying')
+        self.cheap = vocab('便宜', 'piányi', 'Adjectives', self.desc,
+                           'cheap')
+        # The student has learned the fitting verb AND the junk.
+        for word in (self.laugh, self.mess, self.speechless):
+            LearnedItem.objects.create(student=self.user, vocabulary=word)
+        self.sentence = _sentence(
+            '他長得很高。', 'Tā zhǎng de hěn gāo.', 'He is very tall.',
+            self.category, level='level2')
+
+    def test_long_slot_offers_only_verb_role_words(self):
+        payload = composer_payload_for_sentence(self.sentence, [])
+        by_original = {s['original']: s for s in payload['segments']}
+        long_options = {o['text'] for o in by_original['長']['options']}
+        # 笑 shares 長's role (Descriptions + Verbs); the idioms and
+        # the adjective do not, learned or not.
+        self.assertEqual(long_options, {'長', '笑'})
+
+    def test_adjective_slot_offers_adjective_role_words(self):
+        response = self.client.get(
+            reverse('sentence_composer_data'),
+            {'sentence_id': self.sentence.id})
+        payload = response.json()
+        by_original = {s['original']: s for s in payload['segments']}
+        tall_options = {o['text'] for o in by_original['高']['options']}
+        self.assertEqual(tall_options, {'高', '便宜'})
+
+
+class TimeAttestationTests(TestCase):
+    """Cece's case (Dec 19, 2026): the 祝你…愉快 pattern card
+    offered 今天/昨天/明天/最近 for its time slot, but a wish cannot
+    point at yesterday. A derived frame offers a time word only
+    when a real sentence in that frame attests it."""
+
+    def setUp(self):
+        self.user = _user('wish@example.com')
+        self.client.force_login(self.user)
+        self.category = SentenceCategory.objects.create(
+            category_name='Wishes')
+        self.today = _sentence(
+            '祝你今天愉快。', 'Zhù nǐ jīntiān yúkuài.', 'Have a nice day.',
+            self.category)
+        self.tomorrow = _sentence(
+            '祝你明天愉快。', 'Zhù nǐ míngtiān yúkuài.',
+            'Have a nice day tomorrow.', self.category)
+        _sentence(
+            '昨天我們去公園。', 'Zuótiān wǒmen qù gōngyuán.',
+            'We went to the park yesterday.', self.category)
+
+    def test_derived_wish_frame_offers_only_attested_time_words(self):
+        derive_patterns()
+        pattern = SentencePattern.objects.get(frame='祝你…愉快')
+        option_texts = set(pattern.options.values_list('text', flat=True))
+        self.assertEqual(option_texts, {'今天', '明天'})
+
+    def test_past_frame_gains_no_unattested_time_words(self):
+        derive_patterns()
+        pattern = SentencePattern.objects.get(frame='…我們去公園')
+        option_texts = set(pattern.options.values_list('text', flat=True))
+        self.assertEqual(option_texts, {'昨天'})
+
+    def test_drill_payload_filters_unattested_derived_options(self):
+        # Rows created by the old global-set derivation (an option
+        # with no attesting sentence) are not offered either.
+        pattern = SentencePattern.objects.create(
+            frame='祝你…愉快', level='level1', source='derived',
+            pinyin='Zhù nǐ … yúkuài.')
+        PatternOption.objects.create(
+            pattern=pattern, text='今天', pinyin='jīntiān',
+            source_sentence=self.today)
+        PatternOption.objects.create(
+            pattern=pattern, text='昨天', pinyin='zuótiān',
+            source_sentence=None)
+        payload = pattern_payload(pattern)
+        self.assertEqual(
+            {o['text'] for o in payload['options']}, {'今天'})
+        composer = composer_payload_for_pattern(pattern, [])
+        self.assertEqual(
+            {o['text'] for o in composer['segments'][0]['options']},
+            {'今天'})
+
+    def test_seed_pattern_keeps_its_curated_time_set(self):
+        pattern = SentencePattern.objects.create(
+            frame='祝你…愉快', level='level1', source='seed',
+            pinyin='Zhù nǐ … yúkuài.')
+        PatternOption.objects.create(
+            pattern=pattern, text='今天', pinyin='jīntiān',
+            source_sentence=self.today)
+        PatternOption.objects.create(
+            pattern=pattern, text='昨天', pinyin='zuótiān',
+            source_sentence=None)
+        payload = pattern_payload(pattern)
+        self.assertEqual(
+            {o['text'] for o in payload['options']}, {'今天', '昨天'})
+
+    def test_composer_sentence_payload_time_options_are_attested(self):
+        payload = composer_payload_for_sentence(self.today, [])
+        self.assertEqual(len(payload['segments']), 1)
+        option_texts = {o['text'] for o in payload['segments'][0]['options']}
+        self.assertEqual(option_texts, {'今天', '明天'})
+
+
+class ComposerLevelTests(MultiSegmentComposerSetup):
+    """The composer's option sets are differentiated by level:
+    Level 1 the pattern's options only, Level 2 plus fitted learned
+    words, Level 3 plus the full learned-word tray (kept separate
+    from the fitted columns)."""
+
+    def setUp(self):
+        super().setUp()
+        derive_multi_segment_patterns()
+        self.pattern = SentencePattern.objects.get(frame='…我喜歡…')
+        LearnedItem.objects.create(student=self.user, vocabulary=self.milk)
+        LearnedItem.objects.create(student=self.user, vocabulary=self.rocket)
+
+    def _payload(self):
+        response = self.client.get(
+            reverse('sentence_composer_data'),
+            {'pattern_id': self.pattern.id})
+        return response.json()
+
+    def test_level1_shows_pattern_options_only(self):
+        payload = self._payload()
+        self.assertEqual(payload['level'], 'level1')
+        texts = {o['text'] for o in payload['segments'][1]['options']}
+        self.assertTrue({'咖啡', '茶'} <= texts)
+        self.assertNotIn('牛奶', texts)
+        self.assertNotIn('tray_words', payload)
+
+    def test_level2_adds_fitted_learned_words(self):
+        self.pattern.level = 'level2'
+        self.pattern.save()
+        payload = self._payload()
+        self.assertEqual(payload['level'], 'level2')
+        texts = {o['text'] for o in payload['segments'][1]['options']}
+        self.assertIn('牛奶', texts)
+        self.assertNotIn('tray_words', payload)
+
+    def test_level3_adds_full_tray_kept_out_of_columns(self):
+        self.pattern.level = 'level3'
+        self.pattern.save()
+        payload = self._payload()
+        self.assertEqual(payload['level'], 'level3')
+        tray = {w['text'] for w in payload['tray_words']}
+        # Every learned word is in the tray, even one that fits no
+        # column （火箭） — and it stays out of the fitted columns.
+        self.assertTrue({'牛奶', '火箭'} <= tray)
+        texts = {o['text'] for o in payload['segments'][1]['options']}
+        self.assertIn('牛奶', texts)
+        self.assertNotIn('火箭', texts)
+
+
+class RecordedAudioGatingTests(TestCase):
+    """A drill may play a source sentence's recording only when the
+    composed sentence is exactly that recorded sentence; otherwise
+    the payload carries no recording and Listen synthesises the
+    current composed text (Cece, Dec 19, 2026)."""
+
+    def setUp(self):
+        self.category = SentenceCategory.objects.create(
+            category_name='Daily Conversation')
+        self.coffee_sentence = _sentence(
+            '我喜歡咖啡。', 'Wǒ xǐhuān kāfēi.', 'I like coffee.',
+            self.category)
+        self.coffee_sentence.audio_file = 'sentences/coffee.mp3'
+        self.coffee_sentence.save()
+        self.tea_sentence = _sentence(
+            '我喜歡茶。', 'Wǒ xǐhuān chá.', 'I like tea.', self.category)
+        self.tea_sentence.audio_file = 'sentences/tea.mp3'
+        self.tea_sentence.save()
+        self.pattern = SentencePattern.objects.create(
+            frame='我喜歡…', level='level1', source='derived',
+            pinyin='Wǒ xǐhuān …')
+
+    def test_recording_offered_when_composed_matches_source(self):
+        PatternOption.objects.create(
+            pattern=self.pattern, text='咖啡', pinyin='kāfēi',
+            source_sentence=self.coffee_sentence)
+        payload = pattern_payload(self.pattern)
+        self.assertTrue(payload['options'][0]['audio_url'])
+
+    def test_recording_withheld_when_composed_differs_from_source(self):
+        # The option composes 我喜歡咖啡, but its linked recording is
+        # of 我喜歡茶 — playing it would speak the wrong sentence.
+        PatternOption.objects.create(
+            pattern=self.pattern, text='咖啡', pinyin='kāfēi',
+            source_sentence=self.tea_sentence)
+        payload = pattern_payload(self.pattern)
+        self.assertEqual(payload['options'][0]['audio_url'], '')
+
+
+class ComposerPageMarkupTests(SentencePatternSetup):
+    def test_substitution_table_replaces_tap_first_flow(self):
+        response = self.client.get(reverse('sentence_patterns'))
+        self.assertEqual(response.status_code, 200)
+        # The confusing two-step instruction is gone; the columns
+        # explain themselves.
+        self.assertContains(response, 'Pick a word in each column')
+        self.assertNotContains(response, 'tap a highlighted word')
+        self.assertContains(response, 'id="composer-table"')
+        # One shared playback controller drives every Listen button;
+        # the old hidden-element recorded-audio path is gone.
+        self.assertContains(response, 'PandaSpeech')
+        self.assertNotContains(response, 'data-drill-audio')
+        self.assertNotContains(response, 'pattern-example-audio')
 
 
 class ExamplesSidebarTests(MultiSegmentComposerSetup):

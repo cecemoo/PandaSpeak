@@ -1,3 +1,22 @@
+<style>
+  /* Substitution table: the sentence is a row of word segments and
+     each replaceable word has its replacement options in a column
+     directly beneath it. The table scrolls sideways inside its own
+     box on narrow screens; the page itself never overflows. */
+  .composer-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .composer-table { display: flex; align-items: flex-start; gap: 0.35rem; min-width: min-content; }
+  .composer-part { font-size: 1.6rem; line-height: 2.6rem; white-space: nowrap; padding: 0 0.1rem; }
+  .composer-col { flex: 0 0 auto; min-width: 6.8rem; max-width: 11rem; }
+  .composer-col-head {
+    font-size: 1.6rem; line-height: 2.6rem; text-align: center;
+    background: #e4edff; border: 1px solid #aec8f5; border-radius: 0.5rem;
+    padding: 0 0.5rem; margin-bottom: 0.4rem; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .composer-col.is-focused .composer-col-head { outline: 3px solid #f0ad4e; outline-offset: 1px; }
+  .composer-option { display: block; width: 100%; margin-bottom: 0.35rem; text-align: left; white-space: normal; }
+  .composer-option small { display: block; font-weight: 400; }
+</style>
 <div id="sentence-composer" class="card mb-4 border-success">
   <div class="card-body">
     {% comment %}No <h2> here: on the patterns page this card sits
@@ -19,36 +38,23 @@
     </div>
 
     <div id="composer-workspace" class="d-none">
-      <span class="form-label fw-semibold d-block">Your sentence — tap a highlighted word, then pick its replacement</span>
-      <div id="composer-sentence" class="fs-3 mb-1"></div>
+      <span class="form-label fw-semibold d-block">Your sentence</span>
+      <p class="small text-muted mb-2">Pick a word in each column to build your sentence — each column holds the words that can go in that spot.</p>
+      <div class="composer-table-wrap mb-1">
+        <div id="composer-table" class="composer-table"></div>
+      </div>
       <div id="composer-pinyin" class="text-muted"></div>
       <div id="composer-zhuyin" class="text-muted mb-2"></div>
-      <div id="composer-chips" class="d-flex flex-wrap gap-2 mb-2"></div>
       <button type="button" class="btn btn-secondary btn-sm" id="composer-listen">▶ Listen</button>
+
+      <div id="composer-tray-wrap" class="mt-3 d-none">
+        <span class="form-label fw-semibold d-block">My learned words 我的詞彙</span>
+        <p class="small text-muted mb-2">Level III free composition: tap a word in a column above to choose the spot, then tap one of your words here to place it.</p>
+        <div class="d-flex flex-wrap gap-2" id="composer-tray"></div>
+      </div>
     </div>
     <p id="composer-empty" class="text-muted mb-0">Choose a pattern above, or tap
       “✎ Make my own version” on an example sentence on the left.</p>
-
-    <hr>
-
-    <div class="mb-3">
-      <span class="form-label fw-semibold d-block">My learned words 我的詞彙</span>
-      <p class="small text-muted mb-2">Tap one of your words, and it replaces the highlighted word in your sentence.</p>
-      {% if learned_vocab %}
-      <div class="d-flex flex-wrap gap-2" id="composer-tray">
-        {% for chip in learned_vocab %}
-        <button type="button" class="btn btn-outline-primary btn-sm tray-chip" data-id="{{ chip.id }}"
-          data-word="{{ chip.word }}" data-pinyin="{{ chip.pinyin }}" data-zhuyin="{{ chip.zhuyin }}">
-          {{ chip.word }}
-          <small class="d-block">{{ chip.zhuyin }} {{ chip.pinyin }}{% if chip.translation %} · {{ chip.translation }}{% endif %}</small>
-        </button>
-        {% endfor %}
-      </div>
-      {% else %}
-      <p class="mb-0">You have not marked any vocabulary as learned yet. Learn some words in the
-        <a href="{% url 'access_learning_materials' %}">Vocabulary section</a> first, then come back to build sentences with them.</p>
-      {% endif %}
-    </div>
 
     <form method="post" action="{% url 'save_student_sentence' %}" id="composer-save-form">
       {% csrf_token %}

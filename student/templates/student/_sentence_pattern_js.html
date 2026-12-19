@@ -1,20 +1,92 @@
 <script>
-  function pandaSpeakText(text) {
+  // PandaSpeech: the ONE playback controller for this page.
+  //
+  // Every Listen button — pattern drills, the composer, example
+  // recordings — goes through it, so a tap can never sound twice:
+  // starting a new playback stops the current one, a TTS request
+  // that is still loading supersedes (and silences) any earlier
+  // one, and the button that started a synthesis stays disabled
+  // until it settles, so an impatient second tap cannot stack a
+  // second copy of the audio on top of the first. (Cece, Dec 19,
+  // 2026: "the audio is double sounded" and "have to tap Listen
+  // twice" — recorded clips are played on a fresh Audio element
+  // each time, never by swapping a hidden element's src, which
+  // swallows the first play in some browsers.)
+  window.PandaSpeech = (function () {
+    let currentAudio = null;
+    let loadingBtn = null;
+    let requestSeq = 0;
+
     function csrfToken() {
       const match = document.cookie.match(/(^|;)\s*csrftoken\s*=\s*([^;]+)/);
       return match ? match.pop() : '';
     }
-    fetch('{% url "ai_conversation_speech" %}', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
-      body: JSON.stringify({ text: String(text), voice: 'female' })
-    }).then(function (response) {
-      if (!response.ok) throw new Error('speech unavailable');
-      return response.blob();
-    }).then(function (blob) {
-      const audio = new Audio(URL.createObjectURL(blob));
-      audio.play();
-    }).catch(function () { /* Text + pinyin remain available. */ });
+
+    function stopCurrent() {
+      if (currentAudio) {
+        try { currentAudio.pause(); currentAudio.currentTime = 0; }
+        catch (e) { /* already gone */ }
+        currentAudio = null;
+      }
+    }
+
+    function release(btn) {
+      if (btn) btn.disabled = false;
+      if (loadingBtn === btn) loadingBtn = null;
+    }
+
+    // Take over playback: stop whatever is sounding, cancel the
+    // effect of any TTS request still in flight, and return this
+    // call's sequence number.
+    function claim(btn) {
+      requestSeq += 1;
+      stopCurrent();
+      if (loadingBtn && loadingBtn !== btn) release(loadingBtn);
+      return requestSeq;
+    }
+
+    function playAudio(audio) {
+      currentAudio = audio;
+      const clear = function () {
+        if (currentAudio === audio) currentAudio = null;
+      };
+      audio.addEventListener('ended', clear);
+      audio.addEventListener('error', clear);
+      const promise = audio.play();
+      if (promise && promise.catch) promise.catch(clear);
+    }
+
+    function playUrl(url, btn) {
+      claim(btn);
+      playAudio(new Audio(url));
+    }
+
+    function speakText(text, btn) {
+      const seq = claim(btn);
+      if (btn) { btn.disabled = true; loadingBtn = btn; }
+      fetch('{% url "ai_conversation_speech" %}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+        body: JSON.stringify({ text: String(text), voice: 'female' })
+      }).then(function (response) {
+        if (!response.ok) throw new Error('speech unavailable');
+        return response.blob();
+      }).then(function (blob) {
+        if (seq !== requestSeq) return; // superseded — stay silent
+        release(btn);
+        playAudio(new Audio(URL.createObjectURL(blob)));
+      }).catch(function () {
+        if (seq === requestSeq) release(btn);
+        /* Text + pinyin remain available. */
+      });
+    }
+
+    return { speakText: speakText, playUrl: playUrl, stop: stopCurrent };
+  })();
+
+  // Backwards-compatible name for the composer.
+  function pandaSpeakText(text, btn) {
+    PandaSpeech.speakText(text, btn);
   }
 
   document.querySelectorAll('[data-pattern-card]').forEach(function (cardEl) {
@@ -24,7 +96,6 @@
     let data;
     try { data = JSON.parse(dataEl.textContent); } catch (e) { return; }
     const pinyinEl = cardEl.querySelector('[data-drill-pinyin]');
-    const audioEl = cardEl.querySelector('[data-drill-audio]');
     const selections = data.segments.map(function (segment) {
       return segment.options.length ? segment.options[0] : null;
     });
@@ -75,14 +146,22 @@
     if (listenBtn) {
       listenBtn.addEventListener('click', function () {
         const only = data.segments.length === 1 ? selections[0] : null;
-        if (only && only.audio_url && audioEl) {
-          audioEl.src = only.audio_url;
-          audioEl.play();
+        // The payload only carries audio_url when the composed
+        // sentence is exactly the recorded source sentence; in
+        // every other case the CURRENT composed text is spoken.
+        if (only && only.audio_url) {
+          PandaSpeech.playUrl(only.audio_url, listenBtn);
         } else {
-          pandaSpeakText(composedText());
+          PandaSpeech.speakText(composedText(), listenBtn);
         }
       });
     }
+
+    cardEl.querySelectorAll('[data-example-play]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        PandaSpeech.playUrl(btn.dataset.audioUrl, btn);
+      });
+    });
     refresh();
   });
 </script>

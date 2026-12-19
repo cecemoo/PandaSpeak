@@ -33,6 +33,12 @@
     }
 
     function speak(text) {
+      // One playback controller for the whole page, so free-build
+      // audio can never overlap the composer's or a drill's.
+      if (window.PandaSpeech) {
+        PandaSpeech.speakText(text, document.getElementById('fb-listen'));
+        return;
+      }
       fetch(speechUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
