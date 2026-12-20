@@ -22,15 +22,21 @@ def _user(email, subscribed=True):
 
 
 class ListeningDataTests(SimpleTestCase):
-    def test_twelve_dialogues_two_per_category(self):
-        self.assertEqual(len(listening_data.DIALOGUES), 12)
-        for level, expected in ((1, 4), (2, 5), (3, 3)):
+    def test_thirtysix_dialogues_full_grid(self):
+        # Cece's rule (2026-12-20): every category shows at least two
+        # scenarios at every level — 6 categories x 3 levels x 2 = 36.
+        self.assertEqual(len(listening_data.DIALOGUES), 36)
+        for level in (1, 2, 3):
             count = sum(1 for d in listening_data.DIALOGUES if d['level'] == level)
-            self.assertEqual(count, expected, f'level {level}')
+            self.assertEqual(count, 12, f'level {level}')
         for category in listening_data.CATEGORIES:
             count = sum(1 for d in listening_data.DIALOGUES
                         if d['category'] == category['slug'])
-            self.assertEqual(count, 2, category['slug'])
+            self.assertEqual(count, 6, category['slug'])
+            for level in (1, 2, 3):
+                cell = sum(1 for d in listening_data.DIALOGUES
+                           if d['category'] == category['slug'] and d['level'] == level)
+                self.assertGreaterEqual(cell, 2, f"{category['slug']} level {level}")
 
     def test_slugs_unique_and_categories_valid(self):
         category_slugs = {c['slug'] for c in listening_data.CATEGORIES}
@@ -82,7 +88,7 @@ class ListeningFlowTests(TestCase):
         self.assertContains(response, 'Listening Practice')
         self.assertContains(response, 'Meeting the New Neighbor')
         self.assertContains(response, 'Changing a Train Ticket')
-        self.assertEqual(ListeningDialogue.objects.filter(is_active=True).count(), 12)
+        self.assertEqual(ListeningDialogue.objects.filter(is_active=True).count(), 36)
 
     def test_list_page_filters_by_level(self):
         response = self.client.get(reverse('listening_practice') + '?level=1')
@@ -91,6 +97,20 @@ class ListeningFlowTests(TestCase):
         response = self.client.get(reverse('listening_practice') + '?level=3')
         self.assertContains(response, 'Changing a Train Ticket')
         self.assertNotContains(response, 'Meeting the New Neighbor')
+
+    def test_level_filter_shows_new_dialogues_across_categories(self):
+        # The completed grid: each level filter surfaces dialogues from
+        # every category (two per category per level in the seed data).
+        response = self.client.get(reverse('listening_practice') + '?level=1')
+        self.assertContains(response, 'Meeting a Neighbour in the Elevator')
+        self.assertContains(response, 'Buying Bread at the Bakery')
+        response = self.client.get(reverse('listening_practice') + '?level=2')
+        self.assertContains(response, 'Talking About the Weather')
+        self.assertContains(response, 'Planning a Picnic')
+        response = self.client.get(reverse('listening_practice') + '?level=3')
+        self.assertContains(response, 'Buying a New Phone')
+        self.assertContains(response, 'Planning a Trip to Taichung')
+        self.assertNotContains(response, 'Buying Bread at the Bakery')
 
     def test_list_page_groups_by_category(self):
         response = self.client.get(reverse('listening_practice'))
