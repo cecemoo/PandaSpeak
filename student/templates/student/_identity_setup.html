@@ -19,7 +19,7 @@
 .identity-setup-card strong{overflow-wrap:anywhere;min-width:0}
 .identity-setup-grid{display:grid;grid-template-columns:1fr;column-gap:44px}
 .identity-setup-grid>*{min-width:0}
-@media(min-width:992px){.identity-setup-grid{grid-template-columns:1fr 1fr}}
+@media(min-width:992px){.identity-setup-grid{grid-template-columns:1fr 1fr}.identity-setup-grid>.identity-setup-col:first-child{display:flex;flex-direction:column}.identity-setup-grid>.identity-setup-col:first-child .identity-setup-actions{margin-top:auto;margin-bottom:57px}}
 @media(max-width:991.98px){.identity-setup-grid{display:flex;flex-direction:column}.identity-setup-col{display:contents}.identity-setup-actions{order:99}.identity-setup-card .identity-setup-label{margin-top:10px}}
 .identity-setup-col>.identity-setup-label:first-child{margin-top:0}
 .identity-setup-actions{margin-top:14px}
@@ -48,7 +48,7 @@
           <label class="form-check-label" for="identity-nickname-only">Show only my nickname to other students</label>
         </div>
         <div class="identity-setup-actions">
-          <button type="submit" class="btn btn-success rounded-pill">{% if identity_set %}Save changes{% else %}Save my identity{% endif %}</button>
+          <button type="submit" class="btn btn-success rounded-pill">{% if identity_set %}Save Changes{% else %}Save my identity{% endif %}</button>
         </div>
       </div>
       <div class="identity-setup-col">
