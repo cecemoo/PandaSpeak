@@ -12,6 +12,7 @@ from . import treasure_hunt_views
 from . import study_buddy_views
 from . import ai_teacher_views, meeting_views
 from . import dialogue_views
+from . import listening_views
 from . import places_views
 from . import ai_conversation_views
 from . import sentence_pattern_views
@@ -97,6 +98,8 @@ urlpatterns = [
     path('dialogues/', subscription_required(dialogue_views.dialogue_categories), name='dialogue_categories'),
     path('dialogues/<slug:category_slug>/', subscription_required(dialogue_views.dialogue_topics), name='dialogue_topics'),
     path('dialogues/play/<slug:topic_slug>/', subscription_required(dialogue_views.dialogue_play), name='dialogue_play'),
+    path('listening/', subscription_required(listening_views.listening_home), name='listening_practice'),
+    path('listening/<int:pk>/', subscription_required(listening_views.listening_dialogue), name='listening_dialogue'),
     path('famous-places/', subscription_required(places_views.famous_places), name='famous_places'),
     path('famous-places/complete/', subscription_required(places_views.famous_places_complete), name='famous_places_complete'),
     path('meetings/', meeting_views.meetings_home, name='meetings_home'),

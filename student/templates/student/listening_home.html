@@ -1,0 +1,66 @@
+{% extends 'account/base.html' %}
+{% load static %}
+{% block content %}
+<style>
+.lp-wrap{max-width:900px;margin:0 auto;padding:10px 12px 30px}
+.lp-head{background:linear-gradient(145deg,rgba(8,145,178,.95),rgba(21,94,117,.97));border:1px solid rgba(103,232,249,.5);border-radius:18px;padding:24px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.25);margin-bottom:18px}
+.lp-head h2{color:#fff;margin:0 0 6px;font-size:1.6rem}
+.lp-head p{color:#cffafe;margin:0}
+.lp-back{display:inline-block;margin-bottom:14px;color:#67e8f9;font-weight:700;text-decoration:none}
+.lp-back:hover{color:#fff}
+.lp-levels{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.lp-levels a{border:2px solid rgba(103,232,249,.6);color:#cffafe;border-radius:999px;padding:6px 16px;font-weight:700;text-decoration:none;font-size:.92rem}
+.lp-levels a.on{background:#0891b2;color:#fff;border-color:#0891b2}
+.lp-cat{color:#fff;font-size:1.25rem;margin:22px 0 4px}
+.lp-cat small{color:#a5f3fc;font-size:.95rem}
+.lp-blurb{color:rgba(255,255,255,.75);margin:0 0 12px;font-size:.95rem}
+.lp-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:640px){.lp-grid{grid-template-columns:1fr}}
+.lp-item{background:#fffdf6;border:1px solid #e7e0cd;border-radius:16px;padding:18px;color:#243024;box-shadow:0 8px 22px rgba(0,0,0,.2);display:flex;flex-direction:column;gap:8px}
+.lp-item h3{margin:0;color:#155e75;font-size:1.08rem}
+.lp-item h3 span{color:#b45309}
+.lp-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lp-badge{display:inline-block;font-size:.72rem;font-weight:700;padding:3px 10px;border-radius:999px;background:#cffafe;color:#155e75}
+.lp-badge.done{background:#d9f5e3;color:#0a7a49}
+.lp-badge.score{background:#fef3c7;color:#92400e}
+.lp-setting{color:#5b6a5e;font-size:.92rem;margin:0;flex:1}
+.lp-btn{align-self:flex-start;background:#0891b2;color:#fff;border-radius:999px;padding:8px 20px;font-weight:700;text-decoration:none}
+.lp-btn:hover{background:#0e7490;color:#fff}
+.lp-empty{color:rgba(255,255,255,.8)}
+</style>
+<div class="lp-wrap">
+  <a class="lp-back" href="{% url 'student_dashboard' %}">← Dashboard</a>
+  <div class="lp-head">
+    <h2>🎧 Listening Practice <span style="color:#fde68a">聽力練習</span></h2>
+    <p>Listen to a short dialogue, then answer questions about what you heard. Level 1 dialogues are about 30 seconds, Level 2 about 40 seconds, and Level 3 about one minute.</p>
+  </div>
+
+  <div class="lp-levels">
+    <a href="{% url 'listening_practice' %}" class="{% if not level_filter %}on{% endif %}">All Levels</a>
+    <a href="{% url 'listening_practice' %}?level=1" class="{% if level_filter == '1' %}on{% endif %}">Level 1</a>
+    <a href="{% url 'listening_practice' %}?level=2" class="{% if level_filter == '2' %}on{% endif %}">Level 2</a>
+    <a href="{% url 'listening_practice' %}?level=3" class="{% if level_filter == '3' %}on{% endif %}">Level 3</a>
+  </div>
+
+  {% for group in listening_groups %}
+  <h3 class="lp-cat">{{ group.icon }} {{ group.title_en }} <small>{{ group.title_zh }}</small></h3>
+  <p class="lp-blurb">{{ group.blurb }}</p>
+  <div class="lp-grid">
+    {% for item in group.items %}
+    <div class="lp-item">
+      <div class="lp-meta">
+        <span class="lp-badge">Level {{ item.dialogue.level }}</span>
+        <span class="lp-badge">⏱ {{ item.dialogue.duration_label }}</span>
+        {% if item.completed %}<span class="lp-badge done">✓ Completed</span>{% elif item.best_correct is not None %}<span class="lp-badge score">Best: {{ item.best_correct }}/{{ item.best_total }}</span>{% endif %}
+      </div>
+      <h3>{{ item.dialogue.title_en }} <span>{{ item.dialogue.title_zh }}</span></h3>
+      <p class="lp-setting">{{ item.dialogue.setting }}</p>
+      <a class="lp-btn" href="{% url 'listening_dialogue' item.dialogue.pk %}">{% if item.best_correct is not None %}Practise Again{% else %}Start Listening{% endif %}</a>
+    </div>
+    {% endfor %}
+  </div>
+  {% empty %}
+  <p class="lp-empty">No dialogues at this level yet — please check back soon.</p>
+  {% endfor %}
+</div>
+{% endblock %}

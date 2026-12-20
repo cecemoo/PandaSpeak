@@ -786,3 +786,112 @@ class WordChainRecord(models.Model):
 
     def __str__(self):
         return f'{self.student} - Word Chain best {self.best_chain_length}'
+
+
+class ListeningDialogue(models.Model):
+    """One Listening Practice 聽力練習 dialogue: an audio conversation
+    plus comprehension questions, organised by category and level.
+
+    Seed content lives in student/listening_data.py and is synced into
+    these rows by `ensure_listening_dialogues()` (lazily, on first use)
+    or the `seed_listening_practice` management command. Teachers can
+    also add dialogues by hand here in the admin: `script` is a JSON
+    list of {"speaker": "a"|"b", "text": "…", "pinyin": "…"} lines and
+    `speakers` a JSON object {"a": {"label": "…"}, "b": {"label": "…"}}.
+    Audio files live in student/static/student/listening/<slug>.mp3 and
+    are produced by the `generate_listening_audio` command; an uploaded
+    `audio` file, when present, takes precedence over the static file.
+    """
+    LEVEL_CHOICES = [(1, 'Level 1'), (2, 'Level 2'), (3, 'Level 3')]
+    CATEGORY_CHOICES = [
+        ('daily-conversation', 'Daily Conversation 日常對話'),
+        ('shopping-money', 'Shopping & Money 購物與金錢'),
+        ('restaurant', 'At the Restaurant 在餐廳'),
+        ('travel-directions', 'Travel & Directions 旅行與問路'),
+        ('health', 'Health 健康'),
+        ('making-plans', 'Making Plans 約時間'),
+    ]
+    slug = models.SlugField(max_length=80, unique=True)
+    title_en = models.CharField(max_length=200)
+    title_zh = models.CharField(max_length=200, blank=True)
+    category = models.CharField(max_length=30, choices=CATEGORY_CHOICES, default='daily-conversation')
+    level = models.PositiveSmallIntegerField(choices=LEVEL_CHOICES, default=1)
+    setting = models.CharField(max_length=300, blank=True,
+                                 help_text='One-line English description of the situation.')
+    speakers = models.JSONField(default=dict, blank=True)
+    script = models.JSONField(default=list, blank=True,
+                              help_text='Ordered lines: [{"speaker": "a", "text": "…", "pinyin": "…"}].')
+    audio = models.FileField(upload_to='listening_practice/', blank=True, null=True)
+    duration_seconds = models.FloatField(blank=True, null=True)
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['level', 'sort_order', 'title_en']
+
+    def __str__(self):
+        return f'Level {self.level} - {self.title_en}'
+
+    @property
+    def static_audio_path(self):
+        return f'student/listening/{self.slug}.mp3'
+
+    @property
+    def audio_url(self):
+        """Uploaded audio wins; otherwise the generated static file."""
+        if self.audio:
+            return self.audio.url
+        from django.templatetags.static import static
+        return static(self.static_audio_path)
+
+    @property
+    def duration_label(self):
+        if self.duration_seconds:
+            seconds = int(round(self.duration_seconds))
+            if seconds >= 60:
+                return f'{seconds // 60}:{seconds % 60:02d}'
+            return f'{seconds}s'
+        return {1: '≈30s', 2: '≈40s', 3: '≈1:00'}.get(self.level, '')
+
+
+class ListeningQuestion(models.Model):
+    """One comprehension question for a ListeningDialogue."""
+    dialogue = models.ForeignKey(ListeningDialogue, on_delete=models.CASCADE, related_name='questions')
+    question_text = models.CharField(max_length=300)
+    options = models.JSONField(default=list, help_text='List of 3-4 answer options (strings).')
+    correct_index = models.PositiveSmallIntegerField(default=0,
+                                                     help_text='Index (0-based) of the correct option.')
+    explanation = models.CharField(max_length=300, blank=True,
+                                   help_text='Optional one-line explanation shown after answering.')
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'id']
+
+    def __str__(self):
+        return f'{self.dialogue} - Q{self.order + 1}: {self.question_text[:40]}'
+
+
+class ListeningAttempt(models.Model):
+    """A student's scored attempt at one listening dialogue."""
+    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='listening_attempts')
+    dialogue = models.ForeignKey(ListeningDialogue, on_delete=models.CASCADE, related_name='attempts')
+    correct_count = models.PositiveSmallIntegerField(default=0)
+    total_questions = models.PositiveSmallIntegerField(default=0)
+    answers = models.JSONField(default=dict, blank=True,
+                               help_text='{"<question_id>": <chosen option index>}')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'{self.student} - {self.dialogue} ({self.correct_count}/{self.total_questions})'
+
+    @property
+    def score_percent(self):
+        if not self.total_questions:
+            return 0
+        return round(100 * self.correct_count / self.total_questions)

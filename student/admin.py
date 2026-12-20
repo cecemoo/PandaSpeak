@@ -181,3 +181,31 @@ class StudentSentenceAdmin(admin.ModelAdmin):
     readonly_fields = ('student', 'pattern', 'source_sentence', 'frame_text',
                        'filler_text', 'fillers', 'composed_text',
                        'composed_pinyin', 'created_at')
+
+
+from .models import ListeningAttempt, ListeningDialogue, ListeningQuestion
+
+
+class ListeningQuestionInline(admin.TabularInline):
+    model = ListeningQuestion
+    extra = 3
+    ordering = ('order',)
+
+
+@admin.register(ListeningDialogue)
+class ListeningDialogueAdmin(admin.ModelAdmin):
+    list_display = ('title_en', 'title_zh', 'category', 'level', 'duration_seconds', 'is_active', 'sort_order')
+    list_filter = ('level', 'category', 'is_active')
+    search_fields = ('title_en', 'title_zh', 'setting')
+    list_editable = ('is_active', 'sort_order')
+    ordering = ('level', 'sort_order', 'title_en')
+    inlines = (ListeningQuestionInline,)
+    prepopulated_fields = {'slug': ('title_en',)}
+
+
+@admin.register(ListeningAttempt)
+class ListeningAttemptAdmin(admin.ModelAdmin):
+    list_display = ('student', 'dialogue', 'correct_count', 'total_questions', 'created_at')
+    list_filter = ('dialogue__level', 'dialogue__category')
+    search_fields = ('student__email', 'dialogue__title_en')
+    readonly_fields = ('student', 'dialogue', 'correct_count', 'total_questions', 'answers', 'created_at')
