@@ -2,7 +2,11 @@
 {% load static %}
 {% block content %}
 <style>
-.lp-wrap{max-width:900px;margin:0 auto;padding:10px 12px 30px}
+/* Top padding clears the fixed navbar: main.css gives sections a
+   scroll-margin-top of 90px (66px at <=1199px) for exactly this header;
+   add 14px breathing room so the back link and header card sit below it. */
+.lp-wrap{max-width:900px;margin:0 auto;padding:104px 12px 30px}
+@media(max-width:1199px){.lp-wrap{padding-top:80px}}
 .lp-head{background:linear-gradient(145deg,rgba(8,145,178,.95),rgba(21,94,117,.97));border:1px solid rgba(103,232,249,.5);border-radius:18px;padding:24px;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.25);margin-bottom:18px}
 .lp-head h2{color:#fff;margin:0 0 6px;font-size:1.6rem}
 .lp-head p{color:#cffafe;margin:0}
