@@ -22,11 +22,15 @@ def _user(email, subscribed=True):
 
 
 class ListeningDataTests(SimpleTestCase):
-    def test_nine_dialogues_three_per_level(self):
-        self.assertEqual(len(listening_data.DIALOGUES), 9)
-        for level in (1, 2, 3):
+    def test_twelve_dialogues_two_per_category(self):
+        self.assertEqual(len(listening_data.DIALOGUES), 12)
+        for level, expected in ((1, 4), (2, 5), (3, 3)):
             count = sum(1 for d in listening_data.DIALOGUES if d['level'] == level)
-            self.assertEqual(count, 3, f'level {level}')
+            self.assertEqual(count, expected, f'level {level}')
+        for category in listening_data.CATEGORIES:
+            count = sum(1 for d in listening_data.DIALOGUES
+                        if d['category'] == category['slug'])
+            self.assertEqual(count, 2, category['slug'])
 
     def test_slugs_unique_and_categories_valid(self):
         category_slugs = {c['slug'] for c in listening_data.CATEGORIES}
@@ -78,7 +82,7 @@ class ListeningFlowTests(TestCase):
         self.assertContains(response, 'Listening Practice')
         self.assertContains(response, 'Meeting the New Neighbor')
         self.assertContains(response, 'Changing a Train Ticket')
-        self.assertEqual(ListeningDialogue.objects.filter(is_active=True).count(), 9)
+        self.assertEqual(ListeningDialogue.objects.filter(is_active=True).count(), 12)
 
     def test_list_page_filters_by_level(self):
         response = self.client.get(reverse('listening_practice') + '?level=1')
