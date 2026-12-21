@@ -16,6 +16,12 @@
 .lp-card{background:#fffdf6;border:1px solid #e7e0cd;border-radius:18px;padding:22px;color:#243024;box-shadow:0 10px 30px rgba(0,0,0,.22);margin-bottom:16px}
 .lp-card h3{color:#155e75;margin-top:0}
 .lp-player{width:100%;margin-top:6px}
+.lp-ui{display:flex;align-items:center;gap:12px;margin-top:8px}
+.lp-play{flex:0 0 auto;width:46px;height:46px;border-radius:50%;border:0;background:#0891b2;color:#fff;font-size:1.05rem;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.lp-play:hover{background:#0e7490}
+.lp-time{font-size:.9rem;font-weight:700;color:#155e75;min-width:38px;text-align:center}
+.lp-track{flex:1;height:10px;border-radius:999px;background:#e3ddc9;cursor:pointer;position:relative}
+.lp-fill{height:100%;width:0%;border-radius:999px;background:#0891b2;pointer-events:none}
 .lp-hint{color:#5b6a5e;font-size:.92rem;margin:10px 0 0}
 .lp-score{font-size:1.25rem;font-weight:800;color:#155e75;text-align:center;margin:4px 0 14px}
 .lp-q{border:1px solid #e7e0cd;border-radius:14px;padding:16px;margin-bottom:14px;background:#fff}
@@ -52,7 +58,32 @@
 
   <div class="lp-card">
     <h3>🎧 Listen to the dialogue</h3>
-    <audio class="lp-player" controls preload="metadata" src="{{ dialogue.audio_url }}"></audio>
+    <div class="lp-ui">
+      <button type="button" class="lp-play" id="lpPlay" aria-label="Play">▶</button>
+      <span class="lp-time" id="lpCur">0:00</span>
+      <div class="lp-track" id="lpTrack" role="slider" aria-label="Progress"><div class="lp-fill" id="lpFill"></div></div>
+      <span class="lp-time" id="lpDur">0:00</span>
+    </div>
+    <audio class="lp-player" id="lpAudio" preload="metadata" src="{{ dialogue.audio_url }}" style="display:none"></audio>
+    <script>
+    (function(){
+      var audio=document.getElementById('lpAudio'),btn=document.getElementById('lpPlay'),
+          cur=document.getElementById('lpCur'),dur=document.getElementById('lpDur'),
+          track=document.getElementById('lpTrack'),fill=document.getElementById('lpFill');
+      function fmt(s){if(!isFinite(s)||s<0)s=0;s=Math.floor(s);return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2);}
+      function paint(){var d=audio.duration||0,c=audio.currentTime||0;
+        fill.style.width=(d>0?(c/d*100):0)+'%';cur.textContent=fmt(c);if(d>0)dur.textContent=fmt(d);}
+      btn.addEventListener('click',function(){if(audio.paused){audio.play();}else{audio.pause();}});
+      audio.addEventListener('play',function(){btn.textContent='❚❚';});
+      audio.addEventListener('pause',function(){btn.textContent='▶';});
+      audio.addEventListener('ended',function(){btn.textContent='▶';paint();});
+      audio.addEventListener('loadedmetadata',paint);
+      audio.addEventListener('timeupdate',paint);
+      track.addEventListener('click',function(e){var r=track.getBoundingClientRect(),d=audio.duration||0;
+        if(d>0){audio.currentTime=d*Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));paint();}});
+      paint();
+    })();
+    </script>
     <p class="lp-hint">Listen as many times as you like — then answer the questions below. The transcript appears after you check your answers.</p>
   </div>
 

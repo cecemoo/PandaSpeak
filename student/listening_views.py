@@ -45,12 +45,18 @@ def ensure_listening_dialogues():
             {'speaker': speaker, 'text': text, 'pinyin': pinyin}
             for speaker, text, pinyin in data['lines']
         ]
+        seed_duration = data.get('duration_seconds')
+        if seed_duration is None or row.duration_seconds is None:
+            duration_ok = seed_duration is None and row.duration_seconds is None
+        else:
+            duration_ok = abs(float(row.duration_seconds) - float(seed_duration)) < 0.05
         return (
             row.title_en == data['title_en']
             and row.category == data['category']
             and row.level == data['level']
             and (row.script or []) == expected_script
             and row.questions.count() == len(data['questions'])
+            and duration_ok
         )
 
     if seed_slugs <= set(existing) and all(
