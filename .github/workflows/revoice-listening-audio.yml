@@ -16,6 +16,10 @@ on:
         description: 'Optional space-separated dialogue slugs (blank = all 36)'
         required: false
         default: ''
+      force:
+        description: 'Regenerate even where MP3s already exist on the server (set false to just harvest files a previous run generated)'
+        required: false
+        default: 'true'
 
 permissions:
   contents: write
@@ -43,9 +47,16 @@ jobs:
           if [ -n "${{ inputs.only }}" ]; then
             ONLY_ARGS="--only ${{ inputs.only }}"
           fi
+          if [ "${{ inputs.force }}" = "false" ]; then
+            # Harvest mode: keep the MP3s already on the server, let the
+            # command skip them, and just download + commit the files.
+            REMOTE_CMD="cd ~/PandaSpeak && git pull origin main && source venv/bin/activate && python manage.py generate_listening_audio --backend openai $ONLY_ARGS"
+          else
+            REMOTE_CMD="cd ~/PandaSpeak && git checkout -- student/static/student/listening/ ; git pull origin main && source venv/bin/activate && python manage.py generate_listening_audio --force --backend openai $ONLY_ARGS"
+          fi
           ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
             "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
-            "cd ~/PandaSpeak && git checkout -- student/static/student/listening/ ; git pull origin main && source venv/bin/activate && python manage.py generate_listening_audio --force --backend openai $ONLY_ARGS"
+            "$REMOTE_CMD"
 
       - name: Download generated MP3s from EC2
         run: |
