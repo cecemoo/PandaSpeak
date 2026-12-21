@@ -22,9 +22,13 @@ edge-tts, then gTTS. The measured duration of every file is printed and
 stored on the dialogue (duration_seconds). Idempotent: existing files
 are skipped unless --force.
 
+`--speed` (default 0.9) sets the OpenAI TTS speech speed; 0.9 gives a
+learner-friendly pace instead of the rushed default rate.
+
 Usage:
     python manage.py generate_listening_audio [--only SLUG ...]
                                               [--backend auto|openai|edge|gtts]
+                                              [--speed 0.9]
                                               [--force]
 """
 import asyncio
@@ -55,16 +59,19 @@ PAUSE_SECONDS = 0.35
 STATIC_DIR = Path(settings.BASE_DIR) / 'student' / 'static' / 'student' / 'listening'
 
 
-def _openai_tts(text, speaker, model, api_key):
+def _openai_tts(text, speaker, model, api_key, speed=0.9):
     instructions = (f"You are {speaker.get('style', 'a native Mandarin speaker')}. "
-                    'Speak naturally, like a real person in a conversation. ' + MANDARIN_RULE)
+                    'Speak naturally, like a real person in a conversation, with '
+                    'lively, expressive intonation — engaged and warm, never flat '
+                    'or robotic. Let questions rise and reactions sound genuine, '
+                    'and pause briefly at punctuation. ' + MANDARIN_RULE)
     payload = {
         'model': model,
         'voice': speaker.get('voice', 'coral'),
         'input': MANDARIN_SPEECH_CONVERTER.convert(text),
         'instructions': instructions,
         'response_format': 'mp3',
-        'speed': 1.0,
+        'speed': speed,
     }
     last_error = None
     for attempt in range(3):
@@ -176,6 +183,9 @@ class Command(BaseCommand):
                             help='Only these dialogue slugs.')
         parser.add_argument('--backend', choices=['auto', 'openai', 'edge', 'gtts'],
                             default='auto')
+        parser.add_argument('--speed', type=float, default=0.9,
+                            help='OpenAI TTS speech speed (0.25–4.0); '
+                                 '0.9 is the learner-friendly pace.')
         parser.add_argument('--force', action='store_true',
                             help='Regenerate files that already exist.')
 
@@ -190,7 +200,7 @@ class Command(BaseCommand):
             pass
         return backends + ['edge', 'gtts']
 
-    def _synthesise_dialogue(self, data, backend, tmp_dir):
+    def _synthesise_dialogue(self, data, backend, tmp_dir, speed=0.9):
         """Write one MP3 per line into tmp_dir; returns the file list."""
         speakers = data['speakers']
         line_files = []
@@ -212,7 +222,7 @@ class Command(BaseCommand):
             speaker = speakers[speaker_key]
             path = Path(tmp_dir) / f'line{i}.mp3'
             if backend == 'openai':
-                path.write_bytes(_openai_tts(text, speaker, model, api_key))
+                path.write_bytes(_openai_tts(text, speaker, model, api_key, speed))
             elif backend == 'gtts':
                 _gtts_line(text, speaker, path)
             else:  # pragma: no cover
@@ -241,7 +251,8 @@ class Command(BaseCommand):
             for backend in backends:
                 try:
                     with tempfile.TemporaryDirectory() as tmp:
-                        line_files = self._synthesise_dialogue(data, backend, tmp)
+                        line_files = self._synthesise_dialogue(
+                            data, backend, tmp, options['speed'])
                         _join(line_files, out_path)
                     break
                 except Exception as exc:  # try the next backend

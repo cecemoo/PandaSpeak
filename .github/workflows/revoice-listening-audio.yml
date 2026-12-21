@@ -1,0 +1,60 @@
+name: Re-voice Listening Practice audio (one-off)
+
+# One-off job (added 2026-12-21 at Cece's request: the local Kokoro audio
+# was too fast and robotic). Runs the site's normal OpenAI TTS pipeline
+# on the production server — the only place the API key lives — via
+# `manage.py generate_listening_audio --force --backend openai`, then
+# downloads the generated MP3s and commits them back to this repo so the
+# repo copies match production and no later deploy can clobber the
+# better audio with the old files. The server's working tree is restored
+# afterwards; the commit's push triggers the normal deploy, which pulls
+# the same files onto the server cleanly.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: pandaspeak-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  revoice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH key
+        run: |
+          echo "${{ secrets.EC2_SSH_KEY }}" > "$HOME/ec2_key.pem"
+          chmod 600 "$HOME/ec2_key.pem"
+
+      - name: Generate audio on EC2 with OpenAI TTS (speed 0.9)
+        run: |
+          ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            'cd ~/PandaSpeak && git pull origin main && source venv/bin/activate && python manage.py generate_listening_audio --force --backend openai --speed 0.9'
+
+      - name: Download generated MP3s from EC2
+        run: |
+          scp -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:~/PandaSpeak/student/static/student/listening/*.mp3" \
+            student/static/student/listening/
+
+      - name: Restore EC2 working tree (deploy pulls the committed files)
+        run: |
+          ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            'cd ~/PandaSpeak && git checkout -- student/static/student/listening/'
+
+      - name: Commit re-voiced MP3s
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add student/static/student/listening/
+          if git diff --cached --quiet; then
+            echo "No audio changes to commit."
+          else
+            git commit -m "Re-voice Listening Practice audio with OpenAI TTS at 0.9 speed"
+            git push
+          fi
