@@ -22,8 +22,10 @@ edge-tts, then gTTS. The measured duration of every file is printed and
 stored on the dialogue (duration_seconds). Idempotent: existing files
 are skipped unless --force.
 
-`--speed` (default 0.9) sets the OpenAI TTS speech speed; 0.9 gives a
-learner-friendly pace instead of the rushed default rate.
+OpenAI speech speed is set per level (Cece, 2026-12-21: Level 1 slowest
+and clearest, Level 2 moderate, Level 3 natural native pace):
+LEVEL_SPEEDS = {1: 0.85, 2: 0.92, 3: 1.0}. `--speed` overrides the
+per-level pace for every dialogue when given.
 
 Usage:
     python manage.py generate_listening_audio [--only SLUG ...]
@@ -47,6 +49,7 @@ from student.ai_conversation_views import MANDARIN_SPEECH_CONVERTER, _api_key
 from student.listening_views import ensure_listening_dialogues
 from student.models import ListeningDialogue
 
+LEVEL_SPEEDS = {1: 0.85, 2: 0.92, 3: 1.0}
 MANDARIN_RULE = (
     'Read the supplied Chinese text verbatim in Standard Mandarin Chinese '
     '(Putonghua / 標準國語) pronunciation. The language is Mandarin Chinese, '
@@ -183,9 +186,9 @@ class Command(BaseCommand):
                             help='Only these dialogue slugs.')
         parser.add_argument('--backend', choices=['auto', 'openai', 'edge', 'gtts'],
                             default='auto')
-        parser.add_argument('--speed', type=float, default=0.9,
-                            help='OpenAI TTS speech speed (0.25–4.0); '
-                                 '0.9 is the learner-friendly pace.')
+        parser.add_argument('--speed', type=float, default=None,
+                            help='OpenAI TTS speech speed override (0.25–4.0). '
+                                 'Default: per level (L1 0.85, L2 0.92, L3 1.0).')
         parser.add_argument('--force', action='store_true',
                             help='Regenerate files that already exist.')
 
@@ -247,12 +250,15 @@ class Command(BaseCommand):
                 self.stdout.write(f'[skip] {slug}: exists ({duration:.1f}s)' if duration else f'[skip] {slug}: exists')
                 self._store_duration(slug, duration)
                 continue
+            speed = options['speed']
+            if speed is None:
+                speed = LEVEL_SPEEDS.get(data['level'], 1.0)
             last_error = None
             for backend in backends:
                 try:
                     with tempfile.TemporaryDirectory() as tmp:
                         line_files = self._synthesise_dialogue(
-                            data, backend, tmp, options['speed'])
+                            data, backend, tmp, speed)
                         _join(line_files, out_path)
                     break
                 except Exception as exc:  # try the next backend
@@ -266,7 +272,8 @@ class Command(BaseCommand):
             target = listening_data.TARGET_SECONDS.get(data['level'])
             self._store_duration(slug, duration)
             self.stdout.write(self.style.SUCCESS(
-                f'[ok] {slug} (level {data["level"]}, target {target}s): {duration:.1f}s via {backend}'))
+                f'[ok] {slug} (level {data["level"]}, target {target}s): '
+                f'{duration:.1f}s via {backend} at speed {speed}'))
         if failures:
             raise SystemExit(f'{len(failures)} dialogue(s) failed to generate.')
         call_command('collectstatic', '--noinput', verbosity=0)

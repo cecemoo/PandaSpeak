@@ -11,6 +11,11 @@ name: Re-voice Listening Practice audio (one-off)
 # the same files onto the server cleanly.
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Optional space-separated dialogue slugs (blank = all 36)'
+        required: false
+        default: ''
 
 concurrency:
   group: pandaspeak-production-deploy
@@ -29,11 +34,15 @@ jobs:
           echo "${{ secrets.EC2_SSH_KEY }}" > "$HOME/ec2_key.pem"
           chmod 600 "$HOME/ec2_key.pem"
 
-      - name: Generate audio on EC2 with OpenAI TTS (speed 0.9)
+      - name: Generate audio on EC2 with OpenAI TTS (per-level speed)
         run: |
+          ONLY_ARGS=""
+          if [ -n "${{ inputs.only }}" ]; then
+            ONLY_ARGS="--only ${{ inputs.only }}"
+          fi
           ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
             "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
-            'cd ~/PandaSpeak && git pull origin main && source venv/bin/activate && python manage.py generate_listening_audio --force --backend openai --speed 0.9'
+            "cd ~/PandaSpeak && git pull origin main && source venv/bin/activate && python manage.py generate_listening_audio --force --backend openai $ONLY_ARGS"
 
       - name: Download generated MP3s from EC2
         run: |
