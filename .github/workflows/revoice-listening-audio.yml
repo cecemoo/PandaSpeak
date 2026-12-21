@@ -42,7 +42,7 @@ jobs:
           fi
           ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
             "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
-            "cd ~/PandaSpeak && git pull origin main && source venv/bin/activate && python manage.py generate_listening_audio --force --backend openai $ONLY_ARGS"
+            "cd ~/PandaSpeak && git checkout -- student/static/student/listening/ ; git pull origin main && source venv/bin/activate && python manage.py generate_listening_audio --force --backend openai $ONLY_ARGS"
 
       - name: Download generated MP3s from EC2
         run: |

@@ -167,14 +167,32 @@ def _join(line_files, out_path):
 
 
 def _duration(path):
-    if not _has('ffprobe'):
-        return None
-    r = subprocess.run(
-        ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
-         '-of', 'csv=p=0', str(path)], capture_output=True, text=True)
+    """Best-effort MP3 duration in seconds; None when no probe works.
+
+    The production server has no ffprobe on the SSH PATH, so fall back
+    to parsing ffmpeg's banner and then to mutagen before giving up —
+    a missing duration must never crash a successful generation run.
+    """
+    if _has('ffprobe'):
+        r = subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+             '-of', 'csv=p=0', str(path)], capture_output=True, text=True)
+        try:
+            return float(r.stdout.strip())
+        except ValueError:
+            pass
+    if _has('ffmpeg'):
+        import re
+        r = subprocess.run(['ffmpeg', '-i', str(path)],
+                           capture_output=True, text=True)
+        m = re.search(r'Duration: (\d+):(\d+):(\d+(?:\.\d+)?)', r.stderr)
+        if m:
+            hours, minutes, seconds = m.groups()
+            return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
     try:
-        return float(r.stdout.strip())
-    except ValueError:
+        from mutagen.mp3 import MP3
+        return float(MP3(path).info.length)
+    except Exception:
         return None
 
 
@@ -271,9 +289,10 @@ class Command(BaseCommand):
             duration = _duration(out_path)
             target = listening_data.TARGET_SECONDS.get(data['level'])
             self._store_duration(slug, duration)
+            duration_label = f'{duration:.1f}s' if duration else 'duration unknown'
             self.stdout.write(self.style.SUCCESS(
                 f'[ok] {slug} (level {data["level"]}, target {target}s): '
-                f'{duration:.1f}s via {backend} at speed {speed}'))
+                f'{duration_label} via {backend} at speed {speed}'))
         if failures:
             raise SystemExit(f'{len(failures)} dialogue(s) failed to generate.')
         call_command('collectstatic', '--noinput', verbosity=0)
