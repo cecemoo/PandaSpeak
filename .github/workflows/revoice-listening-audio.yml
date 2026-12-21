@@ -17,6 +17,9 @@ on:
         required: false
         default: ''
 
+permissions:
+  contents: write
+
 concurrency:
   group: pandaspeak-production-deploy
   cancel-in-progress: false
@@ -64,6 +67,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "No audio changes to commit."
           else
-            git commit -m "Re-voice Listening Practice audio with OpenAI TTS at 0.9 speed"
+            git commit -m "Re-voice Listening Practice audio with OpenAI TTS (per-level speed: L1 0.85, L2 0.92, L3 1.0)"
             git push
           fi
