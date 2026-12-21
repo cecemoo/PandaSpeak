@@ -80,7 +80,7 @@ class ListeningFlowTests(TestCase):
         ensure_listening_dialogues()
         dialogue.refresh_from_db()
         self.assertNotEqual(dialogue.script[0]['text'], '舊的')
-        self.assertEqual(dialogue.duration_seconds, 30.2)
+        self.assertEqual(dialogue.duration_seconds, 38.5)
 
     def test_list_page_renders_all_dialogues(self):
         response = self.client.get(reverse('listening_practice'))
@@ -123,7 +123,7 @@ class ListeningFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Check Answers')
         # None of the spoken lines may leak before the first submission.
-        self.assertNotContains(response, '我是新搬來的鄰居')
+        self.assertNotContains(response, '我是新鄰居')
         self.assertNotContains(response, 'Transcript')
 
     def test_perfect_score_records_attempt_and_reveals_transcript(self):
@@ -132,7 +132,7 @@ class ListeningFlowTests(TestCase):
         response = self.client.post(reverse('listening_dialogue', args=[self.dialogue.pk]), data)
         self.assertContains(response, 'You scored 3 / 3')
         self.assertContains(response, 'Transcript')
-        self.assertContains(response, '我是新搬來的鄰居')
+        self.assertContains(response, '我是新鄰居，我姓王')
         self.assertContains(response, 'Nǐ hǎo')  # pinyin in the transcript
         attempt = ListeningAttempt.objects.get(student=self.user, dialogue=self.dialogue)
         self.assertEqual(attempt.correct_count, 3)
