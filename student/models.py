@@ -844,7 +844,10 @@ class ListeningDialogue(models.Model):
         if self.audio:
             return self.audio.url
         from django.templatetags.static import static
-        return static(self.static_audio_path)
+        # Version query busts browser caches (static files are served with a
+        # multi-hour max-age, so a re-voiced file under the same name would
+        # otherwise keep playing the old copy). Bump on every re-voice.
+        return static(self.static_audio_path) + '?v=20261221'
 
     @property
     def duration_label(self):
