@@ -49,7 +49,7 @@ CATEGORIES = [
 DIALOGUES = [
     # ------------------------------------------------------------ Level 1
     {
-        'slug': 'new-neighbor', 'category': 'daily-conversation', 'level': 1, 'duration_seconds': 30.2,
+        'slug': 'new-neighbor', 'category': 'daily-conversation', 'level': 1, 'duration_seconds': 38.5,
         'title_en': 'Meeting the New Neighbor', 'title_zh': '認識新鄰居',
         'setting': 'Aunt Wang has just moved in. She meets her neighbour Xiao Lin outside their homes.',
         'speakers': {
@@ -84,7 +84,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'buying-fruit', 'category': 'shopping-money', 'level': 1, 'duration_seconds': 30.2,
+        'slug': 'buying-fruit', 'category': 'shopping-money', 'level': 1, 'duration_seconds': 41.8,
         'title_en': 'Buying Fruit at the Market', 'title_zh': '在市場買水果',
         'setting': 'Xiao Mei is buying fruit at a morning market stall.',
         'speakers': {
@@ -119,7 +119,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'ordering-noodles', 'category': 'restaurant', 'level': 1, 'duration_seconds': 27.3,
+        'slug': 'ordering-noodles', 'category': 'restaurant', 'level': 1, 'duration_seconds': 41.5,
         'title_en': 'Ordering Beef Noodles', 'title_zh': '點牛肉麵',
         'setting': 'Da Wei is ordering lunch at a small noodle shop.',
         'speakers': {
@@ -153,7 +153,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'seeing-the-doctor', 'category': 'health', 'level': 1, 'duration_seconds': 30.5,
+        'slug': 'seeing-the-doctor', 'category': 'health', 'level': 1, 'duration_seconds': 41.8,
         'title_en': 'Seeing the Doctor', 'title_zh': '看醫生',
         'setting': 'Xiao Yu has a cold and goes to see Dr Chen at a clinic.',
         'speakers': {
@@ -189,7 +189,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'in-the-elevator', 'category': 'daily-conversation', 'level': 1, 'duration_seconds': 29.6,
+        'slug': 'in-the-elevator', 'category': 'daily-conversation', 'level': 1, 'duration_seconds': 40.0,
         'title_en': 'Meeting a Neighbour in the Elevator', 'title_zh': '在電梯裡',
         'setting': 'Xiao Chen meets his neighbour Auntie Liu in the elevator in the morning.',
         'speakers': {
@@ -224,7 +224,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'buying-bread', 'category': 'shopping-money', 'level': 1, 'duration_seconds': 26.8,
+        'slug': 'buying-bread', 'category': 'shopping-money', 'level': 1, 'duration_seconds': 41.4,
         'title_en': 'Buying Bread at the Bakery', 'title_zh': '在麵包店買麵包',
         'setting': 'A Ming is buying bread at a bakery on his way home.',
         'speakers': {
@@ -257,7 +257,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'ordering-breakfast', 'category': 'restaurant', 'level': 1, 'duration_seconds': 25.0,
+        'slug': 'ordering-breakfast', 'category': 'restaurant', 'level': 1, 'duration_seconds': 40.5,
         'title_en': 'Ordering Breakfast', 'title_zh': '買早餐',
         'setting': 'Xiao Hua orders breakfast at a small breakfast shop before work.',
         'speakers': {
@@ -293,7 +293,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'taking-the-bus', 'category': 'travel-directions', 'level': 1, 'duration_seconds': 26.6,
+        'slug': 'taking-the-bus', 'category': 'travel-directions', 'level': 1, 'duration_seconds': 37.0,
         'title_en': 'Taking the Bus', 'title_zh': '坐公車',
         'setting': 'Xiao Ling asks the bus driver about getting to the park.',
         'speakers': {
@@ -329,7 +329,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'buying-a-metro-ticket', 'category': 'travel-directions', 'level': 1, 'duration_seconds': 28.1,
+        'slug': 'buying-a-metro-ticket', 'category': 'travel-directions', 'level': 1, 'duration_seconds': 38.6,
         'title_en': 'Buying a Metro Ticket', 'title_zh': '買捷運票',
         'setting': 'Da Ming asks a station clerk how to buy a metro ticket to Taipei Main Station.',
         'speakers': {
@@ -364,7 +364,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'toothache', 'category': 'health', 'level': 1, 'duration_seconds': 27.7,
+        'slug': 'toothache', 'category': 'health', 'level': 1, 'duration_seconds': 36.9,
         'title_en': 'A Toothache', 'title_zh': '牙痛',
         'setting': 'A Zhe goes to the dentist because his tooth hurts.',
         'speakers': {
@@ -400,7 +400,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'tomorrow-plans', 'category': 'making-plans', 'level': 1, 'duration_seconds': 26.1,
+        'slug': 'tomorrow-plans', 'category': 'making-plans', 'level': 1, 'duration_seconds': 39.9,
         'title_en': 'What Are You Doing Tomorrow?', 'title_zh': '明天做什麼',
         'setting': 'Xiao Mei and A Zhe talk about their plans for Saturday.',
         'speakers': {
@@ -435,7 +435,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'going-to-the-park', 'category': 'making-plans', 'level': 1, 'duration_seconds': 29.2,
+        'slug': 'going-to-the-park', 'category': 'making-plans', 'level': 1, 'duration_seconds': 38.8,
         'title_en': 'Going to the Park on Sunday', 'title_zh': '星期天去公園',
         'setting': 'A Ming invites Xiao Fen to go to the park on Sunday.',
         'speakers': {
@@ -472,7 +472,7 @@ DIALOGUES = [
     },
     # ------------------------------------------------------------ Level 2
     {
-        'slug': 'asking-the-way', 'category': 'travel-directions', 'level': 2, 'duration_seconds': 37.9,
+        'slug': 'asking-the-way', 'category': 'travel-directions', 'level': 2, 'duration_seconds': 46.4,
         'title_en': 'Asking the Way to the Station', 'title_zh': '問路去火車站',
         'setting': 'Xiao Chen asks a passer-by how to get to the train station.',
         'speakers': {
@@ -509,7 +509,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'weekend-movie-plans', 'category': 'making-plans', 'level': 2, 'duration_seconds': 34.0,
+        'slug': 'weekend-movie-plans', 'category': 'making-plans', 'level': 2, 'duration_seconds': 45.6,
         'title_en': 'Weekend Movie Plans', 'title_zh': '週末看電影',
         'setting': 'Xiao Fen invites A Zhe to see a new movie on Saturday.',
         'speakers': {
@@ -546,7 +546,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'at-the-pharmacy', 'category': 'health', 'level': 2, 'duration_seconds': 38.6,
+        'slug': 'at-the-pharmacy', 'category': 'health', 'level': 2, 'duration_seconds': 49.7,
         'title_en': 'At the Pharmacy', 'title_zh': '在藥局買藥',
         'setting': 'Xiao Jun feels unwell and asks a pharmacist for medicine.',
         'speakers': {
@@ -582,7 +582,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'buying-a-jacket', 'category': 'shopping-money', 'level': 2, 'duration_seconds': 46.5,
+        'slug': 'buying-a-jacket', 'category': 'shopping-money', 'level': 2, 'duration_seconds': 47.1,
         'title_en': 'Buying a Jacket', 'title_zh': '買外套',
         'setting': 'Xiao Hua is shopping for a winter jacket at a clothing shop.',
         'speakers': {
@@ -620,7 +620,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'eating-hotpot', 'category': 'restaurant', 'level': 2, 'duration_seconds': 39.0,
+        'slug': 'eating-hotpot', 'category': 'restaurant', 'level': 2, 'duration_seconds': 48.5,
         'title_en': 'Eating Hotpot', 'title_zh': '吃火鍋',
         'setting': 'Two friends, Xiao Ting and A Ming, are having dinner at a famous hotpot restaurant.',
         'speakers': {
@@ -655,7 +655,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'talking-about-weather', 'category': 'daily-conversation', 'level': 2, 'duration_seconds': 38.8,
+        'slug': 'talking-about-weather', 'category': 'daily-conversation', 'level': 2, 'duration_seconds': 46.7,
         'title_en': 'Talking About the Weather', 'title_zh': '聊天氣',
         'setting': 'Two colleagues, Xiao Wen and Da Wei, chat about the heavy rain after work.',
         'speakers': {
@@ -691,7 +691,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'visiting-a-friend', 'category': 'daily-conversation', 'level': 2, 'duration_seconds': 38.8,
+        'slug': 'visiting-a-friend', 'category': 'daily-conversation', 'level': 2, 'duration_seconds': 45.5,
         'title_en': 'Visiting a Friend’s New Home', 'title_zh': '去朋友家作客',
         'setting': 'A Guo visits Xiao Jun at her new flat for the first time.',
         'speakers': {
@@ -728,7 +728,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'exchanging-a-shirt', 'category': 'shopping-money', 'level': 2, 'duration_seconds': 39.1,
+        'slug': 'exchanging-a-shirt', 'category': 'shopping-money', 'level': 2, 'duration_seconds': 46.1,
         'title_en': 'Exchanging a Shirt', 'title_zh': '換襯衫',
         'setting': 'Xiao Yu goes back to a clothing shop to exchange a shirt that is too small.',
         'speakers': {
@@ -764,7 +764,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'booking-a-table', 'category': 'restaurant', 'level': 2, 'duration_seconds': 40.1,
+        'slug': 'booking-a-table', 'category': 'restaurant', 'level': 2, 'duration_seconds': 45.4,
         'title_en': 'Booking a Table by Phone', 'title_zh': '打電話訂位',
         'setting': 'Mr Chen phones a restaurant to book a table for his father’s birthday dinner.',
         'speakers': {
@@ -799,7 +799,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'taking-a-taxi', 'category': 'travel-directions', 'level': 2, 'duration_seconds': 37.1,
+        'slug': 'taking-a-taxi', 'category': 'travel-directions', 'level': 2, 'duration_seconds': 50.8,
         'title_en': 'Taking a Taxi', 'title_zh': '坐計程車',
         'setting': 'Xiao Ling takes a taxi to the train station during the evening rush hour.',
         'speakers': {
@@ -837,7 +837,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'health-check', 'category': 'health', 'level': 2, 'duration_seconds': 43.6,
+        'slug': 'health-check', 'category': 'health', 'level': 2, 'duration_seconds': 49.9,
         'title_en': 'Getting a Health Check', 'title_zh': '健康檢查',
         'setting': 'Mr Chen goes to a hospital for the health check he booked online.',
         'speakers': {
@@ -874,7 +874,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'planning-a-picnic', 'category': 'making-plans', 'level': 2, 'duration_seconds': 36.4,
+        'slug': 'planning-a-picnic', 'category': 'making-plans', 'level': 2, 'duration_seconds': 44.4,
         'title_en': 'Planning a Picnic', 'title_zh': '計畫野餐',
         'setting': 'Xiao Ting and A Kai plan a picnic by the river on Saturday.',
         'speakers': {
@@ -911,7 +911,7 @@ DIALOGUES = [
     },
     # ------------------------------------------------------------ Level 3
     {
-        'slug': 'old-friend-phone-call', 'category': 'daily-conversation', 'level': 3, 'duration_seconds': 49.8,
+        'slug': 'old-friend-phone-call', 'category': 'daily-conversation', 'level': 3, 'duration_seconds': 67.3,
         'title_en': 'Catching Up with an Old Friend', 'title_zh': '和老朋友聊天',
         'setting': 'Zhi Ming calls his old friend Mei Ling. She has news about her job.',
         'speakers': {
@@ -949,7 +949,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'changing-train-ticket', 'category': 'travel-directions', 'level': 3, 'duration_seconds': 51.8,
+        'slug': 'changing-train-ticket', 'category': 'travel-directions', 'level': 3, 'duration_seconds': 63.2,
         'title_en': 'Changing a Train Ticket', 'title_zh': '改火車票',
         'setting': 'Xiao Wu goes to the station counter to change his afternoon ticket to a morning train.',
         'speakers': {
@@ -986,7 +986,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'birthday-dinner-plan', 'category': 'making-plans', 'level': 3, 'duration_seconds': 53.1,
+        'slug': 'birthday-dinner-plan', 'category': 'making-plans', 'level': 3, 'duration_seconds': 63.5,
         'title_en': 'Planning a Birthday Dinner', 'title_zh': '計畫生日晚餐',
         'setting': 'Xiao An is planning a surprise birthday dinner for her mother and asks A Kai for advice.',
         'speakers': {
@@ -1022,7 +1022,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'old-classmate-reunion', 'category': 'daily-conversation', 'level': 3, 'duration_seconds': 59.7,
+        'slug': 'old-classmate-reunion', 'category': 'daily-conversation', 'level': 3, 'duration_seconds': 70.5,
         'title_en': 'Meeting an Old Classmate', 'title_zh': '遇到老同學',
         'setting': 'Mei Yu and Jian Hong, old university classmates, bump into each other at a café after almost ten years.',
         'speakers': {
@@ -1059,7 +1059,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'buying-a-phone', 'category': 'shopping-money', 'level': 3, 'duration_seconds': 56.4,
+        'slug': 'buying-a-phone', 'category': 'shopping-money', 'level': 3, 'duration_seconds': 70.9,
         'title_en': 'Buying a New Phone', 'title_zh': '買新手機',
         'setting': 'Xiao Wen shops for a new phone and asks about instalments, warranty and trading in her old phone.',
         'speakers': {
@@ -1099,7 +1099,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'opening-a-bank-account', 'category': 'shopping-money', 'level': 3, 'duration_seconds': 54.7,
+        'slug': 'opening-a-bank-account', 'category': 'shopping-money', 'level': 3, 'duration_seconds': 70.8,
         'title_en': 'Opening a Bank Account', 'title_zh': '去銀行開戶',
         'setting': 'Mr Chen opens an account at a bank and asks about cash cards and mobile banking.',
         'speakers': {
@@ -1138,7 +1138,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'vegetarian-dinner', 'category': 'restaurant', 'level': 3, 'duration_seconds': 48.1,
+        'slug': 'vegetarian-dinner', 'category': 'restaurant', 'level': 3, 'duration_seconds': 72.3,
         'title_en': 'Dinner with a Vegetarian Friend', 'title_zh': '和吃素的朋友吃飯',
         'setting': 'Xiao An asks a server which dishes are suitable for her vegetarian friend.',
         'speakers': {
@@ -1175,7 +1175,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'splitting-the-bill', 'category': 'restaurant', 'level': 3, 'duration_seconds': 54.6,
+        'slug': 'splitting-the-bill', 'category': 'restaurant', 'level': 3, 'duration_seconds': 73.0,
         'title_en': 'Who Pays the Bill?', 'title_zh': '誰來付錢',
         'setting': 'A Zhe and Xiao Fen finish dinner and politely argue over who should pay.',
         'speakers': {
@@ -1214,7 +1214,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'at-the-airport', 'category': 'travel-directions', 'level': 3, 'duration_seconds': 49.8,
+        'slug': 'at-the-airport', 'category': 'travel-directions', 'level': 3, 'duration_seconds': 72.8,
         'title_en': 'Checking In at the Airport', 'title_zh': '在機場辦登機',
         'setting': 'Xiao Ting checks in at the airport for an international flight.',
         'speakers': {
@@ -1254,7 +1254,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'visiting-a-patient', 'category': 'health', 'level': 3, 'duration_seconds': 52.4,
+        'slug': 'visiting-a-patient', 'category': 'health', 'level': 3, 'duration_seconds': 62.9,
         'title_en': 'Visiting a Friend in Hospital', 'title_zh': '去醫院探病',
         'setting': 'Xiao Ling and A Zhe go to the hospital to visit their friend Xiao Ming after his operation.',
         'speakers': {
@@ -1291,7 +1291,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'healthy-habits', 'category': 'health', 'level': 3, 'duration_seconds': 51.9,
+        'slug': 'healthy-habits', 'category': 'health', 'level': 3, 'duration_seconds': 73.0,
         'title_en': 'Talking to the Doctor About Healthy Habits', 'title_zh': '和醫生談健康習慣',
         'setting': 'Mr Chen gets his check-up results: his blood pressure is a little high, and the doctor advises him on daily habits.',
         'speakers': {
@@ -1330,7 +1330,7 @@ DIALOGUES = [
         ],
     },
     {
-        'slug': 'planning-a-trip', 'category': 'making-plans', 'level': 3, 'duration_seconds': 57.9,
+        'slug': 'planning-a-trip', 'category': 'making-plans', 'level': 3, 'duration_seconds': 73.4,
         'title_en': 'Planning a Trip to Taichung', 'title_zh': '計畫去台中旅行',
         'setting': 'Xiao Wen and Da Ming plan a three-day trip to Taichung during their days off next month.',
         'speakers': {
