@@ -6,6 +6,8 @@ skim past; it now opens a modal telling the new user to check their
 inbox and click the verification link, with the same guidance left on
 the page underneath once the popup is dismissed.
 """
+import re
+
 from django.core import mail
 from django.test import TestCase
 from django.urls import reverse
@@ -24,7 +26,15 @@ FORM_DATA = {
 class RegistrationVerificationPopupTests(TestCase):
     def _register(self, **overrides):
         data = dict(FORM_DATA, **overrides)
-        return self.client.post(reverse('register'), data)
+        response = self.client.post(reverse('register'), data)
+        if response.status_code == 302:
+            # Email-code step (Cece, 2026-12-26): the account — and so
+            # the verification popup page — comes only after the code.
+            code_mail = [m for m in mail.outbox
+                         if m.subject == 'Your PandaSpeak registration code'][-1]
+            code = re.search(r'\b(\d{6})\b', code_mail.body).group(1)
+            response = self.client.post(reverse('register_code'), {'code': code})
+        return response
 
     def test_successful_signup_shows_verification_popup(self):
         response = self._register()

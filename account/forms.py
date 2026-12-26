@@ -21,6 +21,16 @@ class CreateUserForm(UserCreationForm):
             raise forms.ValidationError('Please enter a valid email address.')
         if CustomUser.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError('An account with this email already exists.')
+        # Bogus-signup screening (Cece, 2026-12-26): throwaway inboxes
+        # and domains that cannot receive mail are rejected here, at
+        # the form, before anything is created.
+        from .email_checks import domain_can_receive_mail, is_disposable_domain
+        if is_disposable_domain(domain):
+            raise forms.ValidationError(
+                'This email service is not accepted. Please use a regular email address.')
+        if not domain_can_receive_mail(domain):
+            raise forms.ValidationError(
+                'This email domain cannot receive mail. Please check the address and try again.')
         return email
 
 class AddVocabCategoryForm(forms.ModelForm):

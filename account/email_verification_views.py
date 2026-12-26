@@ -1,17 +1,21 @@
 import logging
+import secrets
+from datetime import timedelta
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
 from django.core.mail import send_mail
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
 from .forms import CreateUserForm
-from .models import CustomUser, Notification
+from .models import CustomUser, Notification, PendingRegistration
 from .push import send_push_to_user
 
 logger = logging.getLogger(__name__)
@@ -137,6 +141,108 @@ def _send_teacher_stripe_reminder(request, user):
     )
 
 
+PENDING_SESSION_KEY = 'pending_registration_id'
+CODE_TTL_MINUTES = 10
+MAX_CODE_ATTEMPTS = 5
+MAX_CODE_RESENDS = 3
+
+
+def _new_code():
+    return f'{secrets.randbelow(1000000):06d}'
+
+
+def _send_registration_code(pending):
+    """Give the pending registration a fresh code and email it.
+
+    Only the hash is stored. Sending a new code invalidates the old
+    one and restarts the 10-minute window.
+    """
+    code = _new_code()
+    pending.code_hash = make_password(code)
+    pending.code_sent_at = timezone.now()
+    pending.attempts = 0
+    pending.save(update_fields=['code_hash', 'code_sent_at', 'attempts'])
+    send_mail(
+        subject='Your PandaSpeak registration code',
+        message=(
+            f'Hello {pending.first_name or "PandaSpeak learner"},\n\n'
+            'Enter this code on the PandaSpeak registration page to '
+            'confirm your email address:\n\n'
+            f'{code}\n\n'
+            'The code expires in 10 minutes. After it is accepted, we '
+            'will email you a verification link — click that link to '
+            'finish creating your account.\n\n'
+            'If you did not try to register with PandaSpeak, you can '
+            'ignore this email; no account will be created.\n\n'
+            'Best regards,\n'
+            'PandaSpeak\n'
+            'Learn Chinese. Speak with Confidence.\n'
+            'https://pandaspeak.org'
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[pending.email],
+        fail_silently=False,
+    )
+
+
+def _create_account_from_pending(request, pending):
+    """Create the (still inactive) account for a code-proven pending
+    registration and run the same follow-ups registration always ran:
+    verification-link email, teacher Stripe reminder, manager email
+    and notifications. The account activates only when the emailed
+    verification link is clicked (see verify_email)."""
+    new_user = CustomUser(
+        email=pending.email,
+        first_name=pending.first_name,
+        last_name=pending.last_name,
+        is_teacher=pending.is_teacher,
+        news_emails=pending.news_emails,
+    )
+    new_user.password = pending.password_hash
+    # Only registrations created through this flow start inactive.
+    # Existing users in the database are never modified.
+    new_user.is_active = False
+    new_user.save()
+
+    # Teachers do not participate in the student referral promotion.
+    if not new_user.is_teacher:
+        attach_referral_from_code(new_user, pending.referral_code)
+
+    _send_verification_email(request, new_user)
+
+    if new_user.is_teacher:
+        _send_teacher_stripe_reminder(request, new_user)
+
+    user_type = 'Teacher' if new_user.is_teacher else 'Student'
+    _send_manager_registration_email(new_user, user_type)
+    managers = CustomUser.objects.filter(is_staff=True, is_active=True)
+    registration_message = (
+        f'{new_user.get_full_name() or new_user.email} '
+        f'registered a new {user_type.lower()} account and is awaiting email verification.'
+    )
+    for manager in managers:
+        Notification.objects.create(
+            user=manager,
+            title='New Account Registration',
+            message=registration_message,
+            link=reverse('manager_dashboard'),
+        )
+        send_push_to_user(
+            manager,
+            'New Account Registration',
+            registration_message,
+            reverse('manager_dashboard'),
+        )
+
+    pending.delete()
+    request.session.pop(PENDING_SESSION_KEY, None)
+    response = render(request, 'account/verification_sent.html', {'email': new_user.email})
+    # The referral code is consumed by this registration; do not let the
+    # durable cookie attribute a second account from the same browser.
+    response.delete_cookie(REFERRAL_COOKIE_NAME)
+    return response
+
+
 def register(request):
     if request.user.is_authenticated:
         if request.user.is_staff:
@@ -149,51 +255,33 @@ def register(request):
     remember_referral(request, request.GET.get('ref', ''))
     form = CreateUserForm(request.POST or None)
     if request.method == 'POST' and form.is_valid():
-        new_user = form.save(commit=False)
-        # Only registrations created through this new flow start inactive.
-        # Existing users in the database are never modified.
-        new_user.is_active = False
-        new_user.save()
-
-        # Teachers do not participate in the student referral promotion.
-        if not new_user.is_teacher:
-            attach_referral_from_code(
-                new_user,
-                request.session.pop(REFERRAL_SESSION_KEY, '')
-                or request.COOKIES.get(REFERRAL_COOKIE_NAME, ''),
-            )
-
-        _send_verification_email(request, new_user)
-
-        if new_user.is_teacher:
-            _send_teacher_stripe_reminder(request, new_user)
-
-        user_type = 'Teacher' if new_user.is_teacher else 'Student'
-        _send_manager_registration_email(new_user, user_type)
-        managers = CustomUser.objects.filter(is_staff=True, is_active=True)
-        registration_message = (
-            f'{new_user.get_full_name() or new_user.email} '
-            f'registered a new {user_type.lower()} account and is awaiting email verification.'
+        # Cece (2026-12-26): the account is NOT created yet. The form
+        # data is parked as a pending registration and a 6-digit code
+        # is emailed; only entering the code creates the account (see
+        # register_code), and the account still needs the verification
+        # link click to activate.
+        cleaned = form.cleaned_data
+        referral_code = (
+            request.session.get(REFERRAL_SESSION_KEY, '')
+            or request.COOKIES.get(REFERRAL_COOKIE_NAME, '')
         )
-        for manager in managers:
-            Notification.objects.create(
-                user=manager,
-                title='New Account Registration',
-                message=registration_message,
-                link=reverse('manager_dashboard'),
-            )
-            send_push_to_user(
-                manager,
-                'New Account Registration',
-                registration_message,
-                reverse('manager_dashboard'),
-            )
-
-        response = render(request, 'account/verification_sent.html', {'email': new_user.email})
-        # The referral code is consumed by this registration; do not let the
-        # durable cookie attribute a second account from the same browser.
-        response.delete_cookie(REFERRAL_COOKIE_NAME)
-        return response
+        pending, _created = PendingRegistration.objects.update_or_create(
+            email=cleaned['email'],
+            defaults={
+                'first_name': cleaned.get('first_name', ''),
+                'last_name': cleaned.get('last_name', ''),
+                'password_hash': make_password(cleaned['password1']),
+                'is_teacher': bool(cleaned.get('is_teacher')),
+                'news_emails': bool(cleaned.get('news_emails')),
+                'referral_code': (referral_code or '')[:32],
+                'code_hash': '',
+                'resends': 0,
+                'created_at': timezone.now(),
+            },
+        )
+        _send_registration_code(pending)
+        request.session[PENDING_SESSION_KEY] = pending.pk
+        return redirect('register_code')
 
     response = render(request, 'account/register.html', {'RegisterForm': form})
     ref_code = (request.GET.get('ref') or '').strip()[:32]
@@ -209,6 +297,77 @@ def register(request):
             secure=bool(getattr(settings, 'SESSION_COOKIE_SECURE', False)),
         )
     return response
+
+
+def _pending_from_session(request):
+    pending_id = request.session.get(PENDING_SESSION_KEY)
+    if not pending_id:
+        return None
+    return PendingRegistration.objects.filter(pk=pending_id).first()
+
+
+def _code_expired(pending):
+    return timezone.now() > pending.code_sent_at + timedelta(minutes=CODE_TTL_MINUTES)
+
+
+def register_code(request):
+    """Second registration step: enter the emailed 6-digit code.
+
+    A correct, unexpired code creates the account (inactive) and moves
+    on to the verification-link step. Five wrong entries — or letting
+    the code expire for good — discards the pending registration.
+    """
+    pending = _pending_from_session(request)
+    if pending is None:
+        return redirect('register')
+    error = ''
+    if request.method == 'POST':
+        code = (request.POST.get('code') or '').strip()
+        if _code_expired(pending):
+            error = 'That code has expired. Send yourself a new code below.'
+        elif pending.attempts >= MAX_CODE_ATTEMPTS:
+            error = 'Too many incorrect codes. Please start registration again.'
+            pending.delete()
+            request.session.pop(PENDING_SESSION_KEY, None)
+            return redirect('register')
+        elif code and check_password(code, pending.code_hash):
+            return _create_account_from_pending(request, pending)
+        else:
+            pending.attempts += 1
+            pending.save(update_fields=['attempts'])
+            remaining = MAX_CODE_ATTEMPTS - pending.attempts
+            if remaining <= 0:
+                pending.delete()
+                request.session.pop(PENDING_SESSION_KEY, None)
+                messages.error(
+                    request,
+                    'Too many incorrect codes. Please start registration again.')
+                return redirect('register')
+            error = f'That code does not match. {remaining} attempt(s) left.'
+    return render(request, 'account/register_code.html', {
+        'email': pending.email,
+        'error': error,
+        'can_resend': pending.resends < MAX_CODE_RESENDS,
+    })
+
+
+def register_code_resend(request):
+    """Email a fresh registration code for the session's pending
+    registration (at most MAX_CODE_RESENDS times per registration)."""
+    pending = _pending_from_session(request)
+    if pending is not None and request.method == 'POST':
+        if pending.resends < MAX_CODE_RESENDS:
+            pending.resends += 1
+            pending.save(update_fields=['resends'])
+            try:
+                _send_registration_code(pending)
+                messages.success(request, 'A new code was sent to your email.')
+            except Exception:
+                logger.exception('Registration code resend failed for %s', pending.email)
+                messages.error(request, 'The code could not be sent. Please try again.')
+        else:
+            messages.error(request, 'No more codes can be sent. Please start registration again.')
+    return redirect('register_code')
 
 
 def verify_email(request, uidb64, token):

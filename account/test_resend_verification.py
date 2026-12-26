@@ -27,6 +27,13 @@ class ResendVerificationTests(TestCase):
             'password1': 'Str0ng!Passw0rd',
             'password2': 'Str0ng!Passw0rd',
         })
+        self.assertEqual(resp.status_code, 302)  # on to the code page
+        # Email-code step (Cece, 2026-12-26): the account is created
+        # only when the emailed code is entered.
+        code_mail = [m for m in mail.outbox
+                     if m.subject == 'Your PandaSpeak registration code'][-1]
+        code = re.search(r'\b(\d{6})\b', code_mail.body).group(1)
+        resp = self.client.post(reverse('register_code'), {'code': code})
         self.assertEqual(resp.status_code, 200)
 
     def test_form_page_loads(self):

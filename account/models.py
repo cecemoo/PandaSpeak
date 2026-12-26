@@ -245,3 +245,34 @@ class VisitorAction(models.Model):
     class Meta:
         unique_together = ('visitor_key', 'action', 'date')
         ordering = ['-date']
+
+
+class PendingRegistration(models.Model):
+    """A registration that has passed the form but not the email code.
+
+    Cece (2026-12-26): no account is created until the visitor proves
+    they control the email address by entering the 6-digit code we
+    send. The form data lives here (password already hashed) and the
+    CustomUser is only created once the code checks out; the account
+    then still starts inactive and must be activated through the
+    emailed verification link, exactly as before.
+    """
+
+    email = models.EmailField(unique=True)
+    first_name = models.CharField(max_length=100)
+    last_name = models.CharField(max_length=120)
+    password_hash = models.CharField(max_length=255)
+    is_teacher = models.BooleanField(default=False)
+    news_emails = models.BooleanField(default=False)
+    referral_code = models.CharField(max_length=32, blank=True, default='')
+    code_hash = models.CharField(max_length=255)
+    code_sent_at = models.DateTimeField(default=timezone.now)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    resends = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Pending registration for {self.email}'

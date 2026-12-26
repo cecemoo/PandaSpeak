@@ -5,6 +5,7 @@ These exercise the LIVE registration view
 (account.email_verification_views.register), which creates the account
 inactive and sends the user a verification email.
 """
+import re
 from unittest.mock import patch
 
 from django.core import mail
@@ -23,13 +24,23 @@ FORM_DATA = {
 }
 
 
+def _register_fully(client, data):
+    """Submit the form, then enter the emailed code: the account (and
+    the support notification) is created at the code step."""
+    client.post(reverse('register'), data)
+    code_mail = [m for m in mail.outbox
+                 if m.subject == 'Your PandaSpeak registration code'][-1]
+    code = re.search(r'\b(\d{6})\b', code_mail.body).group(1)
+    return client.post(reverse('register_code'), {'code': code})
+
+
 def _support_messages():
     return [m for m in mail.outbox if m.to == ['pandaspeaksupport@gmail.com']]
 
 
 class RegistrationNotificationTests(TestCase):
     def test_registration_emails_support_inbox(self):
-        response = self.client.post(reverse('register'), FORM_DATA)
+        response = _register_fully(self.client, FORM_DATA)
         self.assertEqual(response.status_code, 200)  # "verification sent" page
         user = CustomUser.objects.get(email='newstudent@example.com')
         self.assertFalse(user.is_active)  # awaiting email verification
@@ -38,8 +49,11 @@ class RegistrationNotificationTests(TestCase):
         self.assertEqual(support[0].subject, 'New PandaSpeak Account Registration')
         self.assertIn('newstudent@example.com', support[0].body)
         self.assertIn('Student', support[0].body)
-        # The user still gets their own verification email too.
-        user_mail = [m for m in mail.outbox if m.to == ['newstudent@example.com']]
+        # The user still gets their own verification email too
+        # (separately from the registration code email).
+        user_mail = [m for m in mail.outbox
+                     if m.to == ['newstudent@example.com']
+                     and m.subject == 'Verify Your PandaSpeak Email']
         self.assertEqual(len(user_mail), 1)
 
     def test_support_email_failure_does_not_break_registration(self):
@@ -50,7 +64,7 @@ class RegistrationNotificationTests(TestCase):
 
         with patch('account.email_verification_views.send_mail',
                    side_effect=flaky_send_mail):
-            response = self.client.post(reverse('register'), FORM_DATA)
+            response = _register_fully(self.client, FORM_DATA)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(CustomUser.objects.filter(
             email='newstudent@example.com').exists())

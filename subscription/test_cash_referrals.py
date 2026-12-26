@@ -7,11 +7,13 @@ the dashboard card on both dashboards. All Stripe/PayPal calls are mocked.
 """
 import io
 import json
+import re
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -28,6 +30,15 @@ from .referrals import (
 )
 
 User = get_user_model()
+
+def _finish_registration(client):
+    """Complete the email-code step (Cece, 2026-12-26): submitting the
+    register form only emails a 6-digit code; the account is created
+    when the code is entered on the code page."""
+    code_mail = [m for m in mail.outbox
+                 if m.subject == 'Your PandaSpeak registration code'][-1]
+    code = re.search(r'\b(\d{6})\b', code_mail.body).group(1)
+    return client.post(reverse('register_code'), {'code': code})
 PASSWORD = "PandaSpeak!2026x"
 
 
@@ -561,10 +572,11 @@ class ReferralChainEndToEndTests(TestCase):
             if browse_first:
                 client.get(reverse("home"))
                 client.get(register_url)
-        return client.post(register_url, {
+        client.post(register_url, {
             "email": email, "first_name": "New", "last_name": "Student",
             "password1": PASSWORD, "password2": PASSWORD,
         })
+        return _finish_registration(client)
 
     def _pay(self, user, invoice_id, purpose, sub_id, amount_paid):
         invoice = {
@@ -646,6 +658,7 @@ class ReferralChainEndToEndTests(TestCase):
             "email": "chain-student-two@example.com", "first_name": "New",
             "last_name": "Student", "password1": PASSWORD, "password2": PASSWORD,
         })
+        _finish_registration(client)
         student = User.objects.get(email="chain-student-two@example.com")
         self.assertEqual(Referral.objects.get(referred_user=student).referrer, self.referrer_b)
 
