@@ -4,6 +4,10 @@
 {% load crispy_forms_tags %}
 
 {% block content %}
+<style>
+    .collapse-chevron { transition: transform .2s ease; }
+    [aria-expanded="true"] .collapse-chevron { transform: rotate(180deg); }
+</style>
 <main class="main">
 
     <!-- Page Title -->
@@ -34,9 +38,16 @@
         <div class="container" data-aos="fade-up">
             <p>Here you can view all bookings for your courses.</p>
             <div class="card">
-                <div class="card-header">
-                    <h2 class="h5 mb-0">Recent Student Bookings</h2>
+                <div class="card-header p-0">
+                    <button class="btn btn-link text-decoration-none text-start w-100 d-flex align-items-center gap-2 px-3 py-2"
+                        type="button" data-bs-toggle="collapse" data-bs-target="#recent-bookings-collapse"
+                        aria-expanded="false" aria-controls="recent-bookings-collapse">
+                        <span class="h5 mb-0 text-body">Recent Student Bookings</span>
+                        {% if bookings %}<span class="badge bg-primary rounded-pill">{{ bookings|length }}</span>{% endif %}
+                        <i class="bi bi-chevron-down ms-auto collapse-chevron"></i>
+                    </button>
                 </div>
+                <div class="collapse" id="recent-bookings-collapse">
                 <div class="card-body">
                     {% if bookings %}
                     <div class="table-responsive">
@@ -84,9 +95,10 @@
                     </div>
                     {% else %}
                     <p class="mb-0">
-                        There are no student bookings yet.
+                        There are no upcoming student bookings.
                     </p>
                     {% endif %}
+                </div>
                 </div>
             </div>
     </section><!-- /Course Bookings Section -->
@@ -117,8 +129,15 @@
                     {% endif %}
                 </div>
 
-                <h6 class="mb-2">Upcoming Time Slots <small class="text-muted">({{ course.timezone_name }})</small></h6>
                 {% if course.upcoming_slots %}
+                <button class="btn btn-link text-decoration-none text-start w-100 d-flex align-items-center gap-2 px-0 py-1"
+                    type="button" data-bs-toggle="collapse" data-bs-target="#upcoming-slots-{{ course.id }}"
+                    aria-expanded="false" aria-controls="upcoming-slots-{{ course.id }}">
+                    <span class="h6 mb-0 text-body">Upcoming Time Slots <small class="text-muted">({{ course.timezone_name }})</small></span>
+                    <span class="badge bg-primary rounded-pill">{{ course.upcoming_slots|length }}</span>
+                    <i class="bi bi-chevron-down ms-auto collapse-chevron"></i>
+                </button>
+                <div class="collapse" id="upcoming-slots-{{ course.id }}">
                 <ul class="list-group list-group-flush">
                     {% for slot in course.upcoming_slots %}
                     <li class="list-group-item d-flex flex-wrap align-items-center gap-2 px-0">
@@ -147,7 +166,9 @@
                     </li>
                     {% endfor %}
                 </ul>
+                </div>
                 {% else %}
+                <h6 class="mb-2">Upcoming Time Slots <small class="text-muted">({{ course.timezone_name }})</small></h6>
                 <p class="text-muted mb-0">No upcoming time slots. Use “Add Time Slots” to add one.</p>
                 {% endif %}
             </div>

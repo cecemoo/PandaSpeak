@@ -313,10 +313,16 @@ def teacher_course_bookings(request):
             except ZoneInfoNotFoundError:
                 teacher_tz = ZoneInfo(settings.TIME_ZONE)
                 timezone_name = settings.TIME_ZONE
+        today_local = timezone.localtime(now, teacher_tz).date()
         upcoming_slots = []
         for slot in course.time_slots.filter(end_time__gte=now).order_by("start_time"):
             slot.local_start = timezone.localtime(slot.start_time, teacher_tz)
             slot.local_end = timezone.localtime(slot.end_time, teacher_tz)
+            # Cece (2026-12-30): show only from the present day forward —
+            # slots from earlier days are not listed, even if one is
+            # still running past midnight.
+            if slot.local_start.date() < today_local:
+                continue
             slot.booked_count = slot.bookings.filter(status="confirmed").count()
             upcoming_slots.append(slot)
         course.upcoming_slots = upcoming_slots
@@ -332,6 +338,16 @@ def teacher_course_bookings(request):
 
     add_teacher_local_times(
         bookings, viewer_name=detected_name, viewer_tz=detected_tz)
+    # Cece (2026-12-30): only bookings from the present day forward are
+    # shown; bookings whose class day has passed are not listed. "Today"
+    # is taken in each booking's own display time zone, the same frame
+    # its class time is shown in.
+    bookings = [
+        booking
+        for booking in bookings
+        if booking.teacher_local_start.date()
+        >= timezone.localtime(now, booking.teacher_local_start.tzinfo).date()
+    ]
     context = {
         "courses": courses,
         "bookings": bookings,
