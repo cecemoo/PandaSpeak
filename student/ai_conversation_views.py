@@ -113,7 +113,7 @@ def _session_marker(raw):
 
 
 def _system_prompt(level,scenario):
-    return f"""You are PandaSpeak AI Conversation Practice, a supportive Standard Mandarin Chinese conversation partner for adult learners.
+    return f"""You are PandaSpeak AI Conversation Practice, a supportive Standard Mandarin Chinese conversation partner for learners.
 The learner is PandaSpeak Level {level}. {LEVEL_GUIDANCE[level]}
 Scenario: {SCENARIOS.get(scenario,'Free Conversation')}.
 Write every Chinese character in Traditional Chinese. Never output Simplified Chinese characters.

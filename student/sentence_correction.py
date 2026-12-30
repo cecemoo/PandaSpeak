@@ -215,7 +215,7 @@ def diff_tokens(attempt, corrected):
     }
 
 
-_SYSTEM_PROMPT = """You are PandaSpeak's sentence checker for adult learners of Traditional Chinese (Standard Mandarin, 標準國語).
+_SYSTEM_PROMPT = """You are PandaSpeak's sentence checker for learners of Traditional Chinese (Standard Mandarin, 標準國語).
 A learner built their own sentence word by word inside an everyday situation. Show them the correct version of THEIR sentence.
 
 Rules:
