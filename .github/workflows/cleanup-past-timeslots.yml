@@ -1,0 +1,43 @@
+name: Clean up past unbooked time slots (one-off)
+
+# One-off job (added 2026-12-30 at Cece's request: "Delete all classes in
+# the past from the system and only keep the ones booked"). Runs the
+# cleanup_past_timeslots management command on the production server.
+# Defaults to a dry run that only reports counts; set commit=true to
+# actually delete. Slots with any booking record are always kept.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Set true to actually delete (false = dry-run counts only)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pandaspeak-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Set up SSH key
+        run: |
+          echo "${{ secrets.EC2_SSH_KEY }}" > "$HOME/ec2_key.pem"
+          chmod 600 "$HOME/ec2_key.pem"
+
+      - name: Run cleanup on EC2
+        run: |
+          COMMIT_ARG=""
+          if [ "${{ inputs.commit }}" = "true" ]; then
+            COMMIT_ARG="--commit"
+          fi
+          ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "cd ~/PandaSpeak && git pull origin main && source venv/bin/activate && python manage.py cleanup_past_timeslots $COMMIT_ARG"
