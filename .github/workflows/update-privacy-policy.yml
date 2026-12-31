@@ -1,0 +1,43 @@
+name: Update Privacy Policy content (one-off)
+
+# One-off job (added 2026-12-31 at Cece's request: the Terms and
+# Privacy Policy must state that PandaSpeak never sells user
+# information to third parties, and explain the birthday/age use).
+# Runs the update_privacy_policy management command on the production
+# server. Defaults to a dry run; set commit=true to write.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Set true to actually update (false = dry-run report only)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pandaspeak-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Set up SSH key
+        run: |
+          echo "${{ secrets.EC2_SSH_KEY }}" > "$HOME/ec2_key.pem"
+          chmod 600 "$HOME/ec2_key.pem"
+
+      - name: Run update on EC2
+        run: |
+          COMMIT_ARG=""
+          if [ "${{ inputs.commit }}" = "true" ]; then
+            COMMIT_ARG="--commit"
+          fi
+          ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "cd ~/PandaSpeak && git pull origin main && source venv/bin/activate && python manage.py update_privacy_policy $COMMIT_ARG"
