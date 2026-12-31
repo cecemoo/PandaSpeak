@@ -111,7 +111,10 @@ def study_buddy_home(request):
     # never anyone with a block between you, never your current buddy.
     # Pairing indicators (Cece, 2026-12-31): same learning level first,
     # then age — classmates closest to the viewer's age come first, and
-    # anyone within five years is flagged "similar age".
+    # anyone within five years is flagged "similar age". Ages are never
+    # exposed: no entry carries anyone's age, and a student who turned
+    # age matching off (use_age_for_matching) is treated as ageless —
+    # their age is not used for anyone's matching, nor theirs.
     discover = []
     if profile.opted_in:
         blocked_ids = set(BuddyBlock.objects.filter(blocker=user)
@@ -127,7 +130,9 @@ def study_buddy_home(request):
                 continue
             same_level = student.learning_level == user.learning_level
             age_diff = None
-            if user.current_age is not None and student.current_age is not None:
+            if (profile.use_age_for_matching and cand.use_age_for_matching
+                    and user.current_age is not None
+                    and student.current_age is not None):
                 age_diff = abs(user.current_age - student.current_age)
             pending = _pending_between(user, student)
             discover.append({
@@ -137,7 +142,6 @@ def study_buddy_home(request):
                 'level': student.learning_level,
                 'level_label': LEVELS.get(student.learning_level, student.learning_level),
                 'same_level': same_level,
-                'age': student.current_age,
                 'age_diff': age_diff,
                 'close_age': age_diff is not None and age_diff <= 5,
                 'has_buddy': current_pair(student) is not None,
@@ -309,6 +313,8 @@ def study_buddy_identity(request):
 
     profile.nickname = nickname
     profile.nickname_only = nickname_only
+    if 'age_matching_present' in request.POST:
+        profile.use_age_for_matching = request.POST.get('use_age_for_matching') == '1'
     if processed_upload is not None:
         if profile.image_upload:
             profile.image_upload.delete(save=False)
@@ -387,6 +393,8 @@ def identity_setup(request):
 
     profile.nickname = nickname
     profile.nickname_only = request.POST.get('nickname_only') == '1'
+    if 'age_matching_present' in request.POST:
+        profile.use_age_for_matching = request.POST.get('use_age_for_matching') == '1'
     if processed_upload is not None:
         if profile.image_upload:
             profile.image_upload.delete(save=False)

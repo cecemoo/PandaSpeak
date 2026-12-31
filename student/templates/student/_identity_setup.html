@@ -51,7 +51,12 @@
           <span class="input-group-text">Birthday</span>
           <input type="date" name="date_of_birth" value="{{ identity_profile.student.date_of_birth|date:'Y-m-d' }}" class="form-control">
         </div>
-        <p class="mb-2" style="font-size:.85rem">Your age helps match you with a Study Buddy near your age.</p>
+        <div class="form-check mb-2">
+          <input type="hidden" name="age_matching_present" value="1">
+          <input type="checkbox" name="use_age_for_matching" value="1" class="form-check-input" id="identity-use-age" {% if identity_profile.use_age_for_matching or not identity_profile %}checked{% endif %}>
+          <label class="form-check-label" for="identity-use-age">Use my age to match me with a Study Buddy near my age</label>
+        </div>
+        <p class="mb-2" style="font-size:.85rem">Your age itself is never shown to other students — it is only used for matching, and you can turn that off here anytime.</p>
         <div class="identity-setup-actions">
           <button type="submit" class="btn btn-success rounded-pill">{% if identity_set %}Save Changes{% else %}Save my identity{% endif %}</button>
         </div>

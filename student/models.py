@@ -331,6 +331,12 @@ class StudyBuddyProfile(models.Model):
     discoverable as potential buddies."""
     student = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='study_buddy_profile')
     opted_in = models.BooleanField(default=False)
+    # Age privacy (Cece, 2026-12-31): a student's age is NEVER shown
+    # to other students. It is only used internally as a pairing
+    # indicator, and only while this is on — a student (seniors in
+    # particular) can turn it off and their age is then not used for
+    # matching at all, in either direction.
+    use_age_for_matching = models.BooleanField(default=True)
     nickname = models.CharField(max_length=30, blank=True, default='')
     nickname_only = models.BooleanField(default=False)
     IMAGE_TYPE_CHOICES = [

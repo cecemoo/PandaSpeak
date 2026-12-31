@@ -14,7 +14,8 @@ class CreateUserForm(UserCreationForm):
         label='Birthday',
         widget=forms.DateInput(attrs={'type': 'date'}),
         help_text='Students: please enter your birthday — your age helps '
-                  'match you with a Study Buddy near your age.',
+                  'match you with a Study Buddy near your age. Your age '
+                  'is never shown to other students.',
     )
 
     class Meta:

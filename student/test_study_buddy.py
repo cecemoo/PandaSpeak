@@ -980,7 +980,36 @@ class StudyBuddyAgeIndicatorTests(TestCase):
         self.assertEqual(by_name['Carol Student']['age_diff'], 20)
         self.assertIsNone(by_name['Dan Student']['age_diff'])
         self.assertContains(response, 'Similar age')
-        self.assertContains(response, 'Age ')
+        # Privacy (Cece, 2026-12-31): nobody's exact age is ever shown.
+        self.assertNotContains(response, f'Age {self.bob.current_age}')
+        self.assertNotContains(response, f'Age {self.carol.current_age}')
+        for entry in discover:
+            self.assertNotIn('age', entry)
+
+    def test_age_matching_opt_out_hides_and_unmatches(self):
+        profile = self.carol.study_buddy_profile
+        profile.use_age_for_matching = False
+        profile.save(update_fields=['use_age_for_matching'])
+        response = self.client.get(reverse('study_buddy'))
+        discover = response.context['discover']
+        by_name = {entry['name']: entry for entry in discover}
+        # Carol opted out: no age signal for her at all.
+        self.assertIsNone(by_name['Carol Student']['age_diff'])
+        self.assertFalse(by_name['Carol Student']['close_age'])
+        self.assertNotContains(response, f'Age {self.carol.current_age}')
+
+    def test_age_matching_checkbox_saves_from_identity_form(self):
+        self.client.post(reverse('identity_setup'), {
+            'nickname': 'Al', 'date_of_birth': '2000-06-15',
+            'age_matching_present': '1'})
+        profile = self.alice.study_buddy_profile
+        profile.refresh_from_db()
+        self.assertFalse(profile.use_age_for_matching)
+        self.client.post(reverse('identity_setup'), {
+            'nickname': 'Al', 'date_of_birth': '2000-06-15',
+            'age_matching_present': '1', 'use_age_for_matching': '1'})
+        profile.refresh_from_db()
+        self.assertTrue(profile.use_age_for_matching)
 
     def test_identity_setup_saves_birthday(self):
         import datetime
