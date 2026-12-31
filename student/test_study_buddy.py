@@ -998,6 +998,16 @@ class StudyBuddyAgeIndicatorTests(TestCase):
         self.assertFalse(by_name['Carol Student']['close_age'])
         self.assertNotContains(response, f'Age {self.carol.current_age}')
 
+    def test_student_without_birthday_can_pair_with_anyone(self):
+        # Cece (2026-12-31): a student who never registered an age can
+        # be paired with anyone — no birthday on file never blocks an
+        # invitation or a pairing; age only orders the finder.
+        dan_client = Client()
+        dan_client.force_login(self.dan)
+        pair = _pair_up(self.client, dan_client, self.alice, self.dan)
+        self.assertIsNotNone(pair)
+        self.assertEqual(current_pair(self.alice), pair)
+
     def test_age_matching_checkbox_saves_from_identity_form(self):
         self.client.post(reverse('identity_setup'), {
             'nickname': 'Al', 'date_of_birth': '2000-06-15',
