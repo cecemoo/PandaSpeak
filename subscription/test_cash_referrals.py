@@ -575,6 +575,7 @@ class ReferralChainEndToEndTests(TestCase):
         client.post(register_url, {
             "email": email, "first_name": "New", "last_name": "Student",
             "password1": PASSWORD, "password2": PASSWORD,
+            "date_of_birth": "2001-02-03",
         })
         return _finish_registration(client)
 
@@ -657,6 +658,7 @@ class ReferralChainEndToEndTests(TestCase):
         client.post(register_url, {
             "email": "chain-student-two@example.com", "first_name": "New",
             "last_name": "Student", "password1": PASSWORD, "password2": PASSWORD,
+            "date_of_birth": "2001-02-03",
         })
         _finish_registration(client)
         student = User.objects.get(email="chain-student-two@example.com")

@@ -8,7 +8,7 @@ created only when the code is entered. The account still starts
 inactive and activates through the emailed verification link.
 """
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.core import mail
@@ -24,6 +24,7 @@ FORM_DATA = {
     'last_name': 'User',
     'password1': 'Str0ng!Passw0rd',
     'password2': 'Str0ng!Passw0rd',
+    'date_of_birth': '2000-05-04',
 }
 
 
@@ -156,3 +157,42 @@ class EmailCodeStepTests(TestCase):
         user = CustomUser.objects.get(email='codeteacher@example.com')
         self.assertTrue(user.is_teacher)
         self.assertFalse(user.is_active)
+
+
+class BirthdayOnRegisterTests(TestCase):
+    """Birthday on the register form (Cece, 2026-12-31): students give
+    their birthday; the age derived from it is a Study Buddy pairing
+    indicator. Required for students, optional for teachers."""
+
+    def _submit_form(self, **overrides):
+        return self.client.post(reverse('register'), dict(FORM_DATA, **overrides))
+
+    def test_birthday_reaches_the_created_account(self):
+        self._submit_form()
+        pending = PendingRegistration.objects.get(email='codeuser@example.com')
+        self.assertEqual(pending.date_of_birth, date(2000, 5, 4))
+        self.client.post(reverse('register_code'), {'code': _latest_code()})
+        user = CustomUser.objects.get(email='codeuser@example.com')
+        self.assertEqual(user.date_of_birth, date(2000, 5, 4))
+        self.assertIsNotNone(user.current_age)
+
+    def test_student_without_birthday_is_rejected(self):
+        data = dict(FORM_DATA)
+        del data['date_of_birth']
+        response = self.client.post(reverse('register'), data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Please enter your birthday')
+        self.assertFalse(PendingRegistration.objects.exists())
+
+    def test_teacher_without_birthday_is_allowed(self):
+        data = dict(FORM_DATA)
+        del data['date_of_birth']
+        data['is_teacher'] = 'true'
+        response = self.client.post(reverse('register'), data)
+        self.assertRedirects(response, reverse('register_code'))
+
+    def test_future_birthday_is_rejected(self):
+        response = self._submit_form(date_of_birth='2999-01-01')
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'cannot be in the future')
+        self.assertFalse(PendingRegistration.objects.exists())

@@ -109,6 +109,9 @@ def study_buddy_home(request):
 
     # Discoverable buddies: opted-in students only, never yourself,
     # never anyone with a block between you, never your current buddy.
+    # Pairing indicators (Cece, 2026-12-31): same learning level first,
+    # then age — classmates closest to the viewer's age come first, and
+    # anyone within five years is flagged "similar age".
     discover = []
     if profile.opted_in:
         blocked_ids = set(BuddyBlock.objects.filter(blocker=user)
@@ -123,6 +126,9 @@ def study_buddy_home(request):
             if student.pk in blocked_ids or (buddy and student.pk == buddy.pk):
                 continue
             same_level = student.learning_level == user.learning_level
+            age_diff = None
+            if user.current_age is not None and student.current_age is not None:
+                age_diff = abs(user.current_age - student.current_age)
             pending = _pending_between(user, student)
             discover.append({
                 'user': student,
@@ -131,10 +137,19 @@ def study_buddy_home(request):
                 'level': student.learning_level,
                 'level_label': LEVELS.get(student.learning_level, student.learning_level),
                 'same_level': same_level,
+                'age': student.current_age,
+                'age_diff': age_diff,
+                'close_age': age_diff is not None and age_diff <= 5,
                 'has_buddy': current_pair(student) is not None,
                 'pending': pending,
                 'pending_incoming': bool(pending and pending.receiver == user),
             })
+        discover.sort(key=lambda entry: (
+            not entry['same_level'],
+            entry['age_diff'] is None,
+            entry['age_diff'] if entry['age_diff'] is not None else 0,
+            entry['name'].lower(),
+        ))
 
     progress_rows = []
     weekly = None
@@ -213,11 +228,52 @@ def study_buddy_opt_in(request):
     return redirect('study_buddy')
 
 
+def _parse_birthday(request):
+    """Parse the optional birthday field shared by the identity forms.
+
+    The birthday lives on the user (it normally comes from the
+    register form); these forms let students who registered before it
+    existed — or who need to correct it — set it. Returns (dob,
+    error): a blank field leaves/clears it (None, None); anything
+    else must be a real date, not in the future, at most 120 years ago.
+    """
+    raw = (request.POST.get('date_of_birth') or '').strip()
+    if raw == '':
+        return None, None
+    import datetime
+    try:
+        dob = datetime.date.fromisoformat(raw)
+    except ValueError:
+        return None, 'Please enter a valid birthday.'
+    today = datetime.date.today()
+    if dob > today:
+        return None, 'Your birthday cannot be in the future.'
+    age = (today.year - dob.year
+           - ((today.month, today.day) < (dob.month, dob.day)))
+    if age > 120:
+        return None, 'Please check your birthday — that makes you over 120 years old.'
+    return dob, None
+
+
+def _save_birthday(request, dob):
+    """Store the parsed birthday on the user, when the form sent one."""
+    if 'date_of_birth' not in request.POST:
+        return
+    user = request.user
+    if user.date_of_birth != dob:
+        user.date_of_birth = dob
+        user.save(update_fields=['date_of_birth'])
+
+
 @login_required
 @subscription_required
 @require_POST
 def study_buddy_identity(request):
     profile = get_or_create_profile(request.user)
+    birthday, birthday_error = _parse_birthday(request)
+    if birthday_error:
+        messages.error(request, birthday_error)
+        return redirect('study_buddy')
     nickname = (request.POST.get('nickname') or '').strip()
     nickname_only = request.POST.get('nickname_only') == '1'
     if len(nickname) > 30:
@@ -265,6 +321,7 @@ def study_buddy_identity(request):
         profile.image_type = choice_type
         profile.image_key = choice_key
     profile.save()
+    _save_birthday(request, birthday)
     if nickname_only:
         messages.success(request, f'Saved! Other students now see you as “{nickname}”.')
     elif nickname:
@@ -293,6 +350,10 @@ def identity_setup(request):
     on the dashboard (the success page cannot be re-rendered without
     its payment parameters)."""
     profile = get_or_create_profile(request.user)
+    birthday, birthday_error = _parse_birthday(request)
+    if birthday_error:
+        messages.error(request, birthday_error)
+        return redirect('student_dashboard')
     nickname = (request.POST.get('nickname') or '').strip()
     if not nickname:
         messages.error(request, 'Please choose a nickname — it is how '
@@ -338,6 +399,7 @@ def identity_setup(request):
         profile.image_type = choice_type
         profile.image_key = choice_key
     profile.save()
+    _save_birthday(request, birthday)
     messages.success(request, 'Identity saved! You now appear as '
                               f'“{profile.public_name(display_name(request.user))}” '
                               'in meeting rooms, on the leaderboard and in Study Buddy.')

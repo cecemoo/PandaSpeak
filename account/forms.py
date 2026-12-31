@@ -6,9 +6,43 @@ from django import forms
 from teacher.models import VocabularyCategory, SentenceCategory, IdiomCategory
 
 class CreateUserForm(UserCreationForm):
+    # Birthday (Cece, 2026-12-31): students register with their
+    # birthday; the age from it is a Study Buddy pairing indicator.
+    # Required for students, optional for teachers (see clean()).
+    date_of_birth = forms.DateField(
+        required=False,
+        label='Birthday',
+        widget=forms.DateInput(attrs={'type': 'date'}),
+        help_text='Students: please enter your birthday — your age helps '
+                  'match you with a Study Buddy near your age.',
+    )
+
     class Meta:
         model = CustomUser
-        fields = ['email', 'first_name', 'last_name', 'password1', 'password2', 'is_teacher', 'news_emails']
+        fields = ['email', 'first_name', 'last_name', 'password1', 'password2', 'is_teacher', 'date_of_birth', 'news_emails']
+
+    def clean_date_of_birth(self):
+        dob = self.cleaned_data.get('date_of_birth')
+        if dob is None:
+            return dob
+        from datetime import date
+        today = date.today()
+        if dob > today:
+            raise forms.ValidationError('Your birthday cannot be in the future.')
+        age = (today.year - dob.year
+               - ((today.month, today.day) < (dob.month, dob.day)))
+        if age > 120:
+            raise forms.ValidationError('Please check your birthday — that makes you over 120 years old.')
+        return dob
+
+    def clean(self):
+        cleaned = super().clean()
+        if not cleaned.get('is_teacher') and not cleaned.get('date_of_birth'):
+            self.add_error(
+                'date_of_birth',
+                'Please enter your birthday — students need it so we can '
+                'match Study Buddies by age.')
+        return cleaned
 
     def clean_email(self):
         email = (self.cleaned_data.get('email') or '').strip().lower()

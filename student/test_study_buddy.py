@@ -941,3 +941,64 @@ class PostSubscriptionIdentityTests(TestCase):
             response,
             '--sbsize:30px;background:linear-gradient(135deg,#e7e5e4,#d6d3d1)'
             '" aria-hidden="true">🦉')
+
+
+class StudyBuddyAgeIndicatorTests(TestCase):
+    """Age as a Study Buddy pairing indicator (Cece, 2026-12-31): the
+    age comes from the birthday given on the register form; classmates
+    at the same level sort by age gap, and anyone within five years is
+    flagged as a similar age."""
+
+    def setUp(self):
+        import datetime
+        self.alice = _subscriber('alice@example.com', first='Alice')
+        self.alice.date_of_birth = datetime.date(2000, 6, 15)
+        self.alice.save()
+        self.bob = _subscriber('bob@example.com', first='Bob')
+        self.bob.date_of_birth = datetime.date(2002, 6, 15)  # 2 years apart
+        self.bob.save()
+        self.carol = _subscriber('carol@example.com', first='Carol')
+        self.carol.date_of_birth = datetime.date(1980, 6, 15)  # 20 years apart
+        self.carol.save()
+        self.dan = _subscriber('dan@example.com', first='Dan')  # no birthday
+        self.client.force_login(self.alice)
+        _opt_in(self.client)
+        for user in (self.bob, self.carol, self.dan):
+            other = Client()
+            other.force_login(user)
+            _opt_in(other)
+
+    def test_discover_flags_similar_age_and_sorts_by_age_gap(self):
+        response = self.client.get(reverse('study_buddy'))
+        discover = response.context['discover']
+        names = [entry['name'] for entry in discover]
+        self.assertEqual(names, ['Bob Student', 'Carol Student', 'Dan Student'])
+        by_name = {entry['name']: entry for entry in discover}
+        self.assertTrue(by_name['Bob Student']['close_age'])
+        self.assertEqual(by_name['Bob Student']['age_diff'], 2)
+        self.assertFalse(by_name['Carol Student']['close_age'])
+        self.assertEqual(by_name['Carol Student']['age_diff'], 20)
+        self.assertIsNone(by_name['Dan Student']['age_diff'])
+        self.assertContains(response, 'Similar age')
+        self.assertContains(response, 'Age ')
+
+    def test_identity_setup_saves_birthday(self):
+        import datetime
+        self.client.post(reverse('identity_setup'), {
+            'nickname': 'Al', 'date_of_birth': '1999-03-02'})
+        self.alice.refresh_from_db()
+        self.assertEqual(self.alice.date_of_birth, datetime.date(1999, 3, 2))
+
+    def test_buddy_identity_saves_birthday(self):
+        import datetime
+        self.client.post(reverse('study_buddy_identity'), {
+            'nickname': 'Al', 'date_of_birth': '1998-04-05'})
+        self.alice.refresh_from_db()
+        self.assertEqual(self.alice.date_of_birth, datetime.date(1998, 4, 5))
+
+    def test_future_birthday_rejected_on_identity_form(self):
+        import datetime
+        self.client.post(reverse('identity_setup'), {
+            'nickname': 'Al', 'date_of_birth': '2999-01-01'})
+        self.alice.refresh_from_db()
+        self.assertEqual(self.alice.date_of_birth, datetime.date(2000, 6, 15))

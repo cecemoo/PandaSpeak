@@ -72,6 +72,11 @@
       <input type="checkbox" name="nickname_only" value="1" class="form-check-input" id="sb-nickname-only" {% if profile.nickname_only %}checked{% endif %}>
       <label class="form-check-label" for="sb-nickname-only">Show only my nickname to other students</label>
     </div>
+    <div class="input-group mb-2" style="max-width:420px">
+      <span class="input-group-text">Birthday</span>
+      <input type="date" name="date_of_birth" value="{{ profile.student.date_of_birth|date:'Y-m-d' }}" class="form-control">
+    </div>
+    <p class="sb-muted mb-3">Your age is one of the indicators for matching Study Buddies — classmates near your age are flagged in the finder below.</p>
     <hr>
     <h4>🖼️ Your picture</h4>
     <p class="sb-muted">Shown next to your name wherever classmates see you in Study Buddy. Upload your own picture, or pick an avatar or an animal.</p>
@@ -202,12 +207,14 @@
 {% if profile.opted_in and not pair %}
 <div class="sb-card">
   <h3>🔎 Find a study buddy</h3>
-  <p class="sb-muted">Classmates who opted in. Buddies must be at the same level as you ({{ my_level_label }}) — you can have <strong>one</strong> primary buddy at a time.</p>
+  <p class="sb-muted">Classmates who opted in. Buddies must be at the same level as you ({{ my_level_label }}) — you can have <strong>one</strong> primary buddy at a time. Classmates at your level come first, then those closest to your age.</p>
   {% for cand in discover %}
     <div class="sb-person">
       {% include 'student/_sb_identity_image.html' with img=cand.image size=40 %}
       <span class="sb-name">{{ cand.name }}</span>
       <span class="sb-badge">{{ cand.level_label }}</span>
+      {% if cand.age %}<span class="sb-badge">Age {{ cand.age }}</span>{% endif %}
+      {% if cand.close_age %}<span class="sb-badge">Similar age</span>{% endif %}
       {% if cand.has_buddy %}<span class="sb-badge grey">Already has a buddy</span>{% endif %}
       <span class="ms-auto d-flex gap-2 align-items-center">
         {% if cand.pending_incoming %}

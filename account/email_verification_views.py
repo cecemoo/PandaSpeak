@@ -196,6 +196,7 @@ def _create_account_from_pending(request, pending):
         first_name=pending.first_name,
         last_name=pending.last_name,
         is_teacher=pending.is_teacher,
+        date_of_birth=pending.date_of_birth,
         news_emails=pending.news_emails,
     )
     new_user.password = pending.password_hash
@@ -272,6 +273,7 @@ def register(request):
                 'last_name': cleaned.get('last_name', ''),
                 'password_hash': make_password(cleaned['password1']),
                 'is_teacher': bool(cleaned.get('is_teacher')),
+                'date_of_birth': cleaned.get('date_of_birth'),
                 'news_emails': bool(cleaned.get('news_emails')),
                 'referral_code': (referral_code or '')[:32],
                 'code_hash': '',

@@ -20,6 +20,7 @@ FORM_DATA = {
     'last_name': 'Tester',
     'password1': 'Str0ng!Passw0rd',
     'password2': 'Str0ng!Passw0rd',
+    'date_of_birth': '2001-02-03',
 }
 
 

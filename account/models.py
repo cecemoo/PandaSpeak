@@ -17,6 +17,20 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
     date_joined = models.DateTimeField(default=timezone.now)
 
     is_teacher = models.BooleanField(default=False, verbose_name="Are you a teacher?")
+    # Birthday (Cece, 2026-12-31): students give it on the register
+    # form; the age derived from it is one of the indicators the Study
+    # Buddy finder matches on.
+    date_of_birth = models.DateField(null=True, blank=True, verbose_name='Birthday')
+
+    @property
+    def current_age(self):
+        """Age in whole years from date_of_birth, or None if unknown."""
+        if not self.date_of_birth:
+            return None
+        today = timezone.localdate()
+        dob = self.date_of_birth
+        return (today.year - dob.year
+                - ((today.month, today.day) < (dob.month, dob.day)))
     LEARNING_LEVEL_CHOICES = [
         ('level1', 'Level I'),
         ('level2', 'Level II'),
@@ -263,6 +277,7 @@ class PendingRegistration(models.Model):
     last_name = models.CharField(max_length=120)
     password_hash = models.CharField(max_length=255)
     is_teacher = models.BooleanField(default=False)
+    date_of_birth = models.DateField(null=True, blank=True)
     news_emails = models.BooleanField(default=False)
     referral_code = models.CharField(max_length=32, blank=True, default='')
     code_hash = models.CharField(max_length=255)

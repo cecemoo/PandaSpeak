@@ -47,6 +47,11 @@
           <input type="checkbox" name="nickname_only" value="1" class="form-check-input" id="identity-nickname-only" {% if identity_profile.nickname_only %}checked{% endif %}>
           <label class="form-check-label" for="identity-nickname-only">Show only my nickname to other students</label>
         </div>
+        <div class="input-group mb-2">
+          <span class="input-group-text">Birthday</span>
+          <input type="date" name="date_of_birth" value="{{ identity_profile.student.date_of_birth|date:'Y-m-d' }}" class="form-control">
+        </div>
+        <p class="mb-2" style="font-size:.85rem">Your age helps match you with a Study Buddy near your age.</p>
         <div class="identity-setup-actions">
           <button type="submit" class="btn btn-success rounded-pill">{% if identity_set %}Save Changes{% else %}Save my identity{% endif %}</button>
         </div>

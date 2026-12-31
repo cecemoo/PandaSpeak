@@ -26,6 +26,7 @@ class ResendVerificationTests(TestCase):
             'last_name': 'Tester',
             'password1': 'Str0ng!Passw0rd',
             'password2': 'Str0ng!Passw0rd',
+            'date_of_birth': '2001-02-03',
         })
         self.assertEqual(resp.status_code, 302)  # on to the code page
         # Email-code step (Cece, 2026-12-26): the account is created
