@@ -322,7 +322,7 @@ def school_subscription_activate(request):
 
     subscription, _created = Subscription.objects.get_or_create(
         user=student,
-        defaults={"subscription_plan": "standard", "subscription_cost": Decimal("15.00")},
+        defaults={"subscription_plan": "standard", "subscription_cost": Decimal("18.00")},
     )
     if subscription.is_disputed:
         messages.error(
@@ -342,7 +342,7 @@ def school_subscription_activate(request):
         return redirect("manager_school_subscriptions")
 
     subscription.subscription_plan = "standard"
-    subscription.subscription_cost = Decimal("15.00")
+    subscription.subscription_cost = Decimal("18.00")
     subscription.is_active = True
     subscription.is_cancelled = False
     subscription.access_until = timezone.make_aware(

@@ -51,8 +51,8 @@ class GuideTreeIntegrityTests(TestCase):
             self.assertIn('](/', body, suggestion_id)  # every suggestion links somewhere
             self.assertNotIn('free trial', body.lower(), suggestion_id)
             self.assertNotIn('complimentary', body.lower(), suggestion_id)
-            if '$15' in body:
-                self.assertIn('$15/year', body, suggestion_id)
+            if '$18' in body:
+                self.assertIn('$18/year', body, suggestion_id)
             if '$4.99' in body:
                 self.assertIn('$4.99/month', body, suggestion_id)
 

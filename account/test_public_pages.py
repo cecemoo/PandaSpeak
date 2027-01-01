@@ -67,7 +67,7 @@ class PublicPageContentTests(TestCase):
         for text in ('Refer &amp; Earn Cash Referral Program',
                      'staff accounts are not eligible',
                      'referring yourself',
-                     '$1 for each base subscription payment ($15 per year)',
+                     '$1 for each base subscription payment ($18 per year)',
                      '$1 for each PandaSpeak Plus payment ($4.99 per month)',
                      'A payment of $0 is not a payment and earns nothing',
                      'the last touch',
@@ -148,5 +148,5 @@ class PublicPageContentTests(TestCase):
                      'Word Drop', 'Create Your Own Bingo',
                      'Dialogue listening', 'My Weekly Adventure',
                      '60-Second Chinese Challenge', 'PandaSpeak Plus',
-                     '$4.99 per month', '$15 per year'):
+                     '$4.99 per month', '$18 per year'):
             self.assertIn(name, html)

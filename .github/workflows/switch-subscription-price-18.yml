@@ -1,0 +1,61 @@
+name: Switch Stripe subscription price to $18 (one-off)
+
+# One-off job (Jan 1, 2027, per Cece's Dec 27-28, 2026 decisions): the
+# base subscription price for NEW subscriptions is $18/yr; existing
+# subscribers keep renewing at the price they first paid (renewal price
+# lock), so no Stripe subscription is touched. This workflow only points
+# the server's STRIPE_SUBSCRIPTION_PRICE_ID at the new $18 price
+# (price_1Usz6LQ5KDC01O6vLOmAXSNM, created Jan 1, 2027 on the
+# "PandaSpeak Annual Subscription" product) and restarts the app.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pandaspeak-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  switch-price:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Set up SSH key
+        run: |
+          echo "${{ secrets.EC2_SSH_KEY }}" > "$HOME/ec2_key.pem"
+          chmod 600 "$HOME/ec2_key.pem"
+
+      - name: Update STRIPE_SUBSCRIPTION_PRICE_ID on EC2 and restart the app
+        run: |
+          ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            'bash -s' <<'REMOTE'
+          set -e
+          cd ~/PandaSpeak
+          NEW_PRICE="price_1Usz6LQ5KDC01O6vLOmAXSNM"
+          echo "== Current value in .env (if any):"
+          grep '^STRIPE_SUBSCRIPTION_PRICE_ID=' .env || echo "(not set in .env)"
+          echo "== systemd unit mentions (if any):"
+          sudo systemctl cat pandaspeak | grep 'STRIPE_SUBSCRIPTION_PRICE_ID' || echo "(not set in the systemd unit)"
+          if grep -q '^STRIPE_SUBSCRIPTION_PRICE_ID=' .env; then
+            sed -i "s|^STRIPE_SUBSCRIPTION_PRICE_ID=.*|STRIPE_SUBSCRIPTION_PRICE_ID=$NEW_PRICE|" .env
+          else
+            echo "STRIPE_SUBSCRIPTION_PRICE_ID=$NEW_PRICE" >> .env
+          fi
+          if sudo systemctl cat pandaspeak | grep -q 'STRIPE_SUBSCRIPTION_PRICE_ID'; then
+            echo "Unit also sets the variable; adding a drop-in override so the new price wins."
+            sudo mkdir -p /etc/systemd/system/pandaspeak.service.d
+            printf '[Service]\nEnvironment=STRIPE_SUBSCRIPTION_PRICE_ID=%s\n' "$NEW_PRICE" | sudo tee /etc/systemd/system/pandaspeak.service.d/subscription-price.conf
+            sudo systemctl daemon-reload
+          fi
+          echo "== Updated value in .env:"
+          grep '^STRIPE_SUBSCRIPTION_PRICE_ID=' .env
+          sudo systemctl restart pandaspeak
+          sleep 3
+          sudo systemctl is-active pandaspeak
+          source venv/bin/activate
+          python manage.py shell -c "from django.conf import settings; print('App loads STRIPE_SUBSCRIPTION_PRICE_ID =', settings.STRIPE_SUBSCRIPTION_PRICE_ID)"
+          REMOTE

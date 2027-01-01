@@ -258,7 +258,7 @@ class SchoolSubscriptionTests(TestCase):
 
         subscription = Subscription.objects.get(user=self.student)
         self.assertEqual(subscription.subscription_plan, "standard")
-        self.assertEqual(subscription.subscription_cost, Decimal("15.00"))
+        self.assertEqual(subscription.subscription_cost, Decimal("18.00"))
         self.assertTrue(subscription.is_active)
         self.assertFalse(subscription.is_cancelled)
         self.assertEqual(subscription.payment_source, "school")

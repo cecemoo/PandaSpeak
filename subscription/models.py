@@ -22,7 +22,7 @@ class BlockedPurchaseEmail(models.Model):
 
 
 class Subscription(models.Model):
-    # Base PandaSpeak membership. This remains the $15/year subscription even
+    # Base PandaSpeak membership. This remains the $18/year subscription even
     # when the student purchases or cancels the optional monthly Plus add-on.
     subscription_plan = models.CharField(max_length=300)
     subscription_cost = models.DecimalField(max_digits=8, decimal_places=2)

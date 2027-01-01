@@ -12,6 +12,13 @@ from subscription.models import Subscription
 from subscription.renewal_survey import send_renewal_survey_invite
 
 
+def _dollars(amount):
+    """Format a stored subscription cost as $15 / $18 (no trailing .00)."""
+    if amount is None:
+        return '18'
+    return f'{amount:.0f}' if amount == amount.to_integral_value() else f'{amount:.2f}'
+
+
 class Command(BaseCommand):
     help = 'Send PandaSpeak subscription renewal, expiration, and occasional subscription reminders.'
 
@@ -31,13 +38,13 @@ class Command(BaseCommand):
                 # automatically; the school arranges renewal.
                 title = 'PandaSpeak Subscription Renewal Reminder'
                 school_label = subscription.school_name or 'your school'
-                message = f'Your PandaSpeak access is paid through {school_label} and ends on {target:%b %d, %Y}. There is no automatic renewal for school-paid access; renewal is arranged through your school. If your school does not renew, you can subscribe individually for $15/year to keep your PandaSpeak access without a gap.'
+                message = f'Your PandaSpeak access is paid through {school_label} and ends on {target:%b %d, %Y}. There is no automatic renewal for school-paid access; renewal is arranged through your school. If your school does not renew, you can subscribe individually for $18/year to keep your PandaSpeak access without a gap.'
                 if not plus_active:
                     message += ' PandaSpeak Plus is also available as an optional $4.99/month add-on for expanded AI Conversation Practice and Plus features.'
                 email_message = message + '\n\nTo manage your subscription, sign in to PandaSpeak and open Subscription.'
             elif subscription.is_active and not subscription.is_cancelled:
                 title = 'PandaSpeak Subscription Renewal Reminder'
-                message = f'Your $15 annual PandaSpeak subscription is scheduled to renew on {target:%b %d, %Y}. It will renew automatically unless you cancel before then.'
+                message = f'Your ${_dollars(subscription.subscription_cost)} annual PandaSpeak subscription is scheduled to renew on {target:%b %d, %Y}. It will renew automatically unless you cancel before then.'
                 if not plus_active:
                     message += ' PandaSpeak Plus is also available as an optional $4.99/month add-on for expanded AI Conversation Practice and Plus features.'
                 email_message = message + '\n\nTo manage annual renewal or PandaSpeak Plus, sign in to PandaSpeak and open Subscription.'
@@ -73,10 +80,10 @@ class Command(BaseCommand):
                 continue
             if subscription.plus_is_cancelled:
                 title = 'PandaSpeak Plus Ends Soon'
-                message = f'Your paid PandaSpeak Plus access ends on {target:%b %d, %Y}. There is no refund for the current month. After that date you will return to PandaSpeak Standard; your $15 annual subscription remains separate and active according to its own renewal status.'
+                message = f'Your paid PandaSpeak Plus access ends on {target:%b %d, %Y}. There is no refund for the current month. After that date you will return to PandaSpeak Standard; your ${_dollars(subscription.subscription_cost)} annual subscription remains separate and active according to its own renewal status.'
             else:
                 title = 'PandaSpeak Plus Renewal Reminder'
-                message = f'Your PandaSpeak Plus add-on is scheduled to renew on {target:%b %d, %Y} at $4.99/month. Canceling Plus stops the next Plus renewal but does not cancel your $15 annual PandaSpeak subscription.'
+                message = f'Your PandaSpeak Plus add-on is scheduled to renew on {target:%b %d, %Y} at $4.99/month. Canceling Plus stops the next Plus renewal but does not cancel your ${_dollars(subscription.subscription_cost)} annual PandaSpeak subscription.'
             if Notification.objects.filter(user=user, title=title, created_at__date=today).exists():
                 continue
             link = reverse('account_management_student')

@@ -64,11 +64,18 @@ def _sync_verified_paypal_subscription(data, expected_user=None):
     active = status in ("ACTIVE", "APPROVED")
     cancelled = status in ("CANCELLED", "SUSPENDED", "EXPIRED")
 
+    # New PayPal subscriptions are on the current $18/year plan. A re-sync
+    # of an existing subscription keeps its recorded cost — subscribers
+    # keep the price they first paid (renewal price lock).
+    if existing and existing.paypal_subscription_id == subscription_id:
+        recorded_cost = existing.subscription_cost
+    else:
+        recorded_cost = 18.00
     subscription, _ = Subscription.objects.update_or_create(
         user=user,
         defaults={
             "subscription_plan": "standard",
-            "subscription_cost": 15.00,
+            "subscription_cost": recorded_cost,
             "paypal_subscription_id": subscription_id,
             "stripe_subscription_id": None,
             "is_active": active,

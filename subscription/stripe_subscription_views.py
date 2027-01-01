@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 
 import stripe
 from django.conf import settings
@@ -46,7 +47,7 @@ def _annual_line_items():
     price_id = getattr(settings, "STRIPE_SUBSCRIPTION_PRICE_ID", "")
     if price_id:
         return [{"price": price_id, "quantity": 1}]
-    return [{"price_data": {"currency": "usd", "product_data": {"name": "PandaSpeak Annual Subscription", "description": "Annual access to PandaSpeak Chinese learning materials."}, "unit_amount": 1500, "recurring": {"interval": "year"}}, "quantity": 1}]
+    return [{"price_data": {"currency": "usd", "product_data": {"name": "PandaSpeak Annual Subscription", "description": "Annual access to PandaSpeak Chinese learning materials."}, "unit_amount": 1800, "recurring": {"interval": "year"}}, "quantity": 1}]
 
 
 def _plus_price():
@@ -65,14 +66,27 @@ def _sync_base_from_stripe(remote, user=None, payment_confirmed=None):
             user = User.objects.get(pk=_stripe_value(metadata, "user_id"))
         except (User.DoesNotExist, ValueError, TypeError):
             return
-    local, _ = Subscription.objects.get_or_create(user=user, defaults={"subscription_plan": "standard", "subscription_cost": 15.00})
+    local, _ = Subscription.objects.get_or_create(user=user, defaults={"subscription_plan": "standard", "subscription_cost": 18.00})
     if local.stripe_subscription_id and local.stripe_subscription_id != sid:
         return
     status = _stripe_value(remote, "status")
     terminal = status in ("canceled", "unpaid", "incomplete_expired")
     cancel_end = bool(_stripe_value(remote, "cancel_at_period_end", False))
     local.subscription_plan = "standard"
-    local.subscription_cost = 15.00
+    # Record what this subscriber actually pays: subscriptions keep the
+    # price they started at (renewal price lock), so derive the cost from
+    # the Stripe subscription's own price instead of a fixed amount.
+    try:
+        _items = _stripe_value(remote, "items") or {}
+        _item_data = _stripe_value(_items, "data") or []
+        _unit_amount = None
+        if _item_data:
+            _price = _stripe_value(_item_data[0], "price") or {}
+            _unit_amount = _stripe_value(_price, "unit_amount")
+        if isinstance(_unit_amount, int):
+            local.subscription_cost = (Decimal(_unit_amount) / 100).quantize(Decimal("0.01"))
+    except (TypeError, KeyError, IndexError, AttributeError):
+        pass
     local.stripe_subscription_id = sid
     if local.is_disputed:
         local.is_active = False
@@ -381,7 +395,7 @@ def stripe_subscription_checkout(request):
             User.objects.select_for_update().get(pk=request.user.pk)
             existing, _ = Subscription.objects.get_or_create(
                 user=request.user,
-                defaults={"subscription_plan": "standard", "subscription_cost": 15.00},
+                defaults={"subscription_plan": "standard", "subscription_cost": 18.00},
             )
             if existing.is_disputed:
                 messages.error(request, "This account cannot purchase learning access while a payment dispute is recorded.")

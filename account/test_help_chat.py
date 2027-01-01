@@ -11,7 +11,7 @@ class FakeResponse:
         pass
 
     def json(self):
-        return {'output_text': 'Base subscription is $15/year. [Subscribe here](/subscription/subscribe/)'}
+        return {'output_text': 'Base subscription is $18/year. [Subscribe here](/subscription/subscribe/)'}
 
 
 @override_settings(ALLOWED_HOSTS=['*'])
@@ -44,7 +44,7 @@ class HelpChatViewTests(TestCase):
                                   'history': [{'role': 'user', 'content': 'hi'},
                                               {'role': 'assistant', 'content': 'Hello!'}]})
         self.assertEqual(response.status_code, 200)
-        self.assertIn('$15/year', response.json()['reply'])
+        self.assertIn('$18/year', response.json()['reply'])
         payload = mocked.call_args.kwargs['json']
         roles = [item['role'] for item in payload['input']]
         self.assertEqual(roles[0], 'system')
@@ -81,7 +81,7 @@ class HelpChatPromptKnowledgeTests(TestCase):
     def test_system_prompt_keeps_verbatim_pricing(self):
         from account.help_chat_views import SYSTEM_PROMPT
 
-        self.assertIn('$15/year', SYSTEM_PROMPT)
+        self.assertIn('$18/year', SYSTEM_PROMPT)
         self.assertIn('$4.99/month', SYSTEM_PROMPT)
 
 

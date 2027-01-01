@@ -49,7 +49,7 @@ WHAT PANDASPEAK OFFERS
 - Free resources: a [free BoPoMoFo chart](/free-bopomofo-chart/) and a [free Chinese idioms PDF](/free-chinese-idioms/).
 
 PRICING (state exactly like this, never change the numbers)
-- Base subscription: $15/year. It is required to access the learning materials.
+- Base subscription: $18/year. It is required to access the learning materials.
 - Plus plan: a $4.99/month upgrade on top of the base subscription. It covers up to 50 AI conversations per month and the Chinese history section. Plus is never sold on its own — the base subscription comes first.
 - Tutoring is priced per session on the tutoring page.
 
@@ -62,7 +62,7 @@ REFERRALS — REFER & EARN (answer these when visitors ask about referrals, invi
 
 HOW TO GET STARTED (give these steps when asked)
 1. [Create a free account](/register/) and verify your email.
-2. [Subscribe to the base plan](/subscription/subscribe/) ($15/year) to unlock the learning materials.
+2. [Subscribe to the base plan](/subscription/subscribe/) ($18/year) to unlock the learning materials.
 3. Optionally [add the Plus plan](/subscription/stripe/upgrade-plus/) ($4.99/month) for AI conversation practice and the history section.
 Signed-in users can also reach everything from their dashboard.
 

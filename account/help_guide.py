@@ -14,7 +14,7 @@ unit-tested without a browser. The widget fetches the tree with GET
 Facts baked into the copy (verified against the live code):
 - Placement test: free, public, no account (/placement-test/).
 - Learning materials, Panda Teacher, Treasure Hunt and the Famous Spots &
-  Food Map need the base subscription ($15/year).
+  Food Map need the base subscription ($18/year).
 - AI Conversation Practice: base plan includes 10 sessions/month; Plus
   ($4.99/month on top of the base) raises it to 50/month.
 - Chinese history section: Levels 2-3, part of Plus; one preview lesson is
@@ -98,7 +98,7 @@ SUGGESTIONS = {
             "needed. Then you'll know whether Level 1, 2 or 3 fits you.\n\n"
             "👉 [Take the placement test](/placement-test/)\n\n"
             "After that, [create a free account](/register/) and subscribe to the base plan "
-            "($15/year) to unlock the learning materials at your level."
+            "($18/year) to unlock the learning materials at your level."
         ),
         'short': "**the free placement test** — [find your level in a few minutes](/placement-test/), no account needed.",
     },
@@ -108,7 +108,7 @@ SUGGESTIONS = {
             "foundation step by step — vocabulary and pronunciation first, with BoPoMoFo "
             "(ㄅㄆㄇㄈ) and Pinyin on every word, then sentences and Chinese expressions.\n\n"
             "👉 First step: [create a free account](/register/), then subscribe to the base "
-            "plan ($15/year) to unlock the materials. You can preview what's inside on our "
+            "plan ($18/year) to unlock the materials. You can preview what's inside on our "
             "[learning page](/learn-traditional-chinese-online/)."
         ),
         'short': "**the Level 1 learning materials** — step-by-step vocabulary and pronunciation; [see what's inside](/learn-traditional-chinese-online/).",
@@ -119,7 +119,7 @@ SUGGESTIONS = {
             "already hold a conversation, you'll keep building vocabulary, sentences and "
             "expressions — and Levels 2–3 add general Chinese culture along the way.\n\n"
             "👉 First step: [create a free account](/register/), then subscribe to the base "
-            "plan ($15/year) to unlock the materials. Not sure whether Level 2 or 3 fits? "
+            "plan ($18/year) to unlock the materials. Not sure whether Level 2 or 3 fits? "
             "The [free placement test](/placement-test/) will tell you."
         ),
         'short': "**the Level 2–3 learning materials** — keep building on what you know; [see what's inside](/learn-traditional-chinese-online/).",
@@ -132,7 +132,7 @@ SUGGESTIONS = {
             "taught. When you've got it, tap “I've got this” and your next class moves on "
             "to new content.\n\n"
             "👉 First step: [create a free account](/register/), then subscribe to the base "
-            "plan ($15/year) — Panda Teacher is on your student dashboard."
+            "plan ($18/year) — Panda Teacher is on your student dashboard."
         ),
         'short': "**Panda Teacher video classes** — one-minute video lessons with a quiz, on your dashboard after you [subscribe](/register/).",
     },
@@ -143,7 +143,7 @@ SUGGESTIONS = {
             "solving vocabulary, pronunciation, conversation and idiom challenges to "
             "collect treasures and open the Panda Treasure Chest.\n\n"
             "👉 First step: [create a free account](/register/), then subscribe to the base "
-            "plan ($15/year) — Treasure Hunt is on your student dashboard at every level."
+            "plan ($18/year) — Treasure Hunt is on your student dashboard at every level."
         ),
         'short': "**Treasure Hunt Adventure** — learn by playing across a map of famous places; on your dashboard after you [subscribe](/register/).",
     },
@@ -153,7 +153,7 @@ SUGGESTIONS = {
             "partner in Chinese on everyday topics at your level, any time you like — a "
             "friendly way to build speaking confidence before real conversations.\n\n"
             "👉 First step: [create a free account](/register/), then subscribe to the base "
-            "plan ($15/year), which includes 10 AI conversation sessions a month. The Plus "
+            "plan ($18/year), which includes 10 AI conversation sessions a month. The Plus "
             "plan ($4.99/month on top of the base plan) raises that to 50 a month."
         ),
         'short': "**AI Conversation Practice** — chat in Chinese at your level; included with the [base subscription](/register/).",
@@ -164,7 +164,7 @@ SUGGESTIONS = {
             "lessons bring China's dynasties and famous stories to life, with English "
             "subtitles.\n\n"
             "One thing to know: the history section is for Level 2–3 learners and is part "
-            "of the Plus plan ($4.99/month on top of the base subscription, $15/year). One "
+            "of the Plus plan ($4.99/month on top of the base subscription, $18/year). One "
             "preview lesson is open with the base plan, so you can try the style first.\n\n"
             "👉 First step: [create a free account](/register/) and subscribe to the base "
             "plan to get started."
@@ -177,7 +177,7 @@ SUGGESTIONS = {
             "everyday Chinese culture and customs alongside the language, so you understand "
             "not just what to say, but why people say it.\n\n"
             "👉 First step: [create a free account](/register/), then subscribe to the base "
-            "plan ($15/year) — Cultural Insights are part of the learning materials on your "
+            "plan ($18/year) — Cultural Insights are part of the learning materials on your "
             "dashboard."
         ),
         'short': "**Cultural Insights** — short lessons on everyday culture and customs, in the [learning materials](/learn-traditional-chinese-online/).",
@@ -189,7 +189,7 @@ SUGGESTIONS = {
             "words with BoPoMoFo and Pinyin, shows real photos, and ends with a quick "
             "quiz.\n\n"
             "👉 First step: [create a free account](/register/), then subscribe to the base "
-            "plan ($15/year) — the map is on your student dashboard."
+            "plan ($18/year) — the map is on your student dashboard."
         ),
         'short': "**the Famous Spots & Food Map** — place and food words at famous stops, on your dashboard after you [subscribe](/register/).",
     },

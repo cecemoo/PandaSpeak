@@ -76,7 +76,7 @@ def _get_or_create_paypal_plan(access_token, product_id):
     )
     if list_response.status_code == 200:
         for plan in list_response.json().get("plans", []):
-            if plan.get("name") == "PandaSpeak Yearly $15" and plan.get("status") == "ACTIVE":
+            if plan.get("name") == "PandaSpeak Yearly $18" and plan.get("status") == "ACTIVE":
                 return plan.get("id")
 
     create_response = requests.post(
@@ -84,8 +84,8 @@ def _get_or_create_paypal_plan(access_token, product_id):
         headers=headers,
         json={
             "product_id": product_id,
-            "name": "PandaSpeak Yearly $15",
-            "description": "PandaSpeak annual subscription - $15 per year.",
+            "name": "PandaSpeak Yearly $18",
+            "description": "PandaSpeak annual subscription - $18 per year.",
             "status": "ACTIVE",
             "billing_cycles": [
                 {
@@ -98,7 +98,7 @@ def _get_or_create_paypal_plan(access_token, product_id):
                     "total_cycles": 0,
                     "pricing_scheme": {
                         "fixed_price": {
-                            "value": "15.00",
+                            "value": "18.00",
                             "currency_code": "USD",
                         }
                     },
@@ -130,7 +130,7 @@ def _start_stripe_subscription_checkout(request):
                             "name": "PandaSpeak Annual Subscription",
                             "description": "Annual access to PandaSpeak Chinese learning materials.",
                         },
-                        "unit_amount": 1500,
+                        "unit_amount": 1800,
                         "recurring": {"interval": "year"},
                     },
                     "quantity": 1,
@@ -276,7 +276,7 @@ def subscription_success(request):
             user=request.user,
             defaults={
                 "subscription_plan": "standard",
-                "subscription_cost": 15.00,
+                "subscription_cost": 18.00,
                 "paypal_subscription_id": None,
                 "stripe_subscription_id": stripe_subscription_id,
                 "is_active": True,
@@ -294,7 +294,7 @@ def subscription_success(request):
             user=request.user,
             defaults={
                 "subscription_plan": "standard",
-                "subscription_cost": 15.00,
+                "subscription_cost": 18.00,
                 "paypal_subscription_id": paypal_subscription_id,
                 "stripe_subscription_id": None,
                 "is_active": True,
