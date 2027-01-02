@@ -6,7 +6,7 @@
       <h2>Resend Verification Email</h2>
       {% if sent %}
       <p>If an account with that email address is waiting for verification, a new verification link is on its way.</p>
-      <p>Please check your inbox, and your spam or junk folder. The link expires after 3 days.</p>
+      <p>Please check your inbox, and your spam or junk folder. The link expires after 30 minutes.</p>
       <a class="btn btn-primary rounded-pill" href="{% url 'my_login' %}">Go to Login</a>
       {% else %}
       <p>Enter the email address you registered with and we will send you a new verification link.</p>

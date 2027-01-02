@@ -59,9 +59,25 @@ class DeleteUnverifiedUsersTests(TestCase):
         _run()
         self.assertTrue(CustomUser.objects.filter(email='school@example.com').exists())
 
-    def test_staff_and_teacher_shells_are_kept(self):
+    def test_staff_shells_are_kept(self):
         _user('staff@example.com', joined_days_ago=30, is_staff=True)
-        _user('teacher@example.com', joined_days_ago=30, is_teacher=True)
         _run()
         self.assertTrue(CustomUser.objects.filter(email='staff@example.com').exists())
-        self.assertTrue(CustomUser.objects.filter(email='teacher@example.com').exists())
+
+    def test_unverified_teacher_is_deleted_after_the_window(self):
+        # Cece (Jan 2, 2027): the 30-minute sweep covers teacher
+        # signups too — the Jan 2 bogus registration came in as one.
+        _user('teacher@example.com', joined_days_ago=30, is_teacher=True)
+        _run()
+        self.assertFalse(CustomUser.objects.filter(email='teacher@example.com').exists())
+
+    def test_window_is_thirty_minutes(self):
+        old = _user('old@example.com', joined_days_ago=0)
+        CustomUser.objects.filter(pk=old.pk).update(
+            date_joined=timezone.now() - timedelta(minutes=31))
+        fresh = _user('fresh@example.com', joined_days_ago=0)
+        CustomUser.objects.filter(pk=fresh.pk).update(
+            date_joined=timezone.now() - timedelta(minutes=29))
+        _run()
+        self.assertFalse(CustomUser.objects.filter(email='old@example.com').exists())
+        self.assertTrue(CustomUser.objects.filter(email='fresh@example.com').exists())

@@ -6,11 +6,13 @@ from django.utils import timezone
 
 from account.models import CustomUser
 
-# Hours a new account may stay unverified before it is treated as junk.
-# Cece asked for unverified registrations to be removed automatically;
-# 24 hours leaves room for a real student who registers at night and
-# verifies the next morning. Change this one number to retune the window.
-GRACE_HOURS = 24
+# Minutes a new account may stay unverified before it is treated as
+# junk. Cece (Jan 2, 2027): activation should happen right away, so
+# the window matches the verification link's 30-minute life, and it
+# covers teacher signups too — the Jan 2, 2027 bogus registration
+# came in as a teacher, which the old 24-hour student-only sweep
+# never touched. Change this one number to retune the window.
+GRACE_MINUTES = 30
 
 
 def _related_record_count(user):
@@ -37,13 +39,12 @@ class Command(BaseCommand):
             'within the grace window and hold no data at all.')
 
     def handle(self, *args, **options):
-        cutoff = timezone.now() - timedelta(hours=GRACE_HOURS)
+        cutoff = timezone.now() - timedelta(minutes=GRACE_MINUTES)
         candidates = CustomUser.objects.filter(
             is_active=False,
             last_login__isnull=True,
             is_staff=False,
             is_superuser=False,
-            is_teacher=False,
             date_joined__lte=cutoff,
         ).values_list('pk', flat=True)
         count = 0
@@ -55,8 +56,7 @@ class Command(BaseCommand):
                     last_login__isnull=True,
                     is_staff=False,
                     is_superuser=False,
-                    is_teacher=False,
-                    date_joined__lte=cutoff,
+                            date_joined__lte=cutoff,
                 ).first()
                 # Never delete an account that holds anything — a school
                 # subscription, consent record, activity, payment, anything.

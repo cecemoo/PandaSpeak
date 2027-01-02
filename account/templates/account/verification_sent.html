@@ -6,7 +6,7 @@
       <h2>Check Your Email</h2>
       <p>We sent a verification link to <strong>{{ email }}</strong>.</p>
       <p>Please open the email and click the verification link before signing in to PandaSpeak. You will not be able to sign in until your email is verified.</p>
-      <p>Please verify within <strong>24 hours</strong> — accounts that are not verified are removed after 24 hours.</p>
+      <p>Please verify within <strong>30 minutes</strong> — accounts that are not verified are removed after 30 minutes.</p>
       <p>If you do not see the message, please check your spam, junk or promotions folder.</p>
       <p>Didn't get the email? <a href="{% url 'resend_verification' %}">Resend the verification email</a></p>
     </div>
@@ -15,7 +15,7 @@
 
 <!-- Shown automatically right after registration: the account cannot be
      used until the emailed link is clicked, and unverified accounts are
-     removed after 24 hours, so this must be impossible to miss. The same
+     removed after 30 minutes, so this must be impossible to miss. The same
      guidance stays on the page above once the popup is dismissed. -->
 <div class="modal fade" id="verifyEmailModal" tabindex="-1" aria-labelledby="verifyEmailModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">
@@ -27,7 +27,7 @@
       <div class="modal-body">
         <p>We've sent a verification link to <strong>{{ email }}</strong>.</p>
         <p>Open that email and click the link to activate your account. <strong>You won't be able to sign in until your email is verified.</strong></p>
-        <p>⏰ Please verify within <strong>24 hours</strong> — accounts that aren't verified are removed after 24 hours.</p>
+        <p>⏰ Please verify within <strong>30 minutes</strong> — accounts that aren't verified are removed after 30 minutes.</p>
         <p>Don't see the email? Check your spam, junk or promotions folder — sometimes it lands there.</p>
         <p class="mb-0">Didn't get the email? <a href="{% url 'resend_verification' %}">Resend the verification email</a></p>
       </div>

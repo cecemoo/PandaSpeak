@@ -5,20 +5,51 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.hashers import check_password, make_password
-from django.contrib.auth.tokens import default_token_generator
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.cache import cache
 from django.core.mail import send_mail
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.http import (base36_to_int, urlsafe_base64_decode,
+                               urlsafe_base64_encode)
 
 from .forms import CreateUserForm
 from .models import CustomUser, Notification, PendingRegistration
 from .push import send_push_to_user
 
 logger = logging.getLogger(__name__)
+
+
+# Cece (Jan 2, 2027): the activation link must be used within
+# 30 minutes of being sent. Registration is an in-the-moment act —
+# a real user clicks right away — and a short window clears bogus
+# signups fast. Unverified accounts are deleted on the same window
+# (see the delete_unverified_users command).
+VERIFICATION_LINK_MAX_AGE_SECONDS = 30 * 60
+
+
+class _EmailVerificationTokenGenerator(PasswordResetTokenGenerator):
+    """The stock token generator plus a 30-minute age limit.
+
+    The stock timeout (PASSWORD_RESET_TIMEOUT, 3 days) is shared
+    with password reset, so the shorter activation window is
+    enforced here rather than by changing that setting.
+    """
+
+    def check_token(self, user, token):
+        if not super().check_token(user, token):
+            return False
+        try:
+            ts = base36_to_int(token.split('-')[0])
+        except (ValueError, IndexError):
+            return False
+        age = self._num_seconds(self._now()) - ts
+        return age <= VERIFICATION_LINK_MAX_AGE_SECONDS
+
+
+email_verification_token_generator = _EmailVerificationTokenGenerator()
 
 
 def _send_manager_registration_email(new_user, user_type):
@@ -77,7 +108,7 @@ def _is_pending_verification(user):
 
 def _send_verification_email(request, user):
     uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = default_token_generator.make_token(user)
+    token = email_verification_token_generator.make_token(user)
     verification_url = request.build_absolute_uri(
         reverse('verify_email', kwargs={'uidb64': uid, 'token': token})
     )
@@ -87,7 +118,7 @@ def _send_verification_email(request, user):
             f'Hello {user.first_name or "PandaSpeak learner"},\n\n'
             'Thank you for registering with PandaSpeak. Please verify your email address by opening the link below:\n\n'
             f'{verification_url}\n\n'
-            'After verification, you can sign in to PandaSpeak.\n\n'
+            'This link is valid for 30 minutes. After verification, you can sign in to PandaSpeak.\n\n'
             'If you did not create this account, you can ignore this email.\n\n'
             'Best regards,\n'
             'PandaSpeak\n'
@@ -379,7 +410,7 @@ def verify_email(request, uidb64, token):
     except (TypeError, ValueError, OverflowError, CustomUser.DoesNotExist):
         user = None
 
-    if user is not None and default_token_generator.check_token(user, token):
+    if user is not None and email_verification_token_generator.check_token(user, token):
         if not user.is_active and _is_pending_verification(user):
             user.is_active = True
             user.save(update_fields=['is_active'])

@@ -50,7 +50,7 @@ class RegistrationVerificationPopupTests(TestCase):
         response = self._register()
         self.assertContains(response, 'popup@example.com')
         self.assertContains(response, "won't be able to sign in until your email is verified")
-        self.assertContains(response, 'within <strong>24 hours</strong>')
+        self.assertContains(response, 'within <strong>30 minutes</strong>')
         self.assertContains(response, 'spam, junk or promotions folder')
         # The resend path is offered inside the popup.
         self.assertContains(response, reverse('resend_verification'))
@@ -60,7 +60,7 @@ class RegistrationVerificationPopupTests(TestCase):
         # Page content (outside the modal) carries the same essentials,
         # so the guidance survives dismissing the popup.
         self.assertContains(response, '<h2>Check Your Email</h2>')
-        self.assertContains(response, 'removed after 24 hours')
+        self.assertContains(response, 'removed after 30 minutes')
 
     def test_teacher_signup_gets_the_popup_too(self):
         response = self._register(email='popup-teacher@example.com', is_teacher='on')
