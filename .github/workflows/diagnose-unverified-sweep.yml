@@ -1,0 +1,55 @@
+name: Diagnose unverified sweep (one-off)
+
+# One-off diagnostic (added 2027-01-02): the 30-minute unverified
+# sweep went live but the Jan 2 bogus Teacher account
+# (riquelmelimah56@gmail.com) is still present. Run the sweep in
+# the foreground and print why this account is or is not a
+# candidate (age, flags, related-record count). Read-only apart
+# from the sweep itself, which only deletes empty unverified
+# accounts past the window.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pandaspeak-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Set up SSH key
+        run: |
+          echo "${{ secrets.EC2_SSH_KEY }}" > "$HOME/ec2_key.pem"
+          chmod 600 "$HOME/ec2_key.pem"
+
+      - name: Run sweep and diagnose on EC2
+        run: |
+          ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "cd ~/PandaSpeak && source venv/bin/activate && python manage.py delete_unverified_users && python manage.py shell -c \"
+          from django.utils import timezone
+          from datetime import timedelta
+          from account.models import CustomUser
+          u = CustomUser.objects.filter(email__iexact='riquelmelimah56@gmail.com').first()
+          print('user exists:', u is not None)
+          if u:
+              print('is_active:', u.is_active, '| last_login:', u.last_login, '| is_staff:', u.is_staff, '| is_superuser:', u.is_superuser, '| is_teacher:', u.is_teacher)
+              print('date_joined:', u.date_joined, '| now:', timezone.now())
+              print('age minutes:', (timezone.now() - u.date_joined).total_seconds() / 60)
+              for rel in u._meta.related_objects:
+                  try:
+                      related = getattr(u, rel.get_accessor_name())
+                  except Exception:
+                      continue
+                  if related is None:
+                      continue
+                  count = getattr(related, 'count', None)
+                  print('related:', rel.get_accessor_name(), count() if callable(count) else 1)
+          \""
