@@ -1,0 +1,46 @@
+name: Check signup status (one-off)
+
+# One-off job (added 2027-01-02 at Cece's request: check whether a
+# suspected bogus Teacher registration — riquelmelimah56@gmail.com,
+# "Riquelme De lima", registered Jan 2, 2027 — ever completed email
+# verification on the production server). Read-only query; writes
+# nothing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pandaspeak-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Set up SSH key
+        run: |
+          echo "${{ secrets.EC2_SSH_KEY }}" > "$HOME/ec2_key.pem"
+          chmod 600 "$HOME/ec2_key.pem"
+
+      - name: Query the account on EC2
+        run: |
+          ssh -i "$HOME/ec2_key.pem" -o StrictHostKeyChecking=accept-new \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            "cd ~/PandaSpeak && source venv/bin/activate && python manage.py shell -c \"
+          from account.models import CustomUser
+          qs = CustomUser.objects.filter(email__iexact='riquelmelimah56@gmail.com')
+          print('MATCHES:', qs.count())
+          for u in qs:
+              print('username:', u.username)
+              print('email:', u.email)
+              print('first_name:', u.first_name, '| last_name:', u.last_name)
+              print('is_teacher:', u.is_teacher)
+              print('is_active:', u.is_active)
+              print('date_joined:', u.date_joined)
+              print('last_login:', u.last_login)
+          \""
