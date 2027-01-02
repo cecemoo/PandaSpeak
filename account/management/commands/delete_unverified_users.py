@@ -15,9 +15,21 @@ from account.models import CustomUser
 GRACE_MINUTES = 30
 
 
+# Relations the system itself creates for a brand-new account at
+# signup, before the person has verified or ever signed in. They are
+# not user data: every teacher signup gets a Stripe-payout reminder
+# notification, which otherwise makes the holds-anything guard below
+# skip every unverified teacher forever (found Jan 2, 2027, when the
+# bogus teacher registration survived the sweep on exactly this).
+# Deleting the user cascades to them.
+SYSTEM_CREATED_RELATIONS = {'notifications'}
+
+
 def _related_record_count(user):
     total = 0
     for rel in user._meta.related_objects:
+        if rel.get_accessor_name() in SYSTEM_CREATED_RELATIONS:
+            continue
         try:
             related = getattr(user, rel.get_accessor_name())
         except Exception:

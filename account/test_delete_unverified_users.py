@@ -71,6 +71,19 @@ class DeleteUnverifiedUsersTests(TestCase):
         _run()
         self.assertFalse(CustomUser.objects.filter(email='teacher@example.com').exists())
 
+    def test_unverified_teacher_with_signup_notification_is_deleted(self):
+        # Regression (Jan 2, 2027): every teacher signup gets a
+        # system-created reminder notification; that alone must not
+        # count as "holds data" and shield the account forever.
+        from account.models import Notification
+        user = _user('bogus-teacher@example.com', joined_days_ago=1,
+                     is_teacher=True)
+        Notification.objects.create(
+            user=user, title='Reminder', message='Connect Stripe.')
+        _run()
+        self.assertFalse(
+            CustomUser.objects.filter(email='bogus-teacher@example.com').exists())
+
     def test_window_is_thirty_minutes(self):
         old = _user('old@example.com', joined_days_ago=0)
         CustomUser.objects.filter(pk=old.pk).update(
