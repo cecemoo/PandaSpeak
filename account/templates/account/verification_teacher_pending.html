@@ -1,0 +1,13 @@
+{% extends 'account/base.html' %}
+{% block content %}
+<main class="main">
+  <section class="section">
+    <div class="container" style="max-width:700px;padding-top:60px;padding-bottom:60px;text-align:center;">
+      <h2>✅ Email Verified — Introduction Under Review</h2>
+      <p>Thank you! Your email address is verified.</p>
+      <p>Your teacher account is <strong>not active yet</strong>: our manager first reviews the self-introduction you sent. When you are approved, we will email you at <strong>{{ email }}</strong> — then you can sign in and connect Stripe to get paid for tutoring.</p>
+      <p>No need to do anything else right now.</p>
+    </div>
+  </section>
+</main>
+{% endblock %}

@@ -17,6 +17,16 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
     date_joined = models.DateTimeField(default=timezone.now)
 
     is_teacher = models.BooleanField(default=False, verbose_name="Are you a teacher?")
+    # Teacher self-introduction (Cece, Jan 2, 2027): teachers write
+    # 300-1000 characters in Traditional Chinese at registration.
+    # It goes to the manager (support inbox) for review; a teacher's
+    # account is activated only after the manager approves it, and
+    # only then can the teacher connect Stripe for payouts.
+    teacher_intro = models.TextField(blank=True, default='')
+    # When the emailed verification link was clicked. For students
+    # this coincides with activation; for teachers it only starts
+    # the manager review, so the two moments need separate records.
+    email_verified_at = models.DateTimeField(null=True, blank=True)
     # Birthday (Cece, 2026-12-31): students give it on the register
     # form; the age derived from it is one of the indicators the Study
     # Buddy finder matches on.
@@ -277,6 +287,7 @@ class PendingRegistration(models.Model):
     last_name = models.CharField(max_length=120)
     password_hash = models.CharField(max_length=255)
     is_teacher = models.BooleanField(default=False)
+    teacher_intro = models.TextField(blank=True, default='')
     date_of_birth = models.DateField(null=True, blank=True)
     news_emails = models.BooleanField(default=False)
     referral_code = models.CharField(max_length=32, blank=True, default='')

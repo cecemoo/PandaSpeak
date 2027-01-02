@@ -60,16 +60,34 @@ def _send_manager_registration_email(new_user, user_type):
     the verification flow replaced it. A mail failure is logged, never
     raised — it must not break the signup.
     """
+    if new_user.is_teacher:
+        subject = 'New PandaSpeak Teacher Application'
+        message = (
+            'A new teacher account has been registered on PandaSpeak.\n\n'
+            f'Name: {new_user.first_name} {new_user.last_name}\n'
+            f'Email: {new_user.email}\n'
+            'Account Type: Teacher\n'
+            'Status: awaiting email verification, then manager review\n\n'
+            'Self-introduction (Traditional Chinese):\n\n'
+            f'{new_user.teacher_intro}\n\n'
+            'To approve this teacher, open the admin, find the account, '
+            'and run the "Approve teacher accounts" action. The account '
+            'activates only after approval; the teacher can then sign in '
+            'and connect Stripe for payouts.\n'
+        )
+    else:
+        subject = 'New PandaSpeak Account Registration'
+        message = (
+            'A new account has been registered on PandaSpeak.\n\n'
+            f'Name: {new_user.first_name} {new_user.last_name}\n'
+            f'Email: {new_user.email}\n'
+            f'Account Type: {user_type}\n'
+            'Status: awaiting email verification\n'
+        )
     try:
         send_mail(
-            subject='New PandaSpeak Account Registration',
-            message=(
-                'A new account has been registered on PandaSpeak.\n\n'
-                f'Name: {new_user.first_name} {new_user.last_name}\n'
-                f'Email: {new_user.email}\n'
-                f'Account Type: {user_type}\n'
-                'Status: awaiting email verification\n'
-            ),
+            subject=subject,
+            message=message,
             from_email=settings.DEFAULT_FROM_EMAIL,
             recipient_list=['pandaspeaksupport@gmail.com'],
             fail_silently=False,
@@ -112,13 +130,20 @@ def _send_verification_email(request, user):
     verification_url = request.build_absolute_uri(
         reverse('verify_email', kwargs={'uidb64': uid, 'token': token})
     )
+    if user.is_teacher:
+        next_step = (
+            'After you verify, our manager reviews your introduction. '
+            'Once you are approved we will email you — then you can '
+            'sign in and connect Stripe to get paid.')
+    else:
+        next_step = 'After verification, you can sign in to PandaSpeak.'
     send_mail(
         subject='Verify Your PandaSpeak Email',
         message=(
             f'Hello {user.first_name or "PandaSpeak learner"},\n\n'
             'Thank you for registering with PandaSpeak. Please verify your email address by opening the link below:\n\n'
             f'{verification_url}\n\n'
-            'This link is valid for 30 minutes. After verification, you can sign in to PandaSpeak.\n\n'
+            f'This link is valid for 30 minutes. {next_step}\n\n'
             'If you did not create this account, you can ignore this email.\n\n'
             'Best regards,\n'
             'PandaSpeak\n'
@@ -136,10 +161,10 @@ def _send_teacher_stripe_reminder(request, user):
     connect_url = request.build_absolute_uri(connect_path)
     title = 'Connect Stripe to Receive Tutoring Payments'
     reminder_message = (
-        'Welcome to PandaSpeak! Before you can receive payment for tutoring '
-        'sessions, please connect your Stripe account. After verifying your '
-        'email and signing in, open the Stripe setup page to complete your '
-        'payout account.'
+        'Welcome to PandaSpeak! Your introduction is with our manager for '
+        'review. Once your account is approved and you can sign in, connect '
+        'your Stripe account here so you can receive payment for tutoring '
+        'sessions.'
     )
 
     Notification.objects.create(
@@ -155,8 +180,9 @@ def _send_teacher_stripe_reminder(request, user):
             f'Hello {user.first_name or "PandaSpeak Teacher"},\n\n'
             'Welcome to PandaSpeak!\n\n'
             'To receive payment for tutoring sessions, you need to connect '
-            'your Stripe account to PandaSpeak. Please verify your email and '
-            'sign in first, then complete your Stripe payout setup here:\n\n'
+            'your Stripe account to PandaSpeak. Your account activates after '
+            'our manager reviews your introduction; once you are approved '
+            'and can sign in, complete your Stripe payout setup here:\n\n'
             f'{connect_url}\n\n'
             'You can create and manage your teaching activities, but tutoring '
             'payments cannot be paid out to you until your Stripe account is '
@@ -227,6 +253,7 @@ def _create_account_from_pending(request, pending):
         first_name=pending.first_name,
         last_name=pending.last_name,
         is_teacher=pending.is_teacher,
+        teacher_intro=pending.teacher_intro,
         date_of_birth=pending.date_of_birth,
         news_emails=pending.news_emails,
     )
@@ -268,7 +295,8 @@ def _create_account_from_pending(request, pending):
 
     pending.delete()
     request.session.pop(PENDING_SESSION_KEY, None)
-    response = render(request, 'account/verification_sent.html', {'email': new_user.email})
+    response = render(request, 'account/verification_sent.html', {
+        'email': new_user.email, 'is_teacher': new_user.is_teacher})
     # The referral code is consumed by this registration; do not let the
     # durable cookie attribute a second account from the same browser.
     response.delete_cookie(REFERRAL_COOKIE_NAME)
@@ -304,6 +332,7 @@ def register(request):
                 'last_name': cleaned.get('last_name', ''),
                 'password_hash': make_password(cleaned['password1']),
                 'is_teacher': bool(cleaned.get('is_teacher')),
+                'teacher_intro': cleaned.get('teacher_intro', '') or '',
                 'date_of_birth': cleaned.get('date_of_birth'),
                 'news_emails': bool(cleaned.get('news_emails')),
                 'referral_code': (referral_code or '')[:32],
@@ -412,8 +441,17 @@ def verify_email(request, uidb64, token):
 
     if user is not None and email_verification_token_generator.check_token(user, token):
         if not user.is_active and _is_pending_verification(user):
+            user.email_verified_at = timezone.now()
+            if user.is_teacher:
+                # Cece (Jan 2, 2027): a teacher's account activates
+                # only after the manager approves the introduction.
+                # Verifying the email starts that review; it does
+                # not activate the account or unlock Stripe.
+                user.save(update_fields=['email_verified_at'])
+                return render(request, 'account/verification_teacher_pending.html', {
+                    'email': user.email})
             user.is_active = True
-            user.save(update_fields=['is_active'])
+            user.save(update_fields=['is_active', 'email_verified_at'])
         if not user.is_active:
             # A valid token, but this account is not awaiting
             # verification — it was blocked (e.g. after a payment

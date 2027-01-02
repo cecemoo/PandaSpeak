@@ -57,6 +57,10 @@ class Command(BaseCommand):
             last_login__isnull=True,
             is_staff=False,
             is_superuser=False,
+            # Verified in time but not yet active = a teacher waiting
+            # on the manager's review (Cece, Jan 2, 2027). They did
+            # their part; the review clock is ours, not theirs.
+            email_verified_at__isnull=True,
             date_joined__lte=cutoff,
         ).values_list('pk', flat=True)
         count = 0
@@ -68,7 +72,8 @@ class Command(BaseCommand):
                     last_login__isnull=True,
                     is_staff=False,
                     is_superuser=False,
-                            date_joined__lte=cutoff,
+                    email_verified_at__isnull=True,
+                    date_joined__lte=cutoff,
                 ).first()
                 # Never delete an account that holds anything — a school
                 # subscription, consent record, activity, payment, anything.

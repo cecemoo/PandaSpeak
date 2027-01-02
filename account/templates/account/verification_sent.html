@@ -7,6 +7,7 @@
       <p>We sent a verification link to <strong>{{ email }}</strong>.</p>
       <p>Please open the email and click the verification link before signing in to PandaSpeak. You will not be able to sign in until your email is verified.</p>
       <p>Please verify within <strong>30 minutes</strong> — accounts that are not verified are removed after 30 minutes.</p>
+      {% if is_teacher %}<p><strong>Teachers:</strong> after you verify, our manager reviews your introduction before your account is activated. We will email you when you are approved — then you can sign in and connect Stripe to get paid.</p>{% endif %}
       <p>If you do not see the message, please check your spam, junk or promotions folder.</p>
       <p>Didn't get the email? <a href="{% url 'resend_verification' %}">Resend the verification email</a></p>
     </div>
@@ -28,6 +29,7 @@
         <p>We've sent a verification link to <strong>{{ email }}</strong>.</p>
         <p>Open that email and click the link to activate your account. <strong>You won't be able to sign in until your email is verified.</strong></p>
         <p>⏰ Please verify within <strong>30 minutes</strong> — accounts that aren't verified are removed after 30 minutes.</p>
+        {% if is_teacher %}<p><strong>Teachers:</strong> after you verify, our manager reviews your introduction before your account is activated. We will email you when you are approved.</p>{% endif %}
         <p>Don't see the email? Check your spam, junk or promotions folder — sometimes it lands there.</p>
         <p class="mb-0">Didn't get the email? <a href="{% url 'resend_verification' %}">Resend the verification email</a></p>
       </div>

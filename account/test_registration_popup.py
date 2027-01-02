@@ -63,7 +63,8 @@ class RegistrationVerificationPopupTests(TestCase):
         self.assertContains(response, 'removed after 30 minutes')
 
     def test_teacher_signup_gets_the_popup_too(self):
-        response = self._register(email='popup-teacher@example.com', is_teacher='on')
+        response = self._register(email='popup-teacher@example.com', is_teacher='on',
+                                  teacher_intro='我是一位中文老師，教中文十年了。' * 40)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="verifyEmailModal"')
         self.assertContains(response, 'popup-teacher@example.com')

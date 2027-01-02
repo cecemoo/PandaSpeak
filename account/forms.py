@@ -18,9 +18,20 @@ class CreateUserForm(UserCreationForm):
                   'is never shown to other students.',
     )
 
+    # Teacher self-introduction (Cece, Jan 2, 2027): shown when the
+    # visitor identifies as a teacher; validated in clean().
+    teacher_intro = forms.CharField(
+        required=False,
+        label='Introduce yourself in Traditional Chinese',
+        widget=forms.Textarea(attrs={'rows': 8}),
+        help_text='Teachers only: write 300 to 1,000 characters in '
+                  'Traditional Chinese. Our manager reviews it before '
+                  'your account is activated.',
+    )
+
     class Meta:
         model = CustomUser
-        fields = ['email', 'first_name', 'last_name', 'password1', 'password2', 'is_teacher', 'date_of_birth', 'news_emails']
+        fields = ['email', 'first_name', 'last_name', 'password1', 'password2', 'is_teacher', 'teacher_intro', 'date_of_birth', 'news_emails']
 
     def clean_date_of_birth(self):
         dob = self.cleaned_data.get('date_of_birth')
@@ -38,6 +49,11 @@ class CreateUserForm(UserCreationForm):
 
     def clean(self):
         cleaned = super().clean()
+        if cleaned.get('is_teacher'):
+            from .teacher_intro import validate_teacher_intro
+            problem = validate_teacher_intro(cleaned.get('teacher_intro') or '')
+            if problem:
+                self.add_error('teacher_intro', problem)
         if not cleaned.get('is_teacher') and not cleaned.get('date_of_birth'):
             self.add_error(
                 'date_of_birth',

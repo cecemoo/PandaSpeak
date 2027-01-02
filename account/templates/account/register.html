@@ -53,5 +53,28 @@
     </section><!-- /Register Section Section -->
 
   </main>
+<script>
+  // Teacher self-introduction (Cece, Jan 2, 2027): the field only
+  // applies to teachers, so it stays hidden until the teacher box
+  // is ticked, with a live character counter (300-1,000, whitespace
+  // not counted — the server validates the same way).
+  document.addEventListener('DOMContentLoaded', function () {
+    var box = document.getElementById('id_is_teacher');
+    var wrap = document.getElementById('div_id_teacher_intro');
+    var area = document.getElementById('id_teacher_intro');
+    if (!box || !wrap || !area) return;
+    var counter = document.createElement('div');
+    counter.className = 'form-text';
+    wrap.appendChild(counter);
+    function sync() {
+      wrap.style.display = box.checked ? '' : 'none';
+      var n = area.value.replace(/\s/g, '').length;
+      counter.textContent = n + ' / 300-1,000 characters';
+    }
+    box.addEventListener('change', sync);
+    area.addEventListener('input', sync);
+    sync();
+  });
+</script>
 {% endblock %}
  

@@ -151,7 +151,8 @@ class EmailCodeStepTests(TestCase):
             email='codeuser@example.com').exists())
 
     def test_teacher_also_goes_through_the_code_step(self):
-        self._submit_form(email='codeteacher@example.com', is_teacher='on')
+        self._submit_form(email='codeteacher@example.com', is_teacher='on',
+                          teacher_intro='我是一位中文老師，教中文十年了。' * 40)
         self.assertFalse(CustomUser.objects.exists())
         self.client.post(reverse('register_code'), {'code': _latest_code()})
         user = CustomUser.objects.get(email='codeteacher@example.com')
@@ -188,6 +189,7 @@ class BirthdayOnRegisterTests(TestCase):
         data = dict(FORM_DATA)
         del data['date_of_birth']
         data['is_teacher'] = 'true'
+        data['teacher_intro'] = '我是一位中文老師，教中文十年了。' * 40
         response = self.client.post(reverse('register'), data)
         self.assertRedirects(response, reverse('register_code'))
 
